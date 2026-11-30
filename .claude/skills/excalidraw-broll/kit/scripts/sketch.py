@@ -189,14 +189,14 @@ class Sk:
     def ellipse(self, sid, cx, cy, w, h, t=None, d=0.5, k_='ellipse', **kw):
         return self.svg(sid, self.g('ellipse', [cx, cy, w, h], **kw), t, d, ' data-k="%s"' % k_)
 
-    def line(self, sid, x1, y1, x2, y2, t=None, d=0.35, **kw):
-        return self.svg(sid, self.g('line', [x1, y1, x2, y2], **kw), t, d)
+    def line(self, sid, x1, y1, x2, y2, t=None, d=0.35, k_='line', **kw):
+        return self.svg(sid, self.g('line', [x1, y1, x2, y2], **kw), t, d, ' data-k="%s"' % k_)   # layout.py: line_on_text
 
     def poly(self, sid, pts, t=None, d=0.5, closed=False, **kw):
-        return self.svg(sid, self.g('polygon' if closed else 'linearPath', [[list(p) for p in pts]], **kw), t, d)
+        return self.svg(sid, self.g('polygon' if closed else 'linearPath', [[list(p) for p in pts]], **kw), t, d, ' data-k="poly"')
 
-    def curve(self, sid, pts, t=None, d=0.5, **kw):
-        return self.svg(sid, self.g('curve', [[list(p) for p in pts]], **kw), t, d)
+    def curve(self, sid, pts, t=None, d=0.5, k_='curve', **kw):
+        return self.svg(sid, self.g('curve', [[list(p) for p in pts]], **kw), t, d, ' data-k="%s"' % k_)
 
     def _head(self, p_from, p_to, size, kw):
         ang = math.atan2(p_to[1] - p_from[1], p_to[0] - p_from[0])
@@ -213,7 +213,7 @@ class Sk:
         # direction of the last bit: for curves sample near the end
         hd = self._head(pts[-2], pts[-1], head, kw)
         tail = self._head(pts[1], pts[0], head, kw) if both else ''
-        self.parts.append('<svg id="@@-%s" class="sv" viewBox="0 0 1920 1080"><g id="@@-%s-s">%s</g><g id="@@-%s-h">%s%s</g></svg>'
+        self.parts.append('<svg id="@@-%s" class="sv" viewBox="0 0 1920 1080" data-k="arrow"><g id="@@-%s-s">%s</g><g id="@@-%s-h">%s%s</g></svg>'
                           % (sid, sid, shaft, sid, hd, tail))
         if t is not None:
             self.jsl.append("DRAW('#@@-%s-s .o path',%.3f,%.3f,'power1.inOut');DRAW('#@@-%s-h .o path',%.3f,0.16,'power1.out');"

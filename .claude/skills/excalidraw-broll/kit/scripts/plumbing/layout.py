@@ -15,12 +15,14 @@ line per problem:
   logo_overlap   a logo overlaps a text, an image or another logo
   label_spills   a k.box label is bigger than its box
   crosses_box    a text crosses the edge of a rect / ellipse / box (half in, half out)
+  line_on_text   an arrow, line, curve or polyline runs through a text (its real stroke path is sampled, not
+                 its bounding box). k.strike and k.underline are exempt; they are meant to touch text.
   small_text     text smaller than 28 px
   never_shown    an element that is never fully visible before the scene exits (anchor too late, or past the end?)
   late           an element that starts in the last 0.8 s of the scene
   under_face     an element reaches into the bottom-right corner that the face square covers (x > 1480 and
                  y > 640). Move it, or give the scene face=False in board() if it really needs the full canvas.
-Exit code 1 when there is an off_canvas, text_overlap, label_spills, never_shown or under_face.
+Exit code 1 when there is an off_canvas, text_overlap, line_on_text, label_spills, never_shown or under_face.
 """
 import asyncio, json, os, re, sys
 
@@ -31,7 +33,8 @@ sys.path.insert(0, os.path.join(ROOT, 'scripts'))
 from sketch import PIP_CLEAR  # noqa: E402
 W, H = 1920, 1080
 SAFE = (96, 54, 1824, 1026)
-HARD = ('off_canvas', 'text_overlap', 'label_spills', 'never_shown', 'under_face')
+HARD = ('off_canvas', 'text_overlap', 'line_on_text', 'label_spills', 'never_shown', 'under_face')
+STROKES = ('arrow', 'line', 'curve', 'poly')   # data-k of strokes that must not run through text
 FACE_BOX = [PIP_CLEAR[0], PIP_CLEAR[1], W, H]   # where the face square sits, plus its gap
 
 # Runs in the page. Returns every item under the scene's .cam with its box, relative to the canvas.
@@ -55,6 +58,14 @@ PROBE = r"""
         const t = p[0] || '0', ri = p[1] || t, b = p[2] || t, l = p[3] || ri;
         c = [Math.max(c[0], r.left + v(l, r.width)), Math.max(c[1], r.top + v(t, r.height)),
              Math.min(c[2], r.right - v(ri, r.width)), Math.min(c[3], r.bottom - v(b, r.height))];
+      }
+      const g = /polygon\(([^)]*)\)/.exec(cs.clipPath || '');   // WRITE's line-by-line staircase: use its bbox
+      if (g) {
+        const r = e.getBoundingClientRect(), k = r.width / (e.offsetWidth || r.width || 1);
+        const q = g[1].split(',').map(s => s.trim().split(/\s+/).map(num));
+        const xs = q.map(a => r.left + a[0] * k), ys = q.map(a => r.top + a[1] * k);
+        c = [Math.max(c[0], Math.min(...xs)), Math.max(c[1], Math.min(...ys)),
+             Math.min(c[2], Math.max(...xs)), Math.min(c[3], Math.max(...ys))];
       }
     }
     if (!box) { const r = el.getBoundingClientRect(); box = [r.left, r.top, r.right, r.bottom]; }
@@ -143,7 +154,20 @@ PROBE = r"""
     if (x1 < x0) continue;
     const b = clipBox({left: x0, top: y0, right: x1, bottom: y1}, svg);
     const host = svg.closest('.bx');
-    if (b) out.push({kind: 'shape', id: strip((host || svg).id) || strip(owner(svg).id) || '?', box: b,
+    let pts = null;   // strokes: points along the drawn part of the real path, for line_on_text
+    if (!host && ['arrow', 'line', 'curve', 'poly'].includes(svg.dataset.k)) {
+      pts = [];
+      for (const p of svg.querySelectorAll('.o path')) {
+        const L = p.getTotalLength(), cs = getComputedStyle(p), m = p.getScreenCTM();
+        const arr = num(cs.strokeDasharray), off = num(cs.strokeDashoffset);
+        const len = arr ? Math.max(0, Math.min(L, arr - Math.abs(off))) : L;
+        for (let s = 0; s <= len && pts.length < 4000; s += 5) {
+          const q = p.getPointAtLength(s);
+          pts.push([Math.round(q.x * m.a + q.y * m.c + m.e), Math.round(q.x * m.b + q.y * m.d + m.f)]);
+        }
+      }
+    }
+    if (b) out.push({kind: 'shape', id: strip((host || svg).id) || strip(owner(svg).id) || '?', box: b, pts,
                      shape: host ? 'box' : (svg.dataset.k || ''), shown: Math.min(shown(svg, b), drawn(svg))});
   }
   return out;
@@ -246,6 +270,15 @@ def analyse(samples, dur, face=False):
                 if tx is not None and other['kind'] == 'image':
                     if sum(inter(ink(l), other['box']) for l in tx['lines']) / max(1.0, sum(area(ink(l)) for l in tx['lines'])) > 0.25:
                         add('text_on_image', pair, 'text %s "%s" sits on image %s' % (tx['id'], tx['txt'], other['id']), t)
+                elif tx is not None and other['kind'] == 'shape' and other.get('pts'):
+                    for l in tx['lines']:
+                        x0, y0, x1, y1 = ink(l)
+                        hit = [p for p in other['pts'] if x0 + 3 < p[0] < x1 - 3 and y0 + 3 < p[1] < y1 - 3]
+                        if len(hit) >= 2:
+                            add('line_on_text', pair, '%s %s runs through text %s "%s" %s at about (%d,%d): move the text '
+                                'clear of the stroke or re-route the %s' % (other['shape'], other['id'], tx['id'], tx['txt'],
+                                                                           fmt(ink(l)), hit[0][0], hit[0][1], other['shape']), t)
+                            break
                 elif tx is not None and other['kind'] == 'shape' and other.get('shape') in ('rect', 'ellipse', 'box'):
                     s = other['box']
                     for l in tx['lines']:
