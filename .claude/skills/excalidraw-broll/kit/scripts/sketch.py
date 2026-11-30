@@ -91,7 +91,22 @@ FONT_CSS = """
 
 SK_JS = r"""
 const SKD=(s,t,d=0.5,fd=null)=>{DRAW(s+' .o path',t,d,'power1.inOut');if(Q(s+' .f').length)tl.fromTo(s+' .f',{opacity:0},{opacity:1,duration:fd??Math.max(0.25,d*0.7),ease:'power1.out'},t+d*0.45)};
-const WRITE=(s,t,d=0.6)=>tl.fromTo(s,{clipPath:'inset(-30% 101% -30% -3%)'},{clipPath:'inset(-30% -3% -30% -3%)',duration:d,ease:'power1.inOut'},t);
+// WRITE reveals text like handwriting, line by line: line 1 left to right, then line 2, ... (never all lines at
+// once). Lines are measured from the rendered text on every frame (Range rects, so wrapped and \n lines both work),
+// and the clip is a staircase polygon. It runs from a GSAP modifier, which fires on every seek (callbacks don't).
+const WLINES=el=>{const r=el.getBoundingClientRect(),k=(el.offsetWidth||r.width||1)/(r.width||1),rg=document.createRange(),L=[];
+ rg.selectNodeContents(el);for(const b of rg.getClientRects()){if(b.width<1||b.height<1)continue;
+ const y0=(b.top-r.top)*k,y1=(b.bottom-r.top)*k,x0=(b.left-r.left)*k,x1=(b.right-r.left)*k,c=(y0+y1)/2;
+ const m=L.find(l=>Math.abs((l[0]+l[1])/2-c)<(y1-y0)*0.45);
+ if(m){m[0]=Math.min(m[0],y0);m[1]=Math.max(m[1],y1);m[2]=Math.min(m[2],x0);m[3]=Math.max(m[3],x1)}else L.push([y0,y1,x0,x1])}
+ return L.sort((a,b)=>a[0]-b[0])};
+const WCLIP=(el,p)=>{if(p<=0)return 'polygon(0 0,0 0,0 0)';if(p>=1)return 'inset(-30% -3% -30% -3%)';
+ const L=WLINES(el),B=9999;if(!L.length)return 'inset(-30% -3% -30% -3%)';
+ const tot=L.reduce((a,l)=>a+l[3]-l[2],0);let g=p*tot,i=0;while(i<L.length-1&&g>L[i][3]-L[i][2]){g-=L[i][3]-L[i][2];i++}
+ const top=i?(L[i-1][1]+L[i][0])/2:-B,bot=i<L.length-1?(L[i][1]+L[i+1][0])/2:B,x=L[i][2]+g,f=v=>v.toFixed(1)+'px';
+ return 'polygon('+[[-B,-B],[B,-B],[B,top],[x,top],[x,bot],[-B,bot]].map(q=>f(q[0])+' '+f(q[1])).join(',')+')'};
+const WRITE=(s,t,d=0.6)=>Q(s).forEach(el=>{const o={p:0};el.style.clipPath=WCLIP(el,0);
+ tl.fromTo(o,{p:0},{p:1,duration:d,ease:'power1.inOut',modifiers:{p:v=>{el.style.clipPath=WCLIP(el,+v);return v}}},t)});
 const FADE=(s,t,d=0.35)=>tl.fromTo(s,{opacity:0},{opacity:1,duration:d,ease:'power1.out'},t);
 const POPIN=(s,t,o={})=>tl.fromTo(s,{opacity:0,scale:o.s??0.6,rotation:o.r??0},{opacity:1,scale:1,rotation:0,duration:o.d??0.5,ease:o.e??'back.out(1.7)',stagger:o.st??0},t);
 const RISE=(s,t,o={})=>tl.fromTo(s,{opacity:0,y:o.y??30,filter:'blur(6px)'},{opacity:1,y:0,filter:'blur(0px)',duration:o.d??0.5,ease:'expo.out',stagger:o.st??0},t);
@@ -276,7 +291,7 @@ class Sk:
         if t is not None:
             lt = self.L(t)
             if anim == 'write':
-                dd = d or min(1.1, max(0.28, 0.035 * len(s)))
+                dd = d or min(1.1 + 0.4 * s.count('\n'), max(0.28, 0.035 * len(s)))   # lines write one after another
                 self.jsl.append("WRITE('#@@-%s',%.3f,%.3f);" % (sid, lt, dd))
             elif anim == 'pop':
                 self.jsl.append("POPIN('#@@-%s',%.3f);" % (sid, lt))
