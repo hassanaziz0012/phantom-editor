@@ -11,7 +11,7 @@ text you asked it to measure; Chrome shots don't.
 - Show a screenshot with `s = k.shot(sid, 'assets/img/x.png', x, y, w=...)` (or `h=`): it draws the
   sketchy browser frame, sizes the other side from the PNG so nothing is cropped, and returns a Shot.
   Put rings, rects and marks on measured boxes: `k.ring('r', *s.r('Possible scam'), t=...)`; `s.pt(px, py)`
-  maps any image pixel. Never place them by eye (that cost a fix round in the Reddit-jobs video).
+  maps any image pixel. Never place them by eye.
   `k.img(...)` is the low-level version (you size it; object-fit crops a wrong aspect). For images with no
   measured json (Chrome shots), `s.r_img(px, py, pw, ph, pad=)` maps an image-pixel box to a canvas box.
 - **Screen recordings** (scroll through a live site, sliders, scroll animations): ask the agent for one with
@@ -19,13 +19,18 @@ text you asked it to measure; Chrome shots don't.
   click / hover), timed to the transcript; it reports when each step starts. Play it with
   `k.video(sid, src, x, y, w, t=, dur=, url=)` inside the browser frame (w=1320 at (110, 90) fills the
   space left of the face square).
+- **Posts with a video** (X posts): `pt = k.post(sid, 'assets/img/<name>_post.png', x, y, w, crop, t=, url=)`
+  shows the post w wide, cut below image px `crop` (keep the text and the player, drop the footer), and
+  returns `pt(px, py, pw, ph)` -> canvas box. `k.postvid(sid, pt, box, 'assets/video/<name>.mp4', t, media_start=)`
+  plays the downloaded video inside the post's media box (`box` = PNG px from the agent's table). The
+  video runs to the scene's end, so pick `media_start` at a strong moment the agent listed.
 - Long tweets: the embed cuts them at "Show more"; if the agent flags one, crop the scene to what's shown or
   ask the user.
 
 ## API cheat sheet (`scenes.py`)
 
-Canvas is 1920×1080. Keep content inside x 96-1824 and y 54-1026, and out of the face square's corner
-(x > 1480 and y > 640) unless the scene has `face=False`. The corner tag sits at (96, 58), titles
+Canvas is 1920×1080. Keep content inside x 96-1824 and y 54-1026, and out of the face-square corner
+(SKILL.md). The corner tag sits at (96, 58), titles
 at about (160, 130) in 64-72 px, body text in 44-60 px, hero numbers in 150-400 px, and nothing smaller
 than 28 px. Times are **absolute seconds**: `T('phrase')` is the first match in the whole video, and
 `A(c, 'phrase')` is the first match from this scene's start, and `at(c, 'phrase', off=0)` is the same but
@@ -41,7 +46,8 @@ k.arrow(sid, [(x,y),(x,y),...], t=, head=24, both=False, stroke=, sw=)   # >2 po
 k.check(sid, x, y, s=1, t=, color=GREEN)     k.cross(sid, x, y, s=1, t=)     # with click/pop SFX
 k.strike(sid, x, y, w, t=)  k.underline(sid, x, y, w, t=, color=)  k.ring(sid, x, y, w, h, t=)   # ring = hand circle
 k.mark(sid, x, y, w, h, t=, color=YEL_BG)    # highlighter wiped in behind text
-# text: anim 'write' (hand-written wipe) | 'pop' | 'rise' | 'fade'; align 'l'|'c'|'r' (x is the anchor)
+# text: anim 'write' (hand-written wipe, one line after another; d = time for ALL lines, so long text gets
+# a long d) | 'pop' | 'rise' | 'fade'; align 'l'|'c'|'r' (x is the anchor)
 k.text(sid, x, y, 'text\nlines', size, t=, color=, w=None, align='l', anim='write', d=None, code=False)
 k.box(sid, x, y, w, h, 'label', size, t=, stroke=, fill=, anim='draw'|'pop', shape='rectangle'|'ellipse', code=)
 s = k.shot(sid, 'assets/img/x.png', x, y, w=None, h=None, t=None, url=None)  # s.r('text') -> (x,y,w,h), s.pt(px,py)
@@ -55,7 +61,8 @@ return k.done()
 - `D` (doodles): every one is `D.name(k, sid, ...)`; `t` is absolute (None = already there). The list with
   exact signatures and anchor points: `python3 scripts/tools.py api doodles` (part of `tools.py api`).
 - `blocks`: `LIST.update(title=, recap_title=, items=[...])`, `s_listcard` (`n=, sub=, item_at=, sub_at=`,
-  `head_at=` on the first card, or `recap=True`; `check_x=860` with the face square), `tag(n)`. A board
+  `head_at=` on the first card, or `recap=True`; `check_x=860` with the face square so the ticks clear the
+  big number), `tag(n)`. A board
   entry: `(t, blocks.s_listcard, {'n': 3, 'check_x': 860, 'item_at': T('phrase')})`. `item_at` must land at least
   1 s before the card ends, or the label is still being written when the card exits.
 - Colours: `INK GREY LGREY FAINT`, then `RED/RED_BG GREEN/GREEN_BG BLUE/BLUE_BG ORANGE/YEL_BG VIOLET/VIO_BG
@@ -79,6 +86,8 @@ The `k.*` helpers already follow these. They only matter when you write your own
 - Don't put a CSS `transform` on an element that GSAP also transforms; put the start state inside `fromTo`.
   Animate transforms, `opacity` and `clip-path`, never `left/top/width/height`. Never tween
   `display`/`visibility`.
+- To wipe in multi-line text use `anim='write'` / `WRITE`, never your own clipPath inset tween (it reveals
+  every line at once).
 - Prefix every id and selector with `@@-` (it becomes the scene id). A bare class selector hits other
   scenes.
 - Asset paths are root-relative (`assets/img/x.png`), even inside a scene.
@@ -97,27 +106,25 @@ The `k.*` helpers already follow these. They only matter when you write your own
 
 ## Gotchas (already solved; don't re-learn)
 
+- A label next to an arrow or line goes beside the stroke: offset it perpendicular to the path by at least
+  half the text height plus 20 px.
 - A text element and the span inside it must have different ids, or `COUNT` overwrites the whole line.
 - Rotate SVG pieces with `svgOrigin` on an inner `<g>`, never on the `<svg>`.
 - `est_w(text, size) ≈ len*size*0.5` is only an estimate. Put check columns, rings and underlines at
-  fixed x values. layout.py prints each text's real box (x,y WxH) when it reports it, so use those numbers
-  instead of guessing; rings and underlines on a word still need a look on the snapshots.
+  fixed x values, and use the real text boxes layout.py prints instead of guessing.
 - A long label inside `k.box` wraps; make the box wider or the font smaller. Text placed at the right edge
   with `align='l'` overflows, so keep x + width ≤ 1824.
-- Phrases repeat across a video, which is why scenes use `A(c, ...)`. `T('anyway')` once matched an earlier
-  "use anyway". In `board()`, pass `T('phrase', after=seconds)` when a phrase is ambiguous.
+- Phrases repeat across a video, which is why scenes use `A(c, ...)`. In `board()`, pass
+  `T('phrase', after=seconds)` when a phrase is ambiguous.
 - Transcript word times are sometimes slightly out of order. Anchor on the first word of a phrase.
 - The B-roll root is transparent and the paper sheet covers the face. Never put a background on `#root`.
 - simple-icons dropped some brands (`openai`). Fetch the old icon into `assets/logos/<name>.svg` from
   `https://cdn.jsdelivr.net/npm/simple-icons@9.21.0/icons/<name>.svg`; `k.logo` picks it up.
-- `s_listcard` scales its circles and labels with the row step, so 10-13 item lists fit (13 tasks video).
-  With the face square, pass `check_x=860` so the done-ticks clear the big number's ellipse.
-- Excalifont digits sit high in their line box: a big number placed at the top of its circle by line-height
-  looks pushed up (user flagged it in the 13-tasks video). `s_listcard` places it at `cy - size*0.5125`
-  (glyph centre on the ellipse centre) and drops two-digit numbers to 330 px. Use the same offset for any
-  big number you centre in a shape yourself.
+- `s_listcard` scales with the row step, so 10-13 item lists fit.
+- Excalifont digits sit high in their line box. To centre a big number in a shape, place it at
+  `cy - size*0.5125` (as `s_listcard` does).
 - `k.video` draws its frame with `assets/img/blank.png` (setup.sh copies it from `kit/assets/img`). A clip
   shorter than its scene leaves an empty frame after it ends: put a still of its last frame under it with
   `k.img(..., x, y + 52, w, video_h, frame=False)` at the same `t`.
 - Speech-to-text splits brand names into separate words ("open AI", "deep seek") and keeps symbols on numbers
-  ("90%"). Before the first build, run `tools.py anchors` to catch these, not trial-and-error builds.
+  ("90%"). `tools.py anchors` catches these.

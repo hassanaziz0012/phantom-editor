@@ -364,6 +364,29 @@ class Sk:
                           'height:%dpx;object-fit:cover;z-index:2"></video>' % (sid, src, lt, dur, media_start, x, y + bar, w, h - bar))
         return (x, y + bar, w, h - bar)
 
+    def post(self, sid, src, x, y, w, crop, t=None, url=None):
+        """A post screenshot (e.g. an X post's public embed) shown w wide and cut off below image px `crop`
+        (keep text + media, drop the footer). Returns pt(px, py, pw=0, ph=0, pad=0) -> canvas (x, y, w, h)
+        of an image-pixel box, for k.postvid and rings."""
+        iw, _ = png_size(root_path(src))
+        sc = w / iw
+        self.img(sid, src, x, y, w, round(crop * sc) + 52, t=t, url=url)
+
+        def pt(px, py, pw=0, ph=0, pad=0):
+            return (x + px * sc - pad, y + 52 + py * sc - pad, pw * sc + 2 * pad, ph * sc + 2 * pad)
+        return pt
+
+    def postvid(self, sid, pt, box, src, t, media_start=0.0):
+        """Play a post's real video (assets/video/x.mp4) inside its media box. pt from k.post, box = the media
+        element's PNG px (x, y, w, h). Starts at t (absolute) and runs to the scene's end."""
+        x, y, w, h = pt(*box)
+        lt = self.L(t)
+        self.parts.append('<video id="@@-%s-v" class="clip" src="%s" muted playsinline data-start="%.3f" data-duration="%.3f" '
+                          'data-media-start="%.3f" data-track-index="5" style="position:absolute;left:%dpx;top:%dpx;width:%dpx;'
+                          'height:%dpx;object-fit:cover;z-index:2;border-radius:10px"></video>'
+                          % (sid, src, lt, self.c.dur - lt, media_start, round(x), round(y), round(w), round(h)))
+        return x, y, w, h
+
     def shot(self, sid, src, x, y, w=None, h=None, t=None, url=None, frame=True, d=0.5, bar=52):
         """Screenshot in a browser frame, sized from the PNG itself: give w OR h (the frame's outer size, bar
         included) and the other side follows, so the image is never cropped by object-fit. Returns a Shot:
