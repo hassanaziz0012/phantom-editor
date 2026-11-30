@@ -240,10 +240,10 @@ class Sk:
         return sid
 
     def strike(self, sid, x, y, w, t=None, color=RED, sw=4):
-        return self.line(sid, x - 8, y + 4, x + w + 8, y - 4, t, 0.3, stroke=color, sw=sw, rough_=1.4)
+        return self.line(sid, x - 8, y + 4, x + w + 8, y - 4, t, 0.3, k_='strike', stroke=color, sw=sw, rough_=1.4)
 
     def underline(self, sid, x, y, w, t=None, color=ORANGE, sw=5, d=0.35):
-        return self.curve(sid, [[x, y], [x + w * 0.5, y + 6], [x + w, y - 2]], t, d, stroke=color, sw=sw, rough_=1.2)
+        return self.curve(sid, [[x, y], [x + w * 0.5, y + 6], [x + w, y - 2]], t, d, k_='underline', stroke=color, sw=sw, rough_=1.2)
 
     def ring(self, sid, x, y, w, h, t=None, color=RED, sw=4, d=0.5):
         """Hand circle around a box (x, y, w, h)."""
