@@ -32,6 +32,11 @@ is unclear, read only its docstring: `sed -n 1,30p scripts/plumbing/<tool>.py`.
   as everything else. shoot.py turns it into the public embed and crops it to the post by itself (no login).
   Don't open X posts in Chrome. Use Chrome on x.com only to *find* a post's URL when the request has none
   (X search), then shoot it in the batch. If the shot is cut at "Show more", report it; don't try other ways.
+  Shoot posts at 3x scale and measure the media element (`css=video`, `css=img[src*='pbs.twimg.com/media']`)
+  so the main agent can place the video on it. **If the post has a video, always download it**:
+  `yt-dlp <status url>` (no cookies needed), re-encode to `assets/video/<name>.mp4` (H.264 yuv420p, 30 fps,
+  `-g 30`, `-an`, max 1280 wide) and report its duration plus 3-4 timestamps of its strongest moments.
+  X search is empty when logged out: find URLs with Claude in Chrome (the user's logged-in Chrome).
 - **Reddit**: a public subreddit works with shoot.py (`https://www.reddit.com/r/<sub>/new/`). Anything
   logged-in on reddit.com uses browsermcp (Claude in Chrome is blocked there).
 - **Logged-in or Cloudflare-blocked pages** (dashboards, claude.ai, Upwork): Claude in Chrome. Load its
@@ -55,6 +60,9 @@ is unclear, read only its docstring: `sed -n 1,30p scripts/plumbing/<tool>.py`.
   Example: the Rambler status page was a `frontend/` folder plus a 10-line `wails/runtime.js` stub returning
   `{status: {state: "idle", label: "Ready", ...}}`. A frontend that needs a build step (React/Vite) is built
   with its own `npm run build` only if `node_modules` exists; otherwise report it as failed.
+- **GitHub**: find the repo with `gh repo list` / `gh release list` and shoot the public repo or release
+  page with shoot.py. A private repo's page needs Claude in Chrome; report it as needing the user's OK
+  unless the request says they gave it.
 - **YouTube video**: `curl -s "https://www.youtube.com/oembed?url=<watch url>&format=json"` gives the real
   title; download `https://i.ytimg.com/vi/<id>/maxresdefault.jpg` to `assets/img/<name>.jpg`.
 - **Screen recording of a live site**: `python3 scripts/plumbing/record.py assets/video/<name>.mp4 <url>

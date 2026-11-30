@@ -37,6 +37,8 @@ script. Skip it unless it is glaring. Look for what a script can't judge:
   circle, a label under an icon), uneven spacing in a row, an element that clashes with the hand-drawn
   style.
 - **Sameness**: two consecutive B-roll scenes with the same layout.
+- **Drawn instead of real**: a scene that illustrates a claim whose real post/video is in the storyboard
+  or `script.md` sources. Fix: show the real post (and its video).
 - **Screenshots**: a real screenshot that shows a cookie banner, login wall, blank area, or private data
   (emails, keys, names).
 - **The hook** (scenes in the first 10 s): each should have one bold, clear element. Flag a weak one.
