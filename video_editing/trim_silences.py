@@ -1,3 +1,4 @@
+import math
 import os
 import sys
 import argparse
@@ -111,48 +112,63 @@ def get_silence_trim_expressions(intervals):
 
     return select_expr, shift_expr, total_duration
 
-def cut_video_with_ffmpeg(input_video, output_video, intervals):
+def cut_video_with_ffmpeg(input_video, output_video, intervals, fps=30):
+    """
+    Encodes each speech interval as its own clip, then joins the clips.
+
+    Don't cut with the concat demuxer's inpoint/outpoint on the source: inpoint
+    seeks land on the previous keyframe (every 4 s in OBS recordings), and the
+    extra lead-in makes words go missing. With -ss before -i on a re-encode,
+    ffmpeg decodes from that keyframe and discards everything before the cut.
+    """
     if not intervals:
         print("No active speech intervals found to keep.")
         return
 
     abs_input = os.path.abspath(input_video)
-    total_duration = sum(end - start for start, end in intervals)
+    output_dir = os.path.dirname(os.path.abspath(output_video))
+    ffmpeg = ['ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin', '-y']
 
-    # Use FFmpeg's concat demuxer to process segments in lockstep.
-    # This prevents the multi-stream scheduler desynchronization and premature video EOF
-    # caused by single-pass select/setpts expressions on long VFR videos.
-    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
-        concat_file = f.name
-        for start, end in intervals:
-            f.write(f"file '{abs_input}'\n")
-            f.write(f"inpoint {start:.3f}\n")
-            f.write(f"outpoint {end:.3f}\n")
+    # The clips live next to the output: /tmp is often RAM-backed and too small.
+    with tempfile.TemporaryDirectory(prefix=".trim-clips-", dir=output_dir) as clip_dir:
+        clip_names = []
+        for i, (start, end) in enumerate(intervals):
+            print(f"\rCutting clip {i + 1}/{len(intervals)}...", end="", flush=True)
+            # Widen to whole frames so each clip's audio and video are the same
+            # length, which keeps them in sync across many cuts.
+            first_frame = math.floor(start * fps)
+            frames = math.ceil(end * fps) - first_frame
+            clip_name = f"{i:05d}.mov"
+            subprocess.run(ffmpeg + [
+                '-ss', f"{first_frame / fps:.6f}",
+                '-i', abs_input,
+                '-t', f"{frames / fps:.6f}",
+                '-vf', f"fps={fps}",
+                '-frames:v', str(frames),
+                # apad covers a last clip whose audio ends before its video.
+                '-af', 'apad',
+                '-c:v', 'libx264',
+                '-preset', 'veryfast',
+                '-crf', '20',
+                # PCM until the join: per-clip AAC would add a gap at every cut.
+                '-c:a', 'pcm_s16le',
+                os.path.join(clip_dir, clip_name)
+            ], check=True)
+            clip_names.append(clip_name)
 
-    try:
-        cmd = [
-            'ffmpeg', '-hide_banner', '-loglevel', 'error', '-stats', '-y',
+        concat_file = os.path.join(clip_dir, "clips.txt")
+        with open(concat_file, "w") as f:
+            f.writelines(f"file '{name}'\n" for name in clip_names)
+
+        print(f"\nJoining clips into {output_video}...")
+        subprocess.run(ffmpeg + [
             '-f', 'concat', '-safe', '0',
             '-i', concat_file,
-            '-vf', 'fps=30,setpts=N/30/TB',
-            '-af', 'aresample=async=1:first_pts=0,asetpts=N/SR/TB',
-            '-c:v', 'libx264',
-            '-preset', 'veryfast',
-            '-crf', '20',
+            '-c:v', 'copy',
             '-c:a', 'aac',
             '-b:a', '384k',
-            '-t', f"{total_duration:.3f}",
             output_video
-        ]
-
-        print(f"Executing concat jump-cuts into {output_video}...")
-        subprocess.run(cmd, check=True)
-    finally:
-        if os.path.exists(concat_file):
-            try:
-                os.remove(concat_file)
-            except OSError:
-                pass
+        ], check=True)
 
 def process_video(video_path, output_path, padding, min_silence, threshold, is_recursive=False):
     print(f"\nDecoding audio from {video_path}...")

@@ -73,7 +73,7 @@ Trims silences from a video using Silero VAD (Voice Activity Detection) via `fas
 * **Key Features**:
   - Decodes mono audio at 16kHz directly from the video without transcribing to text first.
   - Automatically loads and runs the pre-trained Silero VAD ONNX model using ONNX Runtime.
-  - Applies a single-pass jump-cut trim using FFmpeg's `select`/`aselect` filtergraph, ensuring high performance and audio-video sync preservation.
+  - Encodes each speech interval as its own frame-aligned clip (libx264 + PCM), then joins them without a second video encode. Don't switch back to the concat demuxer's `inpoint`/`outpoint` on the source: inpoint seeks land on the previous keyframe, which made words go missing.
 
 ### [generate_timestamps.py](../metadata/generate_timestamps.py)
 Generates YouTube chapters and video topics with start timestamps from a phrase-level `.srt` captions file using Claude via BrowserLLM, and updates the project's `metadata.json`.
