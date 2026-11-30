@@ -1,6 +1,7 @@
 # Excalidraw B-roll: render, QC and kit internals
 
-Read only when QC fails, the render breaks, or you change the render path or the kit (SKILL.md step 6).
+Read only when QC fails, the render breaks, or you change the render path or the kit. Same editing rule as
+SKILL.md: one place per rule, no dates or stories.
 
 ## Render details
 
@@ -16,15 +17,21 @@ Read only when QC fails, the render breaks, or you change the render path or the
    failure render.sh does NOT deliver: it prints the film times, keeps `renders/broll.mp4`, writes
    `research/qc.txt`, and exits 1. Report it to the user and find the cause; `QC_FORCE=1` delivers anyway
    (only when the user says so). Run it by hand on any cut: `cd <broll> && python3 $KIT/scripts/plumbing/qc.py ../final.mp4`.
-   Measured on the Reddit-jobs video (7 min, 86% B-roll): chrome 522 s (370 s of packed B-roll, ~43 s of
-   video per minute), assemble ~290 s (about 1.5x realtime), total ~14.5 min (the old all-in-Chrome render
-   took 48 min). Time scales with B-roll seconds + film length. `--test FROM TO` renders just that span to `renders/test.mp4` (not delivered) with its own
+   Typical: a 7 min video at 86% B-roll takes ~14.5 min (chrome ~43 s of video per minute, assemble ~1.5x
+   realtime). Time scales with B-roll seconds + film length. `--test FROM TO` renders just that span to `renders/test.mp4` (not delivered) with its own
    `research/test-sheet.jpg`. After changing the render path, render the full film with `--test 0 <end>` and
    run `tools.py compare renders/test.mp4 ../final.mp4` against a known-good cut (in sync: mean SSIM ~0.99+).
-   A 20 s test once passed while the full film drifted 30 s.
+   A short test can pass while the full film drifts.
    **Progress**: when the user asks how far along it is, run `python3 $KIT/progress.py "<project>/broll"`
    (one line: stage, % done, speed, minutes left; about 0.2 s, safe to repeat). render.sh also refreshes
    `research/progress.txt` every 30 s, so the user can `cat` it. Don't count frames or read logs by hand.
+
+## Setup outputs
+
+setup.sh makes `broll/` (HyperFrames project, kit scripts, symlinked node tools, fonts, SFX + peaks),
+`voice.m4a`, `words.txt`, a looped BGM, `face.mp4` (a stream copy of the face video, or a ~4 min
+background re-encode if its keyframes are over 1 s apart) and `pip.mp4` (the face square's 360x360 crop,
+~1 min). Re-running it on an older project only adds what is missing.
 
 ## The face square in the kit
 
@@ -56,14 +63,12 @@ Gotchas so the next run inherits the fix.
   the face footage inside B-roll windows (the paper slide edges).
 - Root-level clip times (face clips, scene hosts, face squares) go through `core.clip_span(t0, t1)` and
   `core.media_start(t)`, never a hand-written `"%.3f"`. Edges rounded to ms on their own landed just after their
-  frame: back-to-back face clips left one frame no clip covered (a black flash at a window start: Chinese-models
-  10:51 and 7:14, end-of-session 0:37). HyperFrames also floors the media time, so a media start rounded down
+  frame: back-to-back face clips left one frame no clip covered (a black flash at a window start). HyperFrames also floors the media time, so a media start rounded down
   (621.333 for 621.3333) showed the previous frame: the face inside a window ran a frame behind face.mp4, a
   stutter at the cut. build.py fails with "covered by no clip" if render.html still has an uncovered frame.
 - `tools.py check` hides two expected findings (`EXPECTED` in tools.py): `multiple_root_compositions`
-  (build.py writes index.html + render.html on purpose; render.sh passes `-c render.html`, Chinese-models video,
-  Nov 2026) and `nested_media_start_basis_ambiguous` (`k.video` clips use scene-local `data-start`; verified in
-  the packed render, Fable 5.2 video).
-- QC once failed on a freeze that was in the recording itself (Singularity video, film 855.77, Nov 2026; an
-  earlier video too). qc.py now re-checks each face-only freeze against `face.mp4` at the same film time and
-  only notes it ("source freeze ... ignored") when the source is frozen there too.
+  (build.py writes index.html + render.html on purpose; render.sh passes `-c render.html`) and
+  `nested_media_start_basis_ambiguous` (`k.video` clips use scene-local `data-start`; verified in the
+  packed render).
+- qc.py re-checks each face-only freeze against `face.mp4` at the same film time and only notes it
+  ("source freeze ... ignored") when the recording itself is frozen there.
