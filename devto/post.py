@@ -145,7 +145,20 @@ async def upload_cover_image(page: Page, cover: Path) -> None:
     """Uploads the cover image and waits for the editor to show it."""
     print(f"Uploading cover image: {cover.name}...")
     await page.locator("#cover-image-input").set_input_files(str(cover))
-    await page.locator("img.crayons-article-form__cover__image").wait_for(state="visible", timeout=60000)
+
+    # A failed upload (server error, rate limit) shows dev.to's message under the
+    # cover button instead of the image, so wait for whichever appears first
+    image = page.locator("img.crayons-article-form__cover__image")
+    error = page.locator(".crayons-article-form__top p.articleform__uploaderror")
+    try:
+        await image.or_(error).first.wait_for(state="visible", timeout=60000)
+    except Exception:
+        state = "still uploading" if await page.get_by_text("Uploading...").count() else "no image and no error shown"
+        raise RuntimeError(f"Cover image upload did not finish within 60s ({state}).")
+
+    if await error.count() and await error.first.is_visible():
+        message = (await error.first.inner_text()).strip() or "no message"
+        raise RuntimeError(f"dev.to rejected the cover image upload: {message}")
 
 
 async def set_advanced_options(
