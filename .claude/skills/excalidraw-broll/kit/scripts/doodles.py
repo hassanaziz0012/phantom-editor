@@ -5,7 +5,7 @@ Compose them into new layouts per video; never paste a previous video's composit
 import math
 
 from plumbing.core import sfx
-from sketch import INK, GREY, LGREY, RED, GREEN, ORANGE, YEL_BG, VIOLET, VIO_BG, CLAUDE, CLAUDE_BG
+from sketch import INK, GREY, LGREY, RED, RED_BG, GREEN, GREEN_BG, BLUE, BLUE_BG, ORANGE, YEL_BG, VIOLET, VIO_BG, CLAUDE, CLAUDE_BG
 
 
 def browser(k, sid, x, y, w, h, t=None, url=None):
@@ -339,3 +339,46 @@ def balance(k, sid, cx, y, w=700, tilt=0.0, t=None, color=INK, d=0.5):
         pans.append((px, py + 150))
     k.svg(sid, g, t, d)
     return tuple(pans)
+
+
+def gamepad(k, sid, x, y, w=300, t=None):
+    """Game controller (body, grips, d-pad, 4 buttons, 2 sticks); top-left at (x, y), w wide, ~0.62*w tall.
+    Its centre is about (x + w/2, y + w*0.25); a k.cross there with s = w/120 strikes it out."""
+    h = w * 0.5
+    for i, gx in enumerate((x + w * 0.2, x + w * 0.8)):
+        k.ellipse('%sg%d' % (sid, i), gx, y + h * 0.8, w * 0.34, h * 0.95, t=t, stroke=INK, fill='#dee2e6', fs='solid', sw=3)
+    k.ellipse(sid, x + w / 2, y + h * 0.45, w * 0.92, h * 0.85, t=t, stroke=INK, fill='#dee2e6', fs='solid', sw=3)
+    k.line(sid + 'p1', x + w * 0.14, y + h * 0.42, x + w * 0.3, y + h * 0.42, t=t, stroke=INK, sw=6)
+    k.line(sid + 'p2', x + w * 0.22, y + h * 0.26, x + w * 0.22, y + h * 0.58, t=t, stroke=INK, sw=6)
+    for i, (dx, dy, col, bg) in enumerate([(0, -0.15, GREEN, GREEN_BG), (0.07, 0, RED, RED_BG), (0, 0.15, BLUE, BLUE_BG),
+                                           (-0.07, 0, ORANGE, YEL_BG)]):
+        k.ellipse('%sb%d' % (sid, i), x + w * (0.78 + dx), y + h * (0.42 + dy), w * 0.06, w * 0.06, t=t, stroke=col,
+                  fill=bg, fs='solid', sw=2.5)
+    for i, sx in enumerate((0.38, 0.62)):
+        k.ellipse('%ss%d' % (sid, i), x + w * sx, y + h * 0.66, w * 0.11, w * 0.11, t=t, stroke=INK, fill='#adb5bd',
+                  fs='solid', sw=2.5)
+
+
+def heart(k, sid, cx, cy, s=1.0, t=None, color=RED, fill='#ffc9c9', d=0.4):
+    """Heart (love, likes); centre at (cx, cy), ~100*s wide."""
+    pts = []
+    for i in range(40):
+        a = i * 2 * math.pi / 40
+        x = 16 * math.sin(a) ** 3
+        y = 13 * math.cos(a) - 5 * math.cos(2 * a) - 2 * math.cos(3 * a) - math.cos(4 * a)
+        pts.append([cx + x * 3.1 * s, cy - y * 3.1 * s])
+    k.svg(sid, k.g('polygon', [pts], stroke=color, sw=3, fill=fill, fs='hachure'), t, d)
+
+
+def plug(k, sid, x, y, gap=140, t=None, color=INK, d=0.5):
+    """Unplugged cable: plug (cable from the left) facing a wall socket, `gap` px apart; plug tip at (x, y)."""
+    g = k.g('line', [x - 260, y, x - 110, y], stroke=color, sw=4)
+    g += k.g('rectangle', [x - 110, y - 45, 90, 90], stroke=color, sw=3, fill='#e9ecef', fs='solid')
+    g += k.g('line', [x - 20, y - 22, x, y - 22], stroke=color, sw=5)
+    g += k.g('line', [x - 20, y + 22, x, y + 22], stroke=color, sw=5)
+    sx = x + gap
+    g += k.g('rectangle', [sx, y - 80, 120, 160], stroke=color, sw=3, fill='#fff', fs='solid')
+    g += k.g('rectangle', [sx + 20, y - 30, 14, 16], stroke=color, sw=2.5, fill=color, fs='solid')
+    g += k.g('rectangle', [sx + 20, y + 14, 14, 16], stroke=color, sw=2.5, fill=color, fs='solid')
+    g += k.g('line', [sx + 120, y, sx + 260, y], stroke=color, sw=4)
+    k.svg(sid, g, t, d)
