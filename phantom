@@ -24,6 +24,7 @@ COMMANDS=(
     "edit;process-audio;r;run audio_processing/process_audio.sh;[-R|--recursive] <path>"
     "edit;inspect-video;r;py review.video_inspector;<video_path> [arguments]"
     "edit;review-audio;r;py review.audio_review;<video_or_audio_path> [arguments]"
+    "edit;review-repetition;r;py review.repetition_review;<trimmed.srt> [--no-llm] [--no-embeddings] [--json-out <file>]"
     "edit;caption;r;py video_editing.auto_caption;<video_path> [arguments]"
     "edit;downscale;r;py video_editing.downscale;<video_path> [arguments]"
     "edit;transcribe-cloud;r;py video_editing.transcribe_cloud;<video_path> [arguments]"
