@@ -34,6 +34,7 @@ metadata/recommendations/my_videos.json
 data/studio
 data/x
 metadata/recommendations/my_videos_embeddings.npy
+metadata/recommendations/my_videos_embeddings_video_ids.json
 *.npy
 
 # AI models
