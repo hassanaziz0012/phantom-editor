@@ -172,6 +172,7 @@ A run takes roughly 5 to 8 minutes per video.
 For each successfully processed project, read `<project folder>/summary.md`. It contains:
 - a line like `Input: raw.mp4 (1920x1080, 30fps) -> final.mp4 (08:27)`: the number in brackets is the **final length**
 - a `## Review flags` section: the **review flags** (or `none`)
+- a `## Repetition flags` section: the **repetition flags**, places where the video repeats something said earlier (or `none`). Each line is `<repeat range> repeats <original range> [cut|tighten|check]: <reason> ("<quote>")`. A `Note:` line first means the list may be incomplete (the Claude judge or the embeddings failed, or the flags came from an earlier run).
 - a `## Timing` section ending in `total 5m13s`: the **runtime**
 
 Helpful commands:
@@ -179,6 +180,7 @@ Helpful commands:
 ```bash
 grep -m1 'final.mp4 (' "<project folder>/summary.md"
 awk '/^## Review flags/{f=1;next} /^## /{f=0} f' "<project folder>/summary.md"
+awk '/^## Repetition flags/{f=1;next} /^## /{f=0} f' "<project folder>/summary.md"
 grep -o 'total [0-9hms. ]*' "<project folder>/summary.md"
 ```
 
@@ -200,6 +202,7 @@ When everything is finished, show the user ONE markdown table with ONE row per v
 - **Review flags**: the flags from summary.md (type, timestamp range, confidence), `none`, or `-` if not processed.
 
 Under the table add short notes:
+- **Repetition** (REQUIRED for every `Processed` / `Processed (with cuts)` row): a `### Repetition: <project>` heading, then every repetition flag from summary.md as a bullet, as is: timestamps, action, reason and quote. These are passages where the user repeats themselves, which hurts retention, so the user wants all of them. Write `none` if the section says `none`, and copy any `Note:` line. They go here, not in the table's Review flags column (that column is only the audio/video flags).
 - For every row with status `Organized only`: print the mistake markers from its `mistakes.txt` and say that processing was NOT run. Ask the user for the exact ranges to cut, as `START-END` (e.g. `02:05-02:17`), checked in their video player.
 - For every `Processed (with cuts)` row: list the ranges that were cut (and the old ranges, if `cuts.txt` was replaced).
 - For every failed video: the last lines of its log.
