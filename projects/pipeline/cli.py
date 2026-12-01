@@ -13,7 +13,7 @@ from projects.pipeline.context import Outputs, PipelineContext, Scripts
 from projects.pipeline.cuts import CUTS_FILENAME, load_cuts
 from projects.pipeline.runner import PipelineRunner, plan_steps
 from projects.pipeline.status import confirm_execution, print_overview
-from projects.pipeline.steps import ENCODE_STEP, REVIEW_STEP, build_steps
+from projects.pipeline.steps import ENCODE_STEP, REPETITION_STEP, REVIEW_STEP, build_steps
 from projects.pipeline.summary import RunSummary, format_duration, write_summary
 
 RULE = "=" * 60
@@ -44,7 +44,7 @@ def parse_cli_args() -> argparse.Namespace:
     parser.add_argument("-y", "--yes", action="store_true", help="Skip confirmation prompt and proceed automatically.")
     parser.add_argument("-f", "--force", action="store_true",
                         help="Force re-execution of all pipeline steps, ignoring existing step files.")
-    parser.add_argument("--skip-review", action="store_true", help="Skip audio and video inspection review step.")
+    parser.add_argument("--skip-review", action="store_true", help="Skip the review steps (audio/video inspection and repetition review).")
     parser.add_argument(
         "--encoder", choices=("colab", "local"), default="colab",
         help="Where Step 4 encodes final.mp4: 'colab' (free Colab T4 GPU, NVENC; the default) or "
@@ -114,7 +114,7 @@ def existing_output_names(ctx: PipelineContext) -> list[str]:
     o = ctx.outputs
     candidates = [
         o.srt, o.srt_1word, o.step2, o.processed_audio, o.final, o.metadata,
-        o.trimmed_srt, ctx.video_dir / "trimmed-1word.srt",
+        o.trimmed_srt, ctx.video_dir / "trimmed-1word.srt", o.repetition,
     ]
     return list(dict.fromkeys(p.name for p in candidates if p.exists()))
 
@@ -158,7 +158,7 @@ def finish_summary(ctx: PipelineContext, total: float) -> None:
     if ctx.args.clean_intermediates and final.exists():
         clean_intermediates(ctx)
     summary.output_files = existing_output_names(ctx)
-    path = write_summary(summary, REVIEW_STEP, ctx.video_dir)
+    path = write_summary(summary, REVIEW_STEP, REPETITION_STEP, ctx.video_dir)
     print_success(f" Run summary saved at: {path}")
 
 

@@ -55,6 +55,30 @@ class VideoFlag:
 
 
 @dataclass
+class RepetitionFlag:
+    start: float
+    end: float
+    action: str  # "cut", "tighten", or "check" when the judge didn't run
+    reason: str
+    quote: str
+    original_start: float | None = None
+    original_end: float | None = None
+
+    @classmethod
+    def from_json(cls, item: dict) -> "RepetitionFlag":
+        has_original = "original_start" in item
+        return cls(
+            start=to_float(item.get("start")),
+            end=to_float(item.get("end")),
+            action=str(item.get("action", "check")),
+            reason=str(item.get("reason", "")),
+            quote=str(item.get("quote", "")),
+            original_start=to_float(item.get("original_start")) if has_original else None,
+            original_end=to_float(item.get("original_end")) if has_original else None,
+        )
+
+
+@dataclass
 class RunSummary:
     project_title: str
     raw_input_filename: str
@@ -69,6 +93,11 @@ class RunSummary:
     steps: dict[int, StepRecord] = field(default_factory=dict)
     audio_flags: list[AudioFlag] = field(default_factory=list)
     video_flags: list[VideoFlag] = field(default_factory=list)
+    # Step 8: passages that repeat something said earlier (from repetition.json).
+    repetition_flags: list[RepetitionFlag] = field(default_factory=list)
+    # Why the repetition flags are incomplete (judge or embeddings failed, or a
+    # skipped step reusing an earlier repetition.json); empty when all went well.
+    repetition_note: str = ""
     # True when Step 4 already ran black-screen detection inline, so Step 6
     # does not need the standalone video inspector.
     inline_video_qc: bool = False
@@ -118,7 +147,24 @@ def _review_lines(summary: RunSummary) -> list[str]:
     return lines
 
 
-def write_summary(summary: RunSummary, review_step_index: int, output_dir: Path) -> Path:
+def _repetition_lines(summary: RunSummary) -> list[str]:
+    lines = []
+    for flag in summary.repetition_flags:
+        line = f"- {format_timestamp(flag.start)}-{format_timestamp(flag.end)}"
+        if flag.original_start is not None:
+            line += f" repeats {format_timestamp(flag.original_start)}-{format_timestamp(flag.original_end)}"
+        line += f" [{flag.action}]"
+        if flag.reason:
+            line += f": {flag.reason}"
+        if flag.quote:
+            line += f' ("{flag.quote}")'
+        lines.append(line)
+    return lines
+
+
+def write_summary(
+    summary: RunSummary, review_step_index: int, repetition_step_index: int, output_dir: Path
+) -> Path:
     """Write summary.md for the run and return its path."""
     fps = summary.fps
     fps_str = f"{int(fps)}" if fps.is_integer() else f"{fps:g}"
@@ -145,6 +191,16 @@ def write_summary(summary: RunSummary, review_step_index: int, output_dir: Path)
     else:
         review_body = "\n".join(_review_lines(summary)) or "none"
 
+    repetition_step = summary.steps.get(repetition_step_index)
+    if repetition_step is None or repetition_step.status == "failed" or (
+        repetition_step.status == "skipped" and not summary.repetition_note
+    ):
+        repetition_body = "repetition review not run"
+    else:
+        repetition_body = "\n".join(_repetition_lines(summary)) or "none"
+        if summary.repetition_note:
+            repetition_body = f"Note: {summary.repetition_note}\n{repetition_body}"
+
     cuts_line = ""
     if summary.cuts:
         cuts_line = f"Cuts (cuts.txt): {', '.join(format_cut(c) for c in summary.cuts)}\n"
@@ -158,6 +214,9 @@ Input: {summary.raw_input_filename} ({summary.resolution}, {fps_str}fps) -> fina
 
 ## Review flags
 {review_body}
+
+## Repetition flags
+{repetition_body}
 
 ## Timing
 {" | ".join(timing)}

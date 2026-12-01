@@ -5,11 +5,13 @@ from projects.pipeline.runner import Step
 from projects.pipeline.steps import raw
 from projects.pipeline.steps.audio import process_audio
 from projects.pipeline.steps.metadata import create_metadata
+from projects.pipeline.steps.repetition import repetition_skip_reason, review_repetition
 from projects.pipeline.steps.review import review, review_skip_reason
 from projects.pipeline.steps.transcribe import transcribe
 from projects.pipeline.steps.verify import verify_final
 
 REVIEW_STEP = 6
+REPETITION_STEP = 8
 ENCODE_STEP = 4
 
 
@@ -20,6 +22,7 @@ def build_steps(ctx: PipelineContext) -> list[Step]:
     final.mp4 (which it transcribes into trimmed.srt), so it starts in the
     background and its transcription and LLM calls overlap the review. Step 1
     also runs in the background: nothing before the metadata step needs it.
+    Step 8 (repetition review) reads trimmed.srt, so it waits for Step 7.
     """
     args = ctx.args
     return [
@@ -59,5 +62,11 @@ def build_steps(ctx: PipelineContext) -> list[Step]:
             REVIEW_STEP, "Audio & Video Review", "Review Final Video (Audio & Video Inspection)",
             "Review final video (audio_review.py + video_inspector.py)",
             review, skip_check=review_skip_reason, invalidates_downstream=False,
+        ),
+        Step(
+            REPETITION_STEP, "Repetition Review", "Review Transcript for Repetition",
+            "Find repeated passages in trimmed.srt (phrases + Gemini + Claude) -> repetition.json",
+            review_repetition, skip_check=repetition_skip_reason, invalidates_downstream=False,
+            waits_for=(7,),
         ),
     ]

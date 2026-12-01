@@ -26,6 +26,8 @@ class Outputs:
     processed_audio: Path
     final: Path
     metadata: Path
+    # Step 8's repetition review of trimmed.srt.
+    repetition: Path
 
     @classmethod
     def for_project(cls, main_video: Path, video_dir: Path) -> "Outputs":
@@ -38,6 +40,7 @@ class Outputs:
             processed_audio=video_dir / "processed-audio.wav",
             final=video_dir / f"final{main_video.suffix or '.mp4'}",
             metadata=video_dir / "metadata.json",
+            repetition=video_dir / "repetition.json",
         )
 
 
@@ -51,6 +54,7 @@ class Scripts:
     auto_create_metadata: str
     audio_review: str
     video_inspector: str
+    repetition_review: str
 
     @classmethod
     def locate(cls) -> "Scripts":
@@ -61,6 +65,7 @@ class Scripts:
             auto_create_metadata="metadata.auto_create_metadata",
             audio_review="review.audio_review",
             video_inspector="review.video_inspector",
+            repetition_review="review.repetition_review",
         )
         for script in vars(scripts).values():
             found = script.is_file() if isinstance(script, Path) else importlib.util.find_spec(script) is not None
