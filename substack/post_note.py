@@ -55,21 +55,22 @@ async def _find_own_note_url(page: Page, text: str) -> Optional[str]:
     """
     Link to the newest note on the logged-in user's own profile, or None.
 
-    The handle comes from SUBSTACK_HANDLE if set, otherwise from where
-    https://substack.com/profile redirects to when logged in. A note is only accepted if
-    it is on that profile and, when we have text, its card contains the start of our text.
+    The handle comes from SUBSTACK_HANDLE if set, otherwise from the logged-in user's
+    profile API. A note is only accepted if it is on that profile and, when we have text,
+    its card contains the start of our text.
     """
     handle = os.environ.get("SUBSTACK_HANDLE", "").strip().lstrip("@")
-    if handle:
-        profile_url = f"https://substack.com/@{handle}"
-        await page.goto(profile_url, wait_until="domcontentloaded")
-    else:
-        await page.goto("https://substack.com/profile", wait_until="domcontentloaded")
-        await page.wait_for_timeout(2000)
-        m = re.match(r"https://substack\.com/@([^/?#]+)", page.url)
-        if not m:
+    if not handle:
+        # Must run on a substack.com page so the request carries the session cookies
+        handle = await page.evaluate(
+            """async () => {
+                const r = await fetch('/api/v1/user/profile/self', {credentials: 'include'});
+                return r.ok ? ((await r.json()).handle || '') : '';
+            }"""
+        )
+        if not handle or not re.fullmatch(r"[\w.-]+", handle):
             return None
-        handle = m.group(1)
+    await page.goto(f"https://substack.com/@{handle}", wait_until="domcontentloaded")
     own_prefix = f"https://substack.com/@{handle}".lower()
     snippet = " ".join(text.split())[:30] if text else ""
 
@@ -176,7 +177,9 @@ async def post_substack_note(
             # ----------------------------------------------------------------------
             # Step 2: Locate Modal Dialog
             # ----------------------------------------------------------------------
-            dialog = page.get_by_role("dialog")
+            # Substack's toasts ("Note sent", "Failed to send note") also have role="dialog",
+            # so pin the locator to the composer: the only dialog with a text box.
+            dialog = page.get_by_role("dialog").filter(has=page.get_by_role("textbox"))
             await dialog.wait_for(state="visible", timeout=10000)
             print("Composer modal opened.")
 
@@ -244,14 +247,23 @@ async def post_substack_note(
             print("Post button is active. Publishing note...")
             await post_btn.click()
 
-            # Wait for modal dialog to dismiss; if it stays open the note was not posted
-            try:
-                await dialog.wait_for(state="hidden", timeout=15000)
-            except PlaywrightError:
-                raise RuntimeError(
-                    "The Substack composer did not close after clicking Post, so the note was probably not published."
-                )
-            print("Modal dismissed successfully.")
+            # Substack confirms with a "Note sent" toast and closes the composer, or shows a
+            # "Failed to send note" toast and leaves it open.
+            sent_toast = page.get_by_role("dialog").filter(has_text="Note sent")
+            failed_toast = page.get_by_role("dialog").filter(has_text="Failed to send note")
+            deadline = time.time() + 30
+            while True:
+                if await failed_toast.count() > 0:
+                    raise RuntimeError("Substack showed 'Failed to send note', so the note was not published.")
+                if await sent_toast.count() > 0 or await dialog.count() == 0:
+                    break
+                if time.time() > deadline:
+                    raise RuntimeError(
+                        "The Substack composer did not close after clicking Post, so the note was probably not "
+                        "published. Check your Substack profile before retrying."
+                    )
+                await page.wait_for_timeout(500)
+            print("Substack confirmed the note was sent.")
             await page.wait_for_timeout(3000)
 
             # ----------------------------------------------------------------------

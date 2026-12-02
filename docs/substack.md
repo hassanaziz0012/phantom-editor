@@ -60,5 +60,5 @@ Automates publishing short-form Substack Notes with optional image or video atta
   - Attaches images or video via hidden file input elements.
   - Types the note text into the rich-text composer.
   - Monitors the *"Post"* button until uploads finish processing and clicks to publish.
-  - Fails if the composer doesn't close after posting.
-  - Finds the new note on your own profile (`substack.com/@<handle>`, from the `SUBSTACK_HANDLE` env var or the `substack.com/profile` redirect) and prints its URL. If it can't find your note, it prints a warning instead of a guessed link.
+  - Waits for Substack's "Note sent" toast (or the composer closing). Fails on a "Failed to send note" toast, or if neither happens within 30 seconds.
+  - Finds the new note on your own profile (`substack.com/@<handle>`, from the `SUBSTACK_HANDLE` env var or the logged-in user's `/api/v1/user/profile/self`) and prints its URL. If it can't find your note, it prints a warning instead of a guessed link.

@@ -11,6 +11,7 @@ date; the tweet, Substack note and email are then left for you to send on the da
 import argparse
 import io
 import mimetypes
+import os
 import shlex
 import socket
 import subprocess
@@ -739,7 +740,8 @@ def main():
         for heading, done, module_args, command in steps:
             print(f"\n{heading}...")
             try:
-                subprocess.run(python_module(*module_args), check=True)
+                # Flush each line as printed, so the step's stdout and stderr show up in order
+                subprocess.run(python_module(*module_args), check=True, env={**os.environ, "PYTHONUNBUFFERED": "1"})
                 print(f"✅ {done}!")
             except Exception as e:
                 print(f"⚠️  Step failed: {e}")
