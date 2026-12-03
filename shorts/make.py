@@ -11,8 +11,9 @@ Cut vertical Shorts out of a finished long-form project.
    - talking-head parts: a 9:16 crop of final-face.mp4 around the face
    - B-roll parts (timed from broll/scene-list.txt): B-roll on top (broll/renders/packed.mp4,
      or final.mp4 with its face bubble covered), and the face crop on the bottom half
-   The face position is detected per layout piece (OpenCV Haar cascade, median over frames).
-3. Shorts captions (the `shorts` preset from auto_caption) are burned in.
+   The face is detected per layout piece (OpenCV Haar cascade, see shorts/face.py).
+3. Captions are burned in (shorts/captions.py): one short line at a time with the spoken word
+   highlighted, placed per layout piece so they stay off the face.
 
 Writes <project>/shorts/NN/short.mp4 and meta.json.
 """
@@ -33,8 +34,8 @@ from PIL import Image
 
 import metadata.utils as utils
 from shared.srt import parse_srt
-from shared.timecodes import format_srt_timestamp
-from video_editing.auto_caption import PRESETS, convert_srt_to_ass
+from shorts.captions import DEFAULT_STYLE, STYLES, CaptionWord, Piece, build_ass, subtitles_filter
+from shorts.face import detect_face
 
 W, H = 1080, 1920
 SRC_W, SRC_H = 1920, 1080
@@ -291,87 +292,19 @@ def face_crop(width: int, face_x: float) -> str:
     return f"crop={width}:{SRC_H}:{x}:0"
 
 
-_CASCADE = None
-
-
-def detect_face_x(video: Path, a: float, z: float, fallback: float = 0.5) -> float:
-    """Horizontal centre (0-1) of the face in video between a and z.
-
-    Samples frames evenly (every 0.5s, 3-20 frames), finds the largest frontal face in each with
-    OpenCV's Haar cascade and returns the median centre. Same input, same answer.
-    """
-    global _CASCADE
-    import cv2
-    import numpy as np
-
-    if _CASCADE is None:
-        _CASCADE = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
-    dw, dh = 640, 360
-    dur = max(z - a, 0.1)
-    n = int(min(max(dur / 0.5, 3), 20))
-    fps = n / dur
-    raw = subprocess.run(
-        ["ffmpeg", "-v", "error", "-ss", f"{a:.3f}", "-t", f"{dur:.3f}", "-i", str(video),
-         "-vf", f"fps={fps:.5f},scale={dw}:{dh},format=gray", "-f", "rawvideo", "-"],
-        capture_output=True, check=True,
-    ).stdout
-    frames = np.frombuffer(raw, np.uint8)[: len(raw) // (dw * dh) * dw * dh].reshape(-1, dh, dw)
-    centres = []
-    for f in frames:
-        faces = _CASCADE.detectMultiScale(f, scaleFactor=1.1, minNeighbors=6, minSize=(dh // 6, dh // 6))
-        if len(faces):
-            x, y, w, h = max(faces, key=lambda r: r[2] * r[3])
-            centres.append((x + w / 2) / dw)
-    return float(np.median(centres)) if centres else fallback
-
-
 # ---------------------------------------------------------------- rendering
 
-def write_captions(segments: list[Segment], path: Path) -> None:
-    preset = PRESETS["shorts"]
-    entries = []
-    offset = 0.0
-    for seg in segments:
-        group: list[Word] = []
-
-        def flush():
-            if group:
-                entries.append((offset + group[0].start - seg.start, offset + group[-1].end - seg.start,
-                                " ".join(w.text for w in group)))
-                group.clear()
-
-        for i, w in enumerate(seg.words):
-            if group and (len(group) >= preset.max_words or w.start - group[-1].end > 0.35):
-                flush()
-            group.append(w)
-            if re.search(r"[.?!,;:]$", w.text):
-                flush()
-        flush()
-        offset += seg.duration
-    # Hold each caption until the next one starts (no flicker in short gaps).
-    lines = []
-    for i, (s, e, text) in enumerate(entries):
-        if i + 1 < len(entries) and entries[i + 1][0] - e < 0.5:
-            e = entries[i + 1][0]
-        lines.append(f"{i + 1}\n{format_srt_timestamp(max(s, 0))} --> {format_srt_timestamp(e)}\n{text}\n")
-    path.write_text("\n".join(lines), encoding="utf-8")
-
-
 def render_clip(project: Path, segments: list[Segment], scenes, out: Path, face_x: float | None, bg: str,
-                broll: BrollSource) -> list[dict]:
+                broll: BrollSource, caption_style: str = DEFAULT_STYLE) -> list[dict]:
     """Renders the Short. Returns the layout pieces it used, for meta.json."""
     final, face = project / "final.mp4", project / "final-face.mp4"
     layout: list[dict] = []
     last_x = 0.5
-    preset = PRESETS["shorts"]
+    pieces: list[Piece] = []
+    words: list[CaptionWord] = []
+    out_t = 0.0  # where the current segment starts in the Short
     with tempfile.TemporaryDirectory(prefix="shorts_") as tmp:
         tmpd = Path(tmp)
-        srt, ass = tmpd / "c.srt", tmpd / "c.ass"
-        write_captions(segments, srt)
-        convert_srt_to_ass(
-            str(srt), str(ass), W, H, preset.font_size, preset.bottom_margin,
-            uppercase=preset.uppercase, width=preset.width, font_name=preset.font_name, animated=preset.animated,
-        )
 
         inputs: list[str] = []
         filters: list[str] = []
@@ -389,10 +322,13 @@ def render_clip(project: Path, segments: list[Segment], scenes, out: Path, face_
         for si, seg in enumerate(segments):
             for pi, (a, z, is_broll) in enumerate(split_by_layout(seg, scenes)):
                 dur = z - a
-                fx = face_x if face_x is not None else detect_face_x(face, a, z, fallback=last_x)
-                last_x = fx
-                layout.append({"start": round(a, 3), "end": round(z, 3),
-                               "layout": "stacked" if is_broll else "face", "face_x": round(fx, 3)})
+                box = detect_face(face, a, z, fallback_x=last_x)
+                if face_x is not None:
+                    box.cx = face_x
+                fx = last_x = box.cx
+                kind = "stacked" if is_broll else "face"
+                pieces.append(Piece(out_t + a - seg.start, out_t + z - seg.start, kind, box))
+                layout.append({"start": round(a, 3), "end": round(z, 3), "layout": kind, **box.to_json()})
                 f_in = add_input(face, a, dur)
                 tag = f"s{si}p{pi}"
                 if is_broll:
@@ -417,10 +353,14 @@ def render_clip(project: Path, segments: list[Segment], scenes, out: Path, face_
                 f"afade=t=out:st={fade_out:.3f}:d={AUDIO_FADE}[a{si}]"
             )
             alabels.append(f"[a{si}]")
+            words += [CaptionWord(out_t + w.start - seg.start, out_t + w.end - seg.start, w.text) for w in seg.words]
+            out_t += seg.duration
+
+        build_ass(words, pieces, tmpd / "c.ass", caption_style)
 
         filters.append(f"{''.join(vlabels)}concat=n={len(vlabels)}:v=1:a=0[vc]")
         filters.append(f"{''.join(alabels)}concat=n={len(alabels)}:v=0:a=1[aout]")
-        filters.append("[vc]subtitles=c.ass[vout]")
+        filters.append(f"[vc]{subtitles_filter('c.ass')}[vout]")
 
         cmd = [
             "ffmpeg", "-v", "error", "-y", *inputs,
@@ -456,6 +396,8 @@ def main() -> None:
     p.add_argument("--only", help="Render only these clip numbers, e.g. 1,3")
     p.add_argument("--face-x", type=float, default=None,
                    help="Force the horizontal centre of your face, 0-1 (default: detected per layout piece)")
+    p.add_argument("--captions", choices=sorted(STYLES), default=DEFAULT_STYLE,
+                   help=f"Caption look (default {DEFAULT_STYLE})")
     p.add_argument("--dry-run", action="store_true", help="Print the plan without rendering")
     p.add_argument("--profile", help="BrowserLLM profile")
     args = p.parse_args()
@@ -516,7 +458,8 @@ def main() -> None:
             if old != clip_dir and old.is_dir():
                 shutil.rmtree(old)
         clip_dir.mkdir(exist_ok=True)
-        layout = render_clip(project, segments, scenes, clip_dir / "short.mp4", args.face_x, bg, broll)
+        layout = render_clip(project, segments, scenes, clip_dir / "short.mp4", args.face_x, bg, broll,
+                             args.captions)
         meta = {
             "title": clip.get("title"),
             "description": clip.get("description"),
@@ -527,6 +470,7 @@ def main() -> None:
             "segments": [[round(s.start, 3), round(s.end, 3)] for s in segments],
             "transcript": " ".join(w.text for s in segments for w in s.words),
             "layout": layout,
+            "caption_style": args.captions,
             "source_project": project.name,
             "source_video_id": video_id,
             "status": "pending_review",
