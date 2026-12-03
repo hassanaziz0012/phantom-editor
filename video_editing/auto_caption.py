@@ -104,7 +104,7 @@ def convert_srt_to_ass(srt_path, ass_path, video_width, video_height, font_size,
             text = text.upper()
             
         # Wrap text to width characters per line
-        wrapped_text = textwrap.fill(text, width=width)
+        wrapped_text = textwrap.fill(text, width=width, break_long_words=False, break_on_hyphens=False)
         lines_list = wrapped_text.split('\n')
         
         # Estimate text dimensions without Pillow
