@@ -57,7 +57,7 @@ COMMANDS=(
     "research reddit;search,scrapesearch,scrape-search;;py reddit.scrape_search;<query> [--sort <sort>] [--time <time>] [--limit <int>] [--headless] [--json]"
     "research reddit;profile,scrape-profile,user;;py reddit.scrape_profile;<username_or_url> [--posts <int>] [--comments <int>] [--sort <sort>] [--time <time>] [--json]"
     "research reddit;serve;;py reddit.serve;[--port <int>] [--headless]   (answers post/feed scrape requests as JSON lines on stdin)"
-    "research skool;post,scrape,scrape-post;;py skool.scrape_post;<url> [--max-comments <int>] [--headless] [--json]"
+    "research skool;post,scrape,scrape-post;;py skool.scrape_post;<url> [--max-comments <int>] [--sort oldest|top] [--headless] [--json]"
     "research skool;community,scrapecommunity,scrape-community;;py skool.scrape_community;<url_or_slug> [--limit <int>] [-o|--output <file>] [--headless] [--json]"
 
     "ideas;from-comments,generate-from-comments;r;py ideas.comments.generate_ideas;<video> [--limit <int>] [--order <relevance|time>] [--no-export] [--json]"

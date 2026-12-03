@@ -2,13 +2,15 @@
 Skool Post Scraper using Playwright & Chrome DevTools Protocol (CDP).
 
 Scrapes post details (author, date posted, body, attached images, likes count,
-comments count) and threaded comments/replies from any Skool post URL by attaching
-to a persistent native Google Chrome instance via CDP.
+comments count) from any Skool post URL by attaching to a persistent native Google
+Chrome instance via CDP. Threaded comments/replies come from Skool's comments API,
+called with the same logged-in browser session.
 
 Usage:
     phantom research skool post "https://www.skool.com/maker-zero/0-to-15kmonth-in-8-months-thanks-nick"
     phantom research skool post "https://www.skool.com/..." --json
     phantom research skool post "https://www.skool.com/..." --max-comments 50
+    phantom research skool post "https://www.skool.com/..." --max-comments 10 --sort top
 """
 
 import argparse
@@ -34,6 +36,7 @@ class CommentData(BaseModel):
     author: str = Field(description="Username/Name of the commenter")
     text: str = Field(description="Content text of the comment")
     date_posted: str = Field(description="Date/time when comment was posted")
+    upvotes: int = Field(default=0, description="Number of likes on the comment")
     replies: List["CommentData"] = Field(default_factory=list, description="List of direct replies to this comment")
 
 
@@ -49,6 +52,85 @@ class ScrapedSkoolPost(BaseModel):
 
 
 # ==============================================================================
+# Comments API
+# ==============================================================================
+COMMENTS_API = "https://api2.skool.com/posts/{post_id}/comments"
+COMMENTS_PAGE_SIZE = 25  # the API rejects larger limits
+
+
+async def get_post_meta(page) -> dict:
+    """Reads the post's ids and untruncated content from the page's __NEXT_DATA__."""
+    raw = await page.eval_on_selector("#__NEXT_DATA__", "e => e.textContent")
+    post = json.loads(raw)["props"]["pageProps"]["postTree"]["post"]
+    meta = post.get("metadata") or {}
+    title, content = meta.get("title") or "", _clean_text(meta.get("content"))
+    return {
+        "id": post["id"],
+        "groupId": post["groupId"],
+        "body": f"{title}\n\n{content}".strip() if content else title,
+        "likes_count": str(meta.get("upvotes", 0)),
+        "comments_count": str(meta.get("comments", 0)),
+    }
+
+
+def _clean_text(text: Optional[str]) -> str:
+    # Mentions are stored as [@Name](obj://user/...)
+    return re.sub(r"\[(@[^\]]+)\]\(obj://[^)]*\)", r"\1", text or "").strip()
+
+
+def _to_comment(node: dict) -> CommentData:
+    post = node["post"]
+    user = post.get("user") or {}
+    author = f"{user.get('first_name', '')} {user.get('last_name', '')}".strip() or user.get("name", "Unknown")
+    text = _clean_text(post.get("metadata", {}).get("content"))
+    return CommentData(
+        author=author,
+        text=text,
+        date_posted=post.get("created_at", "Unknown"),
+        upvotes=post.get("metadata", {}).get("upvotes") or 0,
+        replies=[_to_comment(child) for child in node.get("children") or []],
+    )
+
+
+async def fetch_comments(context, post_id: str, group_id: str, max_comments: int, sort: str) -> List[CommentData]:
+    """
+    Pages through the comments API (oldest first) using the logged-in browser
+    session. Fetches every comment when sort is "top", so ranking is over the whole thread.
+    """
+    base = f"{COMMENTS_API.format(post_id=post_id)}?group-id={group_id}&limit={COMMENTS_PAGE_SIZE}"
+    nodes, url = [], base
+    while True:
+        resp = await context.request.get(url)
+        if not resp.ok:
+            raise RuntimeError(f"Comments API returned {resp.status}: {(await resp.text())[:200]}")
+        data = await resp.json()
+        batch = (data.get("post_tree") or {}).get("children") or []
+        nodes.extend(batch)
+        total = sum(1 + len(n.get("children") or []) for n in nodes)
+        if len(batch) < COMMENTS_PAGE_SIZE or not data.get("last"):
+            break
+        if sort != "top" and total >= max_comments:
+            break
+        url = f"{base}&created-gt={data['last']}"
+
+    comments = [_to_comment(n) for n in nodes]
+    if sort == "top":
+        comments.sort(key=lambda c: c.upvotes, reverse=True)
+        for c in comments:
+            c.replies.sort(key=lambda r: r.upvotes, reverse=True)
+
+    # Trim to max_comments, counting replies
+    kept, count = [], 0
+    for c in comments:
+        if count >= max_comments:
+            break
+        c.replies = c.replies[: max(0, max_comments - count - 1)]
+        kept.append(c)
+        count += 1 + len(c.replies)
+    return kept
+
+
+# ==============================================================================
 # Scraper Logic
 # ==============================================================================
 async def scrape_skool_post(
@@ -58,6 +140,7 @@ async def scrape_skool_post(
     port: int = CDP_PORT,
     profile_dir: Optional[Path] = None,
     quiet: bool = False,
+    sort: str = "oldest",
 ) -> ScrapedSkoolPost:
     """
     Scrapes post details and threaded comments from a Skool post URL using Playwright via Chrome CDP.
@@ -70,6 +153,7 @@ async def scrape_skool_post(
         port: Chrome remote debugging port (default: 9222).
         profile_dir: Path to Chrome profile directory.
         quiet: If True, suppresses all terminal logging (used with --json).
+        sort: "oldest" keeps Skool's thread order; "top" orders comments and replies by upvotes.
 
     Returns:
         ScrapedSkoolPost instance with all extracted data.
@@ -113,73 +197,12 @@ async def scrape_skool_post(
                 pass
 
             # ------------------------------------------------------------------
-            # 2. Scroll to Load Comments Up to max_comments
+            # 2. Extract Structured Post Data
             # ------------------------------------------------------------------
             if not quiet:
-                print(f"[*] Loading comments up to {max_comments}...")
+                print("[*] Extracting structured post details...")
 
-            last_reply_btn_count = 0
-            no_growth_count = 0
-            while no_growth_count < 3:
-                # Count current reply buttons on page
-                curr_count = await page.get_by_role("button", name=re.compile(r"^Reply$", re.I)).count()
-                if curr_count >= max_comments:
-                    break
-
-                if curr_count == last_reply_btn_count:
-                    no_growth_count += 1
-                else:
-                    no_growth_count = 0
-                last_reply_btn_count = curr_count
-
-                # Scroll down
-                await page.evaluate("window.scrollBy(0, 2500)")
-                await asyncio.sleep(0.8)
-
-            # ------------------------------------------------------------------
-            # 3. Expand "View X more replies" buttons
-            # ------------------------------------------------------------------
-            if not quiet:
-                print("[*] Expanding reply threads...")
-
-            max_expansions = 25
-            expansions = 0
-            while expansions < max_expansions:
-                view_replies_loc = page.get_by_text(re.compile(r"View\s+\d+\s+more\s+repl", re.I))
-                b_count = await view_replies_loc.count()
-                if b_count == 0:
-                    break
-
-                try:
-                    btn = view_replies_loc.first
-                    await btn.scroll_into_view_if_needed()
-                    await btn.click(timeout=2000)
-                    expansions += 1
-                    await asyncio.sleep(0.6)
-                except PlaywrightError:
-                    break
-
-            # ------------------------------------------------------------------
-            # 4. Expand "See more" on all long comment texts via fast JS click
-            # ------------------------------------------------------------------
-            if not quiet:
-                print("[*] Expanding comment texts...")
-
-            await page.evaluate("""() => {
-                const seeMores = Array.from(document.querySelectorAll('span, div, button')).filter(el => el.innerText && el.innerText.trim() === 'See more');
-                for (const el of seeMores) {
-                    try { el.click(); } catch (_) {}
-                }
-            }""")
-            await asyncio.sleep(0.3)
-
-            # ------------------------------------------------------------------
-            # 5. Extract Structured Post & Comment Data
-            # ------------------------------------------------------------------
-            if not quiet:
-                print("[*] Extracting structured post details and comments...")
-
-            extracted = await page.evaluate("""(maxComments) => {
+            extracted = await page.evaluate("""() => {
                 const data = {};
                 
                 // --- 1. POST DETAILS ---
@@ -253,131 +276,31 @@ async def scrape_skool_post(
                 }
                 data.comments_count = commentsCount;
 
-                // --- 2. COMMENTS DETAILS ---
-                const replyButtons = Array.from(document.querySelectorAll('button')).filter(b => b.innerText && b.innerText.trim() === 'Reply');
-                if (replyButtons.length === 0) {
-                    data.comments = [];
-                    return data;
-                }
-
-                let el = replyButtons[0];
-                while (el && el.children.length < 10) {
-                    el = el.parentElement;
-                }
-                const commentsContainer = el;
-
-                function parseSingleComment(node) {
-                    const aLink = Array.from(node.querySelectorAll('a[href*="/@"]')).find(a => {
-                        return a.innerText && /[a-zA-Z]/.test(a.innerText.trim()) && !a.innerText.trim().startsWith('@');
-                    });
-                    const cAuthor = aLink ? aLink.innerText.trim().replace(/\\u00a0/g, ' ') : "Unknown";
-
-                    let cDate = "Unknown";
-                    const allSpans = Array.from(node.querySelectorAll('span, div'));
-                    for (const s of allSpans) {
-                        if (s.children.length === 0 && s.innerText) {
-                            const txt = s.innerText.trim();
-                            const m = txt.match(/(?:•\\s*)?(\\d+[smhdwy]|yesterday|just now|\\d+\\s+(?:hours?|days?|months?|years?|minutes?)\\s+ago)/i);
-                            if (m) {
-                                cDate = m[1];
-                                break;
-                            }
-                        }
-                    }
-
-                    let cTextContainer = node.querySelector('div[class*="gMFF"], div[class*="ProseMirror"]');
-                    let cText = "";
-                    if (cTextContainer) {
-                        cText = cTextContainer.innerText.trim();
-                    } else {
-                        const textDivs = Array.from(node.querySelectorAll('div, span')).filter(d => {
-                            return d.children.length === 0 && 
-                                   !d.innerText.includes('Reply') && 
-                                   !d.innerText.includes(cAuthor) && 
-                                   !d.innerText.includes(cDate) &&
-                                   !/^\\d+$/.test(d.innerText.trim());
-                        });
-                        cText = textDivs.map(d => d.innerText.trim()).filter(Boolean).join(' ');
-                    }
-
-                    return {
-                        author: cAuthor,
-                        text: cText,
-                        date_posted: cDate,
-                        replies: []
-                    };
-                }
-
-                const commentsList = [];
-                let totalCommentCount = 0;
-                let currentTopLevel = null;
-
-                for (let i = 0; i < commentsContainer.children.length; i++) {
-                    if (totalCommentCount >= maxComments) break;
-
-                    const child = commentsContainer.children[i];
-                    const text = child.innerText.trim();
-                    if (/view\\s+\\d+\\s+more\\s+repl/i.test(text)) continue;
-
-                    const computed = window.getComputedStyle(child);
-                    const paddingLeft = parseFloat(computed.paddingLeft) || 0;
-                    const marginLeft = parseFloat(computed.marginLeft) || 0;
-                    const isIndented = (paddingLeft > 20 || marginLeft > 20);
-
-                    // Check if child is a wrapper containing multiple reply items
-                    if (isIndented && child.children.length > 1 && !child.querySelector('button[innerText*="Reply"]')) {
-                        for (let j = 0; j < child.children.length; j++) {
-                            if (totalCommentCount >= maxComments) break;
-                            const repChild = child.children[j];
-                            const parsedRep = parseSingleComment(repChild);
-                            if (parsedRep.author !== "Unknown" || parsedRep.text) {
-                                if (currentTopLevel) {
-                                    currentTopLevel.replies.push(parsedRep);
-                                } else {
-                                    commentsList.push(parsedRep);
-                                }
-                                totalCommentCount++;
-                            }
-                        }
-                    } else if (isIndented) {
-                        // Single indented reply
-                        const parsedRep = parseSingleComment(child);
-                        if (parsedRep.author !== "Unknown" || parsedRep.text) {
-                            if (currentTopLevel) {
-                                currentTopLevel.replies.push(parsedRep);
-                            } else {
-                                commentsList.push(parsedRep);
-                            }
-                            totalCommentCount++;
-                        }
-                    } else {
-                        // Top level comment
-                        const parsedTop = parseSingleComment(child);
-                        if (parsedTop.author !== "Unknown" || parsedTop.text) {
-                            currentTopLevel = parsedTop;
-                            commentsList.push(currentTopLevel);
-                            totalCommentCount++;
-                        }
-                    }
-                }
-
-                data.comments = commentsList;
                 return data;
-            }""", max_comments)
+            }""")
 
             if "error" in extracted:
                 raise RuntimeError(extracted["error"])
 
-            comments_data = [CommentData(**c) for c in extracted.get("comments", [])]
+            # ------------------------------------------------------------------
+            # 3. Fetch Comments from Skool's comments API
+            # ------------------------------------------------------------------
+            if not quiet:
+                print(f"[*] Fetching comments up to {max_comments}...")
+            post_meta = await get_post_meta(page)
+            comments_data = await fetch_comments(
+                context, post_meta["id"], post_meta["groupId"], max_comments, sort
+            )
 
             post_obj = ScrapedSkoolPost(
                 url=url,
                 author=extracted.get("author", "Unknown"),
                 date_posted=extracted.get("date_posted", "Unknown"),
-                body=extracted.get("body", ""),
+                # Page data has the full text; the DOM body can stay cut off at "See more"
+                body=post_meta["body"] or extracted.get("body", ""),
                 attached_images=extracted.get("attached_images", []),
-                likes_count=str(extracted.get("likes_count", "0")),
-                comments_count=str(extracted.get("comments_count", "0")),
+                likes_count=post_meta["likes_count"],
+                comments_count=post_meta["comments_count"],
                 comments=comments_data,
             )
 
@@ -419,13 +342,13 @@ def print_formatted_post(data: ScrapedSkoolPost):
     if data.comments:
         print("\n[COMMENTS]")
         for c_idx, c in enumerate(data.comments, start=1):
-            print(f"\n  ({c_idx}) {c.author} • {c.date_posted}")
+            print(f"\n  ({c_idx}) {c.author} • {c.date_posted} • {c.upvotes} likes")
             indented_c_text = "\n".join(f"      {line}" for line in c.text.splitlines())
             print(indented_c_text)
 
             if c.replies:
                 for r_idx, r in enumerate(c.replies, start=1):
-                    print(f"      └── [{c_idx}.{r_idx}] {r.author} • {r.date_posted}")
+                    print(f"      └── [{c_idx}.{r_idx}] {r.author} • {r.date_posted} • {r.upvotes} likes")
                     indented_r_text = "\n".join(f"            {line}" for line in r.text.splitlines())
                     print(indented_r_text)
     else:
@@ -444,6 +367,12 @@ def parse_args():
         type=int,
         default=100,
         help="Maximum total comments to scrape including replies (default: 100).",
+    )
+    parser.add_argument(
+        "--sort",
+        choices=["oldest", "top"],
+        default="oldest",
+        help="Comment order: thread order (oldest) or most-liked first (top). Default: oldest.",
     )
     parser.add_argument(
         "--json",
@@ -475,6 +404,7 @@ async def main():
         max_comments=args.max_comments,
         port=args.port,
         quiet=args.json,
+        sort=args.sort,
     )
 
     if args.json:
