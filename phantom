@@ -93,6 +93,8 @@ COMMANDS=(
     "studio;vocab;k;py youtube_api.studio.cli;[metrics|dimensions]"
     "studio;dump;k;py youtube_api.studio.cli;[--out <dir>] [--periods <p>...] [--retention <int>] [--comments <int>] [--workers <int>]"
 
+    "shorts;make;;py shorts.make;[<project>] [--count <int>] [--replan] [--only <n,...>] [--face-x <0-1>] [--dry-run]"
+
     "docs;open;;docs_open;"
 )
 
@@ -115,7 +117,7 @@ declare -A LEGACY=(
     ["devto post"]="publish devto"
 )
 
-REMOVED=("shorts" "threads" "edit attach-webcam-mask" "edit auto-attach-webcam" "edit transcribe" "edit trim-silences-whisper")
+REMOVED=("threads" "edit attach-webcam-mask" "edit auto-attach-webcam" "edit transcribe" "edit trim-silences-whisper")
 
 # shared.launch loads .env once and runs the module. -P keeps the working directory off
 # sys.path, so files in a project folder can't shadow the repo's modules.
