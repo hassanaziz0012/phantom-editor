@@ -14,6 +14,7 @@ dependencies = [
     "mkdocs>=1.6.1",
     "mkdocs-material>=9.7.6",
     "numpy>=2.4.6",
+    "opencv-python-headless>=4.10,<5",
     "panns-inference>=0.1.1",
     "pillow>=12.2.0",
     "playwright>=1.58.0",
