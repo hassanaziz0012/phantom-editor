@@ -100,8 +100,19 @@ def parse_video_id(text: str) -> str:
 
 
 def long_video_id(project: Path) -> str | None:
+    """The project's own upload: metadata.json `videoId`, else the ID in the top-level `url`.
+
+    `url` is what `phantom publish yt` writes after uploading (youtube_api/upload_video.py).
+    Nested fields (recommendations' `video_id`, etc.) are other videos and are never used.
+    """
     path = project / "metadata.json"
-    return json.loads(path.read_text()).get("videoId") if path.is_file() else None
+    if not path.is_file():
+        return None
+    data = json.loads(path.read_text())
+    if data.get("videoId"):
+        return data["videoId"]
+    from youtube_api.video_id import video_id_or_none
+    return video_id_or_none(data.get("url"))
 
 
 def store_long_video_id(project: Path, video_id: str) -> None:
@@ -180,7 +191,7 @@ def problems(s: Short, long_ids: dict[Path, str | None], long_issues: dict[Path,
     if not s.meta.get("description"):
         out.append("meta.json has no description")
     if not long_ids.get(s.project):
-        out.append("no long video ID (metadata.json videoId): pass --long-video <id|url>")
+        out.append("no long video ID (metadata.json videoId, else the ID in its url): pass --long-video <id|url>")
     elif s.project in long_issues:
         out.append(long_issues[s.project])
     return out
@@ -334,7 +345,13 @@ def main() -> None:
 
     long_ids: dict[Path, str | None] = {}
     for s in queue + resumed + unlinked:
-        long_ids.setdefault(s.project, long_video_id(s.project))
+        if s.project not in long_ids:
+            long_ids[s.project] = long_video_id(s.project)
+            if long_ids[s.project] and not args.long_video and not args.dry_run and not args.test:
+                data = json.loads((s.project / "metadata.json").read_text())
+                if not data.get("videoId"):
+                    store_long_video_id(s.project, long_ids[s.project])
+                    print(f"💾 {s.project.name}: metadata.json videoId = {long_ids[s.project]} (from its url)")
     if args.long_video:
         projects = {s.project for s in queue + resumed + unlinked} or {sheets.resolve_project(x) for x in args.projects}
         if len(projects) != 1:
