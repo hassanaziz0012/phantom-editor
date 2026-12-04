@@ -228,7 +228,7 @@ def sync_project(project: Path, plan: dict | None = None, service=None, spreadsh
         plan = plans.load_plan(project)
         if plan is None:
             raise FileNotFoundError(f"{plans.plan_path(project)} not found: run `phantom shorts make --dry-run` first")
-    if plans.assign_ids(plan, project) and not dry_run:
+    if plans.assign_ids(plan, project, write_meta=not dry_run) and not dry_run:
         plans.save_plan(project, plan)
 
     sheet_id = get_spreadsheet_id(spreadsheet_id)

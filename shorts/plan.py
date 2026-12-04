@@ -55,8 +55,11 @@ def slugify(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")[:40] or "clip"
 
 
-def assign_ids(plan: dict, project: Path | None = None) -> bool:
-    """Gives every clip without one an ID, and links pre-ID ``NN-<slug>`` folders. True if anything changed."""
+def assign_ids(plan: dict, project: Path | None = None, write_meta: bool = True) -> bool:
+    """Gives every clip without one an ID, and links pre-ID ``NN-<slug>`` folders. True if anything changed.
+
+    Linking also stores the ID in the folder's meta.json, unless ``write_meta`` is False (dry runs).
+    """
     changed = False
     taken = {c["id"] for _, c in all_clips(plan) if c.get("id")}
     for _, clip in all_clips(plan):
@@ -70,11 +73,11 @@ def assign_ids(plan: dict, project: Path | None = None) -> bool:
         taken.add(cid)
         changed = True
     if project is not None:
-        changed |= _link_legacy_dirs(plan, project / "shorts")
+        changed |= _link_legacy_dirs(plan, project / "shorts", write_meta)
     return changed
 
 
-def _link_legacy_dirs(plan: dict, shorts_dir: Path) -> bool:
+def _link_legacy_dirs(plan: dict, shorts_dir: Path, write_meta: bool = True) -> bool:
     """A ranked clip whose rank names an old ``NN-*`` folder with the same title owns that folder."""
     changed = False
     for rank, clip in all_clips(plan):
@@ -88,7 +91,7 @@ def _link_legacy_dirs(plan: dict, shorts_dir: Path) -> bool:
             if meta.get("title") != clip.get("title"):
                 continue
             clip["dir"] = d.name
-            if meta.get("id") != clip["id"]:
+            if write_meta and meta.get("id") != clip["id"]:
                 meta["id"] = clip["id"]
                 meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False))
             changed = True
