@@ -11,7 +11,9 @@
   python3 scripts/tools.py snaptimes [BACK]  comma list: each B-roll scene's end - BACK (default 0.6 s), for
                                              `npx hyperframes snapshot --at ...` (every element should be on screen)
   python3 scripts/tools.py check             run `hyperframes check` and print only errors/warnings, one line each
-  python3 scripts/tools.py anchors           before the first build: every A()/at() phrase in scenes.py, checked
+  python3 scripts/tools.py anchors           before the first build: every T() phrase in board() (NOT FOUND, with
+                                             the closest transcript words; AMBIGUOUS when said more than once
+                                             without after=) and every A()/at() phrase in scenes.py, checked
                                              against its scene window. Prints NOT FOUND, BEFORE (matched before the
                                              scene), AFTER (past its end) and LATE (in the last 0.8 s, where the exit
                                              animation starts). Silent = all good. Loop offsets like 0.15 * i are ignored
@@ -187,6 +189,22 @@ def main(argv):
         import scenes
         b = scenes.board()
         end = words()[-1][0] + 1.0
+        from plumbing.anchors import matches
+        try:
+            bsrc = inspect.getsource(scenes.board)
+        except (OSError, TypeError):
+            bsrc = ''
+        for m in re.finditer(r"""\bT\((["'])(.+?)\1\s*([,)])""", bsrc):
+            ph, rest = m.group(2), bsrc[m.end(3) - 1:m.end(3) + 40]
+            ts = matches(ph)
+            if not ts:
+                try:
+                    T(ph)
+                except KeyError as e:
+                    print('%-14s %-30r NOT FOUND: %s' % ('board', ph, str(e.args[0] if e.args else e).split('. ', 1)[-1]))
+            elif len(ts) > 1 and not rest.lstrip(',) ').startswith('after'):
+                print('%-14s %-30r AMBIGUOUS: said at %s; T() takes the first. Add after=, or a longer phrase'
+                      % ('board', ph, ' '.join('%.2f' % x for x in ts)))
         pat = re.compile(r"""\b(A|at)\(c, (["'])(.+?)\2(?:, (-?[\d.]+)\))?""")
         for i, (t0, fn, kw) in enumerate(b):
             if fn is None or getattr(fn, '__module__', '') != 'scenes':
@@ -195,12 +213,12 @@ def main(argv):
             for m in pat.finditer(inspect.getsource(fn)):
                 kind, ph, off = m.group(1), m.group(3), float(m.group(4) or 0)
                 try:
-                    tt = T(ph, after=t0 - 0.6)
-                except Exception:
-                    tt = None
+                    tt, miss = T(ph, after=t0 - 0.6), ''
+                except Exception as e:
+                    tt, miss = None, str(e.args[0] if e.args else e).split('. ', 1)[-1]
                 tag = '%-14s [%7.2f-%7.2f] %-30r' % (fn.__name__, t0, t1, ph)
                 if tt is None:
-                    print(tag, 'NOT FOUND in this scene or later')
+                    print(tag, 'NOT FOUND in this scene or later.', miss)
                     continue
                 el = tt + off if kind == 'A' else max(tt + off, t0 + 0.5)
                 if tt > t1:

@@ -33,7 +33,24 @@ def _find(phrase, after):
     for i in range(len(W) - len(ws) + 1):
         if W[i][0] >= after - 1e-6 and all(W[i + k][2] == ws[k] for k in range(len(ws))):
             return i, len(ws)
-    raise KeyError(f'phrase not found: {phrase!r} after {after}')
+    raise KeyError(f'phrase not found: {phrase!r} after {after}. ' + _near(ws, after))
+
+
+def _near(ws, after):
+    """The transcript's closest word runs, so a miss (a contraction, a word Whisper heard differently) is easy to fix."""
+    import difflib
+    n, want = len(ws), ' '.join(ws)
+    runs = [(difflib.SequenceMatcher(None, want, ' '.join(w[2] for w in W[i:i + n])).ratio(), i)
+            for i in range(len(W) - n + 1) if W[i][0] >= after - 1e-6]
+    best = sorted(runs, reverse=True)[:3]
+    return 'Closest: ' + ', '.join('%r at %.2f' % (' '.join(w[2] for w in W[i:i + n]), W[i][0]) for _, i in best)
+
+
+def matches(phrase, after=0.0):
+    """Start times of every match at/after `after` (a phrase said more than once needs after=)."""
+    ws = [_norm(x) for x in phrase.split()]
+    return [W[i][0] for i in range(len(W) - len(ws) + 1)
+            if W[i][0] >= after - 1e-6 and all(W[i + k][2] == ws[k] for k in range(len(ws)))]
 
 
 def T(phrase, after=0.0, end=False):
