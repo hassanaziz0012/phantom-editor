@@ -146,5 +146,9 @@ Keep `$B/HANDOFF.md` updated after each step.
 - `@@` in scenes.py is the scene-id marker (`#@@-sid`): never use it as a placeholder in a replace script.
 - On a 1.2-2 s beat whose key word comes late, `at()` lands too close to the cut: time the element from
   the beat start (`c.t0 + 0.1`) instead, so it is on screen for most of the beat.
+- A ring or push onto a phrase inside a screenshot or post (a word, not its paragraph): add the phrase to
+  that asset's `texts` in its targets json and run `python3 scripts/plumbing/shoot.py --boxes-only assets/img
+  <targets.json>`; it adds the phrase's own box to the asset's json without touching the PNG, so `s.r('phrase')`
+  works. If it says the page differs now, re-shoot the asset with those texts.
 - Long-form scenes.py helpers (`rel`, `fit`, `stamp`, ...) belong to that video, not the kit: copy the few
   lines you need into this Short's scenes.py.

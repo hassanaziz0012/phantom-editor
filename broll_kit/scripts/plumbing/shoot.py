@@ -21,6 +21,11 @@ and the measured boxes stay exact (write straight into assets/img):
   element and clip crops scroll to the box and shoot it in view, so they work anywhere on very tall pages.
   Selectors: "css=..." is CSS, anything else is the first element containing that text.
 Every target writes <name>.png and <name>.json: {"w", "h", "boxes": {text: [x, y, w, h] in image px or null}}.
+A plain text box is the phrase itself (one word or a few, even across tags), the occurrence inside the crop
+first, so a ring or push can target "17 million lines" inside a paragraph; "css=..." boxes the element.
+  python3 shoot.py --boxes-only OUT_DIR targets.json   re-measures texts into the existing <name>.json (merged)
+                                                       without rewriting the PNG: phrase boxes for an asset
+                                                       you already placed (warns if the page's crop changed)
 In scenes, k.shot() places the image and reads that json, so rings and marks land on the measured boxes.
 X/Twitter post URLs (x.com/<user>/status/<id>) are shot through the public embed automatically, cropped to the
 post: put them in the same targets.json, no Chrome needed.
@@ -32,6 +37,7 @@ from playwright.async_api import async_playwright
 
 VW, VH = (int(x) for x in os.environ.get('VIEW', '1600x1000').split('x'))
 SCALE = float(os.environ.get('SCALE', '1.25'))
+BOXES_ONLY = False   # --boxes-only
 TALL = int(os.environ.get('TALL', '3200'))
 WAIT = int(os.environ.get('WAIT', '4500'))
 UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36'
@@ -91,6 +97,50 @@ def loc(p, sel):
     return (p.locator(sel[4:]) if sel.startswith('css=') else p.get_by_text(sel, exact=False)).first
 
 
+# every on-screen occurrence of a phrase as a DOM Range box (page css px): the phrase itself, not the paragraph
+# that contains it. Case- and whitespace-insensitive, may span tags ("<b>17</b> million lines").
+FIND = r"""
+(q) => {
+  const nodes = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  let raw = '', n;
+  while ((n = w.nextNode())) { nodes.push([n, raw.length]); raw += n.textContent; }
+  let s = '', map = [], sp = false;
+  for (let i = 0; i < raw.length; i++) {
+    if (/\s/.test(raw[i])) { if (sp) continue; s += ' '; sp = true; } else { s += raw[i].toLowerCase(); sp = false; }
+    map.push(i);
+  }
+  const at = (i) => { let lo = 0, hi = nodes.length - 1;
+    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (nodes[m][1] <= i) lo = m; else hi = m - 1; }
+    return [nodes[lo][0], i - nodes[lo][1]]; };
+  const qq = q.trim().replace(/\s+/g, ' ').toLowerCase(), out = [];
+  for (let i = s.indexOf(qq); i >= 0 && out.length < 40; i = s.indexOf(qq, i + 1)) {
+    const a = at(map[i]), b = at(map[i + qq.length - 1]);
+    const r = document.createRange(); r.setStart(a[0], a[1]); r.setEnd(b[0], b[1] + 1);
+    const rs = [...r.getClientRects()].filter((x) => x.width > 0 && x.height > 0);
+    if (!rs.length) continue;
+    const x0 = Math.min(...rs.map((x) => x.left)), y0 = Math.min(...rs.map((x) => x.top));
+    const x1 = Math.max(...rs.map((x) => x.right)), y1 = Math.max(...rs.map((x) => x.bottom));
+    out.push([x0 + scrollX, y0 + scrollY, x1 - x0, y1 - y0]);
+  }
+  return out;
+}
+"""
+
+
+async def text_box(p, sel, clip=None):
+    """Box of a "texts" entry in page css px, or None. Plain text -> the phrase itself (DOM Range), preferring
+    an occurrence inside clip; falls back to the first element containing it. "css=..." -> that element."""
+    if not sel.startswith('css='):
+        hits = await p.evaluate(FIND, sel)
+        if clip:
+            inside = [b for b in hits if clip[0] - 2 <= b[0] and b[0] + b[2] <= clip[0] + clip[2] + 2
+                      and clip[1] - 2 <= b[1] and b[1] + b[3] <= clip[1] + clip[3] + 2]
+            hits = inside or hits
+        if hits:
+            return hits[0]
+    return await page_box(p, sel)
+
+
 async def page_box(p, sel):
     """Element box in page CSS px (x, y, w, h), or None."""
     try:
@@ -125,6 +175,16 @@ async def shoot_clip(p, path, measure, vw, vh):
     return clip
 
 
+def same_picture(a, b):
+    """SSIM of two images, both scaled to 360x360 (1.0 = identical): does a fresh capture still match a PNG?"""
+    import subprocess
+    r = subprocess.run(['ffmpeg', '-v', 'info', '-nostats', '-i', a, '-i', b, '-lavfi',
+                        '[0]scale=360:360,format=gray[x];[1]scale=360:360,format=gray[y];[x][y]ssim', '-f', 'null', '-'],
+                       capture_output=True, text=True)
+    m = re.search(r'All:([\d.]+)', r.stderr)
+    return float(m.group(1)) if m else 0.0
+
+
 async def shoot_one(b, out, n, t):
     """One target. Plain url -> old behaviour (<n>.png viewport + <n>-tall.png). With any of view / click /
     scroll / element / clip -> just <n>.png, cropped at capture time, plus <n>.json with measured boxes."""
@@ -143,10 +203,11 @@ async def shoot_one(b, out, n, t):
                 print('warn %s: click %r failed (%s)' % (n, c, str(e).split('\n')[0][:90]))
         special = any(k in t for k in ('view', 'click', 'scroll', 'element', 'clip'))
         if not special:
-            await p.screenshot(path=f'{out}/{n}.png')
-            h = await p.evaluate('document.documentElement.scrollHeight')
-            await p.screenshot(path=f'{out}/{n}-tall.png', full_page=True,
-                               clip={'x': 0, 'y': 0, 'width': vw, 'height': min(h, TALL)})
+            if not BOXES_ONLY:
+                await p.screenshot(path=f'{out}/{n}.png')
+                h = await p.evaluate('document.documentElement.scrollHeight')
+                await p.screenshot(path=f'{out}/{n}-tall.png', full_page=True,
+                                   clip={'x': 0, 'y': 0, 'width': vw, 'height': min(h, TALL)})
             clip = [0, 0, vw, vh]
         else:
             if 'scroll' in t:
@@ -158,6 +219,7 @@ async def shoot_one(b, out, n, t):
                     print('warn %s: scroll target %r not found' % (n, t['scroll']))
             sy = await p.evaluate('scrollY')
             pad = int(t.get('pad', 24))
+            png = f'{out}/.{n}-boxes-only.png' if BOXES_ONLY else f'{out}/{n}.png'   # boxes-only: thrown away
             if 'element' in t:
                 sels = t['element'] if isinstance(t['element'], list) else [t['element']]
 
@@ -168,26 +230,42 @@ async def shoot_one(b, out, n, t):
                     x0, y0 = min(b[0] for b in bbs), min(b[1] for b in bbs)
                     x1, y1 = max(b[0] + b[2] for b in bbs), max(b[1] + b[3] for b in bbs)
                     return [max(0, x0 - pad), max(0, y0 - pad), x1 - x0 + 2 * pad, y1 - y0 + 2 * pad]
-                clip = await shoot_clip(p, f'{out}/{n}.png', measure, vw, vh)
+                clip = await shoot_clip(p, png, measure, vw, vh)
             elif 'clip' in t:
                 fixed = list(t['clip'])
 
                 async def measure():
                     return fixed
-                clip = await shoot_clip(p, f'{out}/{n}.png', measure, vw, vh)
+                clip = await shoot_clip(p, png, measure, vw, vh)
             else:
                 clip = [0, sy, vw, vh]
-                await p.screenshot(path=f'{out}/{n}.png', clip=dict(zip(('x', 'y', 'width', 'height'), [0, 0, vw, vh])))
+                await p.screenshot(path=png, clip=dict(zip(('x', 'y', 'width', 'height'), [0, 0, vw, vh])))
+        sc, old, jf = SCALE, None, f'{out}/{n}.json'
+        if BOXES_ONLY:   # keep the existing PNG: measure at its scale and merge into its json
+            tmp = f'{out}/.{n}-boxes-only.png'
+            old = json.load(open(jf)) if os.path.exists(jf) else None
+            if old and os.path.exists(f'{out}/{n}.png'):
+                sc = old['w'] / clip[2]
+                sim = same_picture(tmp, f'{out}/{n}.png')
+                if abs(clip[3] * sc - old['h']) > 0.02 * old['h'] or sim < 0.9:
+                    os.remove(tmp)
+                    raise RuntimeError('page differs from %s.png now (similarity %.2f), boxes would be off: '
+                                       're-shoot it with these texts instead' % (n, sim))
+            os.remove(tmp)
         boxes = {}
         for text in t.get('texts', []):
-            bb = await page_box(p, text)
-            boxes[text] = bb and [round((bb[0] - clip[0]) * SCALE), round((bb[1] - clip[1]) * SCALE),
-                                  round(bb[2] * SCALE), round(bb[3] * SCALE)]
+            bb = await text_box(p, text, clip)
+            boxes[text] = bb and [round((bb[0] - clip[0]) * sc), round((bb[1] - clip[1]) * sc),
+                                  round(bb[2] * sc), round(bb[3] * sc)]
             if not bb:
                 print('warn %s: text %r not found' % (n, text))
-        json.dump({'w': round(clip[2] * SCALE), 'h': round(clip[3] * SCALE), 'boxes': boxes},
-                  open(f'{out}/{n}.json', 'w'), indent=1)
-        print('ok', n, '%dx%d' % (round(clip[2] * SCALE), round(clip[3] * SCALE)), (await p.title())[:60],
+        size = [old['w'], old['h']] if old else [round(clip[2] * sc), round(clip[3] * sc)]
+        if old:
+            boxes = dict(old['boxes'], **boxes)
+        # write a new file, never into the old one: a Short's assets are hard links to the long-form's
+        json.dump({'w': size[0], 'h': size[1], 'boxes': boxes}, open(jf + '.tmp', 'w'), indent=1)
+        os.replace(jf + '.tmp', jf)
+        print('ok', n, '%dx%d' % tuple(size), (await p.title())[:60],
               '| boxes: %d/%d found' % (sum(1 for v in boxes.values() if v), len(boxes)) if boxes else '')
     finally:
         await ctx.close()
@@ -206,6 +284,8 @@ async def main(out, tg):
 
 
 if __name__ == '__main__':
+    BOXES_ONLY = '--boxes-only' in sys.argv
+    sys.argv = [a for a in sys.argv if a != '--boxes-only']
     if len(sys.argv) < 3:
         sys.exit(__doc__)
     asyncio.run(main(sys.argv[1], targets(sys.argv[2:])))
