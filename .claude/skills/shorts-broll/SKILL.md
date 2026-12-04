@@ -76,9 +76,8 @@ Keep `$B/HANDOFF.md` updated after each step.
    (fix every short/long beat and a B-roll share outside 60-80%).
 6. **Review**: `python3 scripts/plumbing/layout.py` (fix every must-fix; it measures scenes un-zoomed, so a
    `P.push` is fine). Then `bash $KIT/snap.sh "$B"` and spawn Agent `subagent_type: "broll-reviewer"`,
-   `model: "sonnet"` with `$B`, the snap folder and the storyboard, and tell it: frames are 9:16 Shorts
-   beats, a stacked beat only shows its top half (y < 960), a frame after a `P.push` shows the zoomed view
-   on purpose, and judge pacing as short-form (one bold thing per beat). Ask it to tie every note to a frame
+   `model: "sonnet"` with `$B`, the snap folder and the storyboard, and tell it this is a Short (its
+   *Shorts* rules cover stacked and pushed frames) and to judge pacing as short-form (one bold thing per beat). Ask it to tie every note to a frame
    and an element, and to skip general advice. Apply the fixes you agree with in one replace script. Then
    look at the snap sheet yourself for overlaps between doodles and text: layout.py measures text boxes, not
    the drawn shape of a doodle.

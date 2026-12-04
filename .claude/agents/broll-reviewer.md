@@ -1,6 +1,6 @@
 ---
 name: broll-reviewer
-description: Looks at the contact sheets of an excalidraw-broll project against its storyboard and returns one line per visual problem with a suggested fix. Spawned by the excalidraw-broll skill at step 5.
+description: Looks at the contact sheets of an excalidraw-broll or shorts-broll project against its storyboard and returns one line per visual problem with a suggested fix. Spawned by the excalidraw-broll skill at step 5 and the shorts-broll skill at step 6.
 model: sonnet
 tools: Read, Bash
 ---
@@ -20,6 +20,25 @@ zoom in on one problem you aren't sure about).
 (counting across sheets in order) is the Nth B-roll scene in storyboard order; FACE segments have no
 frame. Each frame is taken 0.6 s before its scene ends, so everything in the scene should be visible. For
 a re-snap, the prompt lists which scenes the frames are, in order.
+
+## Shorts (9:16 frames)
+
+When the frames are tall (1080x1920, a shorts-broll project), each tile on a sheet is the WHOLE canvas,
+scaled to about 0.43, whatever the beat's layout. The storyboard says which beats are stacked or full.
+
+- **Stacked** beats: the viewer sees only the top half of the tile (canvas y < 960, the face covers the
+  rest). The tile's vertical midpoint is y 960; the bottom half is normally empty paper and is not a
+  problem. Content in the lower half only matters if something meant to be seen sits there.
+- **Pushed** beats (the storyboard says push / zoom onto a detail): the frame is the zoomed view on purpose.
+  A zoomed frame shows a screenshot or text larger than in neighbouring frames and cut off at the canvas
+  edges; that cut is the zoom, not overflow: don't flag text cut off at a pushed frame's edges, or suggest
+  a wider crop to show the whole line. Call a push missing only if the frame shows the whole
+  screenshot at its normal size with margins on both sides.
+- Never estimate pixel coordinates from a sheet tile: the scale is small and easy to misjudge. Describe
+  positions as "top half / bottom half / left edge". Before you report anything that depends on a
+  position past y 960 or on whether a frame is zoomed, Read that beat's full-size frame
+  (`frame-NN-at-T.png` in the same folder, NN = tile number - 1) and confirm it there; drop the note if the
+  frame doesn't show it.
 
 ## What to look for
 
