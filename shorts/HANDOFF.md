@@ -22,13 +22,23 @@ Produces files only. Nothing is posted.
   - Pass 1, `agentic/prompts/pick_shorts_clips.md`: finds every candidate, no fixed count (`--count` is only a hint).
   - Pass 2, `agentic/prompts/rank_shorts_clips.md`: sees each candidate as it would play, may tighten the hook/body ranges, scores `hook`, `standalone`, `payoff`, `pull` and an overall `score` (1-10), gives a verdict `keep` / `maybe` / `drop` (dropping duplicates too), and writes title, description and hashtags.
   - `shorts/plan.json` = `clips` (ranked: keep, then maybe, by score), `dropped`, `candidates`. Clip numbers are ranks. `--replan` keeps the old plan as `plan.prev.json`.
-  - A ranking table prints on every run. `--dry-run` = plan + ranking, no render. Without `--only`, the `keep` clips render.
-  - If a rank now names a different clip, an old `NN-*` folder with a `broll/` build is moved to `shorts/_replaced/`, not deleted.
+  - A ranking table prints on every run. `--dry-run` = plan + ranking, no render. Without `--only` / `--selected`, the `keep` clips render.
+  - **Clip IDs** (`shorts/plan.py`): `b45_48h46` = body sentences 45-48, hook 46. Stored in `plan.json` as `id`, never recomputed. A re-plan that finds the same ranges gets the same ID. `--only` takes ranks or IDs; dropped clips only have IDs.
+  - **Folders** are `shorts/<id>-<slug>/` (saved as the clip's `dir`), so they never move on `--replan` (the old `_replaced/` shuffle is gone). Pre-ID `NN-<slug>` folders are linked by `dir` when rank + title match.
 - **Cutting**: halfway into the silence around the words, 12 ms audio fades.
 - **Layouts** (1080x1920): `face` (9:16 crop of `final-face.mp4`), `stacked` (B-roll top half, face bottom half), `broll` (full-screen B-roll). Per-Short B-roll (below) is used when it was built for the same segments. Otherwise the long-form B-roll is used, stacked.
 - **Face position**: OpenCV Haar, per layout piece, deterministic (`shorts/face.py`). Hassan drifts left and right, so never hardcode it.
 - **Captions**: `shorts/captions.py`, one line with the active word highlighted, placed off the face.
-- **Output**: `<project>/shorts/NN-slug/short.mp4` + `meta.json` (title, description, hashtags, rank, score, scores, verdict, segments, transcript, layout, `status: pending_review`).
+- **Output**: `<project>/shorts/<id>-<slug>/short.mp4` + `meta.json` (id, title, description, hashtags, rank, score, scores, verdict, segments, transcript, layout, `status: pending_review`).
+
+### Short Videos sheet tab (`shorts/sheet.py`, `phantom shorts sync [<project>...]`)
+
+- Tab "Short Videos" in the content calendar (`CONTENT_CALENDAR_SHEET_ID`). One row per clip (keep, maybe, then dropped), keyed by Project + Clip ID. Columns: Project, Clip ID, Rank, Score, Verdict, Duration (s), Decision (Selected / Discarded), Status (Candidate / Rendered / Approved / Rejected / Scheduled / Posted), Title, Hook line, Hook, Alone, Payoff, Pull, Idea, Reason, Transcript, Source times, B-roll, Short path, Long video URL, Posted URLs, Publish date, Notes. Found by header name; missing headers are added.
+- Sync never writes Decision, Notes, Posted URLs, Publish date; Title only while empty; Status only Candidate → Rendered (when `short.mp4` exists). Rows whose clip left the plan get Verdict `replaced`, Rank cleared.
+- `phantom shorts make` syncs after planning and after rendering (`--no-sheet` to skip; a sheet error only warns). `phantom shorts make --selected [<project>]` renders Selected rows with Status Candidate, using the sheet's Title (the ranker writes no title for dropped clips, so type one before selecting a dropped clip; its description and hashtags stay empty).
+- "Finalize the selected Shorts" is documented in the `shorts-broll` skill: `make --selected`, then one Sonnet subagent builds the B-roll and recomposes with `--only <id>`.
+- `setup.py` takes an ID or a rank; `render.sh` prints `--only <id>`.
+- Tested with a fake Sheets service on symlinked copies of the pilot (ranked-test plan, and the old plan with its 01-05 folders); see "First real sync" below.
 
 ### Per-Short 9:16 B-roll: `shorts-broll` skill (`.claude/skills/shorts-broll`, kit in `broll_kit/shorts/`)
 
@@ -45,13 +55,7 @@ Produces files only. Nothing is posted.
 
 ## Next steps, in order
 
-1. **"Short Videos" tab in the content calendar sheet** (next session). The sheet becomes where Hassan sees and decides on candidates; `plan.json` stays the machine copy.
-   - Reuse the existing sheet code: `projects/google_sheet_utils.py` (service account, `CONTENT_CALENDAR_SHEET_ID`, `get_sheets_service`) and the per-tab pattern in `content/written_content_sheet_utils.py` (`ensure_*_headers`, header mapping by name, append / list / update). The `Ideas` tab (`ideas/export_ideas_to_sheet.py`, `ideas/archive_reviewed_ideas.py`) has the Decision-column pattern to copy.
-   - One row per ranked clip (keep and maybe; dropped ones optional). Columns, roughly: Clip ID, Project, Rank, Score, Verdict, Decision (Hassan fills: Selected / Discarded), Status (Candidate → Rendered → Approved → Scheduled → Posted), Title, Duration (s), Hook line, Hook / Alone / Payoff / Pull scores, Idea, Reason, Transcript as played, Source times, Long video URL, Short path, Posted URLs, Publish date, Notes.
-   - **Stable clip ID needed.** Ranks change on `--replan`, so rows can't be keyed by rank. Use something like `<project-slug>:<hook range>/<body range>` and store it in `plan.json` too. Consider naming folders by that ID instead of rank.
-   - Sync after planning (`phantom shorts make --dry-run` or a new `phantom shorts sync <project>`). Re-sync updates rows by ID and never overwrites Hassan's Decision or Notes.
-   - Then `phantom shorts make --selected [<project>]` (or similar) reads the rows marked Selected and renders those. Write back Status = Rendered and the path.
-   - Hassan's target flow: decide in the sheet → in a Claude session "finalize the selected Shorts" → render, run `shorts-broll` on them with a Sonnet subagent, recompose → Status = Rendered, ready for review.
+1. **First real sync of the pilot** (needs Hassan's OK before the first write to the real sheet): `phantom shorts sync "we are in the singularity" --dry-run`, then without `--dry-run`. This adds `id` and `dir` to the pilot's real `plan.json` (old one-pass plan, no scores; its 01-05 rows show as Rendered) and `id` to those folders' `meta.json`. Nothing is re-planned. To see the two-pass ranking in the sheet, the pilot would need `plan.ranked-test.json` as its plan, which re-ranks; Hassan's call.
 2. **Review gate** `phantom shorts review`: play each `short.mp4`, approve / reject / re-cut, maybe edit the title. Write the result to the sheet's Status and to `meta.json`.
 3. **Posting queue + scheduler**: approved Shorts, about 1 a day per platform, never all at once (cron or scheduled task running `phantom shorts post-next`). The sheet is the queue.
    - **YouTube Shorts:** reuse `youtube_api/upload_video.py` (supports `publishAt`). A vertical video under 3 min is a Short. The "related video" link may only be settable in Studio.

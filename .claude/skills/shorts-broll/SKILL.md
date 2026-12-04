@@ -1,6 +1,6 @@
 ---
 name: shorts-broll
-description: Use when the user asks for B-roll for their Shorts (vertical, 9:16, TikTok/Reels), or to make the Shorts from `phantom shorts make` more visual or fast-paced. Builds fast, Excalidraw-style B-roll per Short (stacked top-half and full-screen beats) that `phantom shorts make --only N` composes with the face and captions.
+description: Use when the user asks for B-roll for their Shorts (vertical, 9:16, TikTok/Reels), or to make the Shorts from `phantom shorts make` more visual or fast-paced. Builds fast, Excalidraw-style B-roll per Short (stacked top-half and full-screen beats) that `phantom shorts make --only <id>` composes with the face and captions. Also use for "finalize the selected Shorts" (render the clips marked Selected in the Short Videos sheet, then build their B-roll).
 ---
 
 # Shorts B-roll (vertical, fast-paced)
@@ -8,7 +8,7 @@ description: Use when the user asks for B-roll for their Shorts (vertical, 9:16,
 > **Editing this skill:** same rule as excalidraw-broll: state each rule once, as a rule, no dates or
 > stories. If a tool already checks it (layout.py, `tools.py share/anchors`), don't also describe it here.
 
-`phantom shorts make <project>` cuts Shorts from a finished long video into `<project>/shorts/NN-<slug>/`
+`phantom shorts make <project>` cuts Shorts from a finished long video into `<project>/shorts/<id>-<slug>/`
 (`short.mp4` + `meta.json`). This skill gives each Short its own B-roll, drawn for 1080x1920 and paced for
 short-form viewers: a new picture every ~2 s, each landing on its word with a hit. make.py then composes
 three layouts per beat: **face** (face full screen), **stacked** (B-roll top half, face bottom half),
@@ -19,7 +19,7 @@ don't survive between Bash calls: write the full path, or set `KIT=...` in the s
 
 ## Defaults (don't ask)
 
-- Which Shorts: the ones the user names, else all in `<project>/shorts/`. Projects live in
+- Which Shorts: the ones the user names (by clip ID like `b45_48h46`, or rank), else all in `<project>/shorts/`. Projects live in
   `~/Videos/YT Projects/<name>/`; match a loose name with `ls`. If `shorts/` has no `meta.json`, run
   `phantom shorts make "<project>"` first.
 - About 70% of each Short is B-roll (stacked + full), with 2-4 full-screen beats per Short. Quiet BGM
@@ -27,6 +27,18 @@ don't survive between Bash calls: write the full path, or set `KIT=...` in the s
 - Reuse first: the long-form build's real assets are already hard-linked into each Short. Fetch new ones
   only when a beat really needs a picture the long video didn't have.
 - Work end to end without asking, unless a needed asset only the user can supply. Don't upload or post.
+
+## Finalize the selected Shorts
+
+The user picks Shorts in the content calendar's **Short Videos** tab (Decision = Selected). When asked
+to finalize them:
+
+1. `phantom shorts make --selected` (add the project to limit it to one). It renders every Selected row
+   whose Status is Candidate and sets Status = Rendered. Note the clip IDs and folders it prints.
+2. Spawn one Agent with `model: "sonnet"` for the batch: tell it to read `.claude/skills/shorts-broll/SKILL.md` and follow
+   steps 1-9 for those Shorts, one after another, and give it the project path and clip IDs. Don't build them here.
+3. Check its report and the contact sheets it made, then report per Short: path, face / stacked / full
+   split, anything to check. The sheet's B-roll column shows `Short` once each is recomposed.
 
 ## Token budget
 
@@ -40,11 +52,11 @@ don't survive between Bash calls: write the full path, or set `KIT=...` in the s
   run the renders in the background while you write the next Short.
 - Don't poll background jobs.
 
-## Steps (per Short; `B=<project>/shorts/NN-<slug>/broll`)
+## Steps (per Short; `B=<project>/shorts/<id>-<slug>/broll`)
 
 Keep `$B/HANDOFF.md` updated after each step.
 
-1. **Setup**: `python3 $KIT/shorts/setup.py "<project>" N` (or `all`; ~30 s each). It writes the transcript
+1. **Setup**: `python3 $KIT/shorts/setup.py "<project>" <id>` (or a rank, or `all`; ~30 s each). It writes the transcript
    in Short time (`T('phrase')` works as in long-form, hook first), `research/source.md` (title, hook, and
    the long-form scenes over these spans), links the assets, and copies the scenes template.
 2. **Read**: `research/source.md`, `cd $B && python3 scripts/tools.py plan`, the listed storyboard entries,
@@ -72,7 +84,7 @@ Keep `$B/HANDOFF.md` updated after each step.
    the drawn shape of a doodle.
 7. **Render**: `bash $KIT/shorts/render.sh "$B"` with `run_in_background` (~1-2 min). Read
    `research/final-sheet.jpg` once.
-8. **Compose**: `phantom shorts make "<project>" --only N`. make.py uses the Short's B-roll only when it was
+8. **Compose**: `phantom shorts make "<project>" --only <id>` (also updates the sheet row). make.py uses the Short's B-roll only when it was
    built for the same segments (it warns when stale: re-run setup, re-check anchors, rebuild). Check the
    result of the last render with one contact sheet of frames around every layout switch (ffmpeg `tile`),
    also after a late one-line tweak.
