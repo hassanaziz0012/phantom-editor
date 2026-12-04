@@ -49,6 +49,19 @@ The **Short Videos** tab of the content calendar sheet (`CONTENT_CALENDAR_SHEET_
   - A row whose clip is no longer in `plan.json` (after `--replan`) is kept, with Rank cleared and Verdict `replaced`.
 * **Flow**: `phantom shorts make <project> --dry-run` (plans and syncs) → mark rows Selected in the sheet → in a Claude session, "finalize the selected Shorts": `phantom shorts make --selected`, then the `shorts-broll` skill builds each selected Short's B-roll (Sonnet subagent) and recomposes it with `--only <id>`.
 
+### [post.py](../shorts/post.py)
+Uploads the Shorts marked **Approved** in the Short Videos tab to YouTube in one run, each scheduled to go public on its own day. YouTube only for now (TikTok, IG Reels and X later).
+
+* **CLI Command**: `phantom shorts post yt [<project>...] [--start <YYYY-MM-DD>] [--time <HH:MM>] [--every <days>] [--long-video <id|url>] [--limit <int>] [--dry-run] [--test] [--sheet-id <id>]`. Without a project, every project with Approved rows.
+* **Queue**: rows with Status = Approved, by project, then rank. For each: `<project>/shorts/<id>-<slug>/short.mp4`, the sheet's Title (else `meta.json`'s), `meta.json`'s description with its hashtags appended, and the hashtags (without `#`) as tags.
+* **Schedule**: one Short every `--every` days (default 1) at `--time` local time (default 18:00), from `--start` (default tomorrow, or the day after the latest Publish date already in the tab, so batches never overlap). Each is uploaded private with `publishAt` (`upload_video()` in `youtube_api/upload_video.py`), and YouTube makes it public then. Nothing has to run later.
+* **No announcements**: it calls `upload_video()` directly, never `phantom publish yt`, so no X / Substack / email / LinkedIn post goes out.
+* **Related video**: right after each upload, the Short's "Related video" is set to the project's long video (`metadata.json` `videoId`; `--long-video` sets it) and read back. The Data API has no field for this, so it goes through Studio's internal API (`video_manager/metadata_update` with `videoLinkageShortsAttribution.targetExternalVideoId`, read back from `creator/get_creator_videos`; `set_related_video()` / `get_related_video()` in `youtube_api/studio/content.py`). It retries for about 2 minutes while the upload processes. A Short with no long video ID is never uploaded.
+* **Writes**: the row's Status = Scheduled, Publish date (`YYYY-MM-DD HH:MM`), Posted URLs (`https://youtube.com/shorts/<id>`) and Long video URL. In `meta.json`: `status: scheduled`, `source_video_id`, and a `youtube` block (`video_id`, `url`, `publish_at`, `related_video_id`, `related_linked`).
+* **Resuming**: re-run the same command. Scheduled/Posted rows are skipped. A Short whose `meta.json` already has a `youtube.video_id` is never uploaded again (only its row and link are fixed). A Scheduled Short whose link wasn't confirmed gets the link retried.
+* `--dry-run` prints each Short's file, title, description, tags, publishAt and related video, plus any problem (missing file, title over 100 chars, no long video ID), and changes nothing.
+* `--test` uploads the first queued Short as private with no schedule and a `[TEST]` title, sets and reads back the related video, then deletes it. Nothing is written.
+
 ### [captions.py](../shorts/captions.py)
 Shorts captions, written as an ASS file where every word is placed by hand, then burned in by ffmpeg's `subtitles` filter.
 
