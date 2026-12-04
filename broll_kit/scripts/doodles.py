@@ -20,15 +20,18 @@ def browser(k, sid, x, y, w, h, t=None, url=None):
         k.text(sid + 'u', x + 130, y + 12, url, 28, t=t and t + 0.4, color=GREY, anim='fade')
 
 
-def code_file(k, sid, x, y, w, h, t=None, title='app.py', seed=0):
-    """A source file drawn as coloured code lines. Returns [(x, y, w)] per line so you can ring/strike lines."""
+def code_file(k, sid, x, y, w, h, t=None, title='app.py', seed=0, title_size=None):
+    """A source file drawn as coloured code lines. Returns [(x, y, w)] per line so you can ring/strike lines.
+    title_size: px of the file name; default 34 on the long-form canvas, 48 on a 9:16 Short (its minimum)."""
     k.rect(sid, x, y, w, h, t=t, stroke=INK, fill='#f8f9fa', fs='solid', sw=3)
-    k.text(sid + 'n', x + 24, y + 16, title, 34, t=t, code=True, color=GREY, anim='fade')
-    out, n = [], max(4, int((h - 120) / 56))
+    size = title_size or (48 if sk.H > sk.W else 34)
+    k.text(sid + 'n', x + 24, y + 16, title, size, t=t, code=True, color=GREY, anim='fade')
+    head = max(90, 16 + round(size * 1.2) + 22)   # first code line sits under the title
+    out, n = [], max(4, int((h - head - 30) / 56))
     for i in range(n):
         ind = ((i + seed) * 7 % 5) % 3
         ln = 120 + ((i + seed) * 89) % 230
-        ly = y + 90 + i * ((h - 120) / n)
+        ly = y + head + i * ((h - head - 30) / n)
         lx = x + 30 + ind * 40
         lw = min(ln * w / 520, w - 60 - ind * 40)
         col = ('#1971c2', VIOLET, INK, GREEN)[(i + seed) % 4] if i % 3 else INK
