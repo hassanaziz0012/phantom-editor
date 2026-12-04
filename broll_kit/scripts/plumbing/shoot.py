@@ -12,10 +12,13 @@ and the measured boxes stay exact (write straight into assets/img):
   {"filters": {"url": "https://site/", "view": "1600x2200",      # viewport (css px), optional
                "click": ["Show likely scams", "css=#accept"],    # clicked in order, failures only warn
                "scroll": "Remote region",                        # scroll so this is near the top
-               "element": "css=aside",                           # shoot only this element (+ "pad": 24 css px)
+               "element": "css=aside",                           # shoot only this element (+ "pad": 24 css px);
+                                                                 # a list crops to the union, e.g. a heading and
+                                                                 # its first item: ["css=#free-models", "css=#free-models + ul li"]
                "clip": [x, y, w, h],                             # or an explicit page-css-px crop
                "texts": ["Possible scam", "Paid", "css=.price"],  # measure these
                "wait": 3}}                                       # seconds to wait after load (animated heroes)
+  element and clip crops scroll to the box and shoot it in view, so they work anywhere on very tall pages.
   Selectors: "css=..." is CSS, anything else is the first element containing that text.
 Every target writes <name>.png and <name>.json: {"w", "h", "boxes": {text: [x, y, w, h] in image px or null}}.
 In scenes, k.shot() places the image and reads that json, so rings and marks land on the measured boxes.
@@ -100,6 +103,28 @@ async def page_box(p, sel):
     return [bb['x'] + sx, bb['y'] + sy, bb['width'], bb['height']]
 
 
+async def shoot_clip(p, path, measure, vw, vh):
+    """Screenshot a page-css-px box from measure() without a full-page capture (which breaks on very tall pages:
+    lazy content shifts and Chromium blanks captures past ~16k px): grow the viewport to fit the box, scroll it
+    into view, measure again (layout may have moved), then shoot it in viewport coordinates. Returns the box
+    in page css px, so text boxes measured afterwards line up with the image."""
+    clip = await measure()
+    if clip[3] > vh or clip[0] + clip[2] > vw:
+        await p.set_viewport_size({'width': max(vw, int(clip[0] + clip[2]) + 1), 'height': max(vh, int(clip[3]) + 1)})
+    await p.evaluate('y=>{document.documentElement.style.scrollBehavior="auto";window.scrollTo(0,y)}', max(0, clip[1]))
+    await p.wait_for_timeout(700)
+    clip = await measure()
+    sy = await p.evaluate('scrollY')
+    vp = p.viewport_size
+    if clip[1] < sy or clip[1] + clip[3] > sy + vp['height']:   # scroll was clamped at the page end: try again
+        await p.evaluate('y=>window.scrollTo(0,y)', max(0, clip[1] + clip[3] - vp['height']))
+        await p.wait_for_timeout(400)
+        clip = await measure()
+        sy = await p.evaluate('scrollY')
+    await p.screenshot(path=path, clip={'x': clip[0], 'y': clip[1] - sy, 'width': clip[2], 'height': clip[3]})
+    return clip
+
+
 async def shoot_one(b, out, n, t):
     """One target. Plain url -> old behaviour (<n>.png viewport + <n>-tall.png). With any of view / click /
     scroll / element / clip -> just <n>.png, cropped at capture time, plus <n>.json with measured boxes."""
@@ -134,16 +159,25 @@ async def shoot_one(b, out, n, t):
             sy = await p.evaluate('scrollY')
             pad = int(t.get('pad', 24))
             if 'element' in t:
-                bb = await page_box(p, t['element'])
-                if not bb:
-                    raise RuntimeError('element %r not found' % t['element'])
-                clip = [max(0, bb[0] - pad), max(0, bb[1] - pad), bb[2] + 2 * pad, bb[3] + 2 * pad]
+                sels = t['element'] if isinstance(t['element'], list) else [t['element']]
+
+                async def measure():
+                    bbs = [await page_box(p, x) for x in sels]
+                    if not all(bbs):
+                        raise RuntimeError('element %r not found' % sels[bbs.index(None)])
+                    x0, y0 = min(b[0] for b in bbs), min(b[1] for b in bbs)
+                    x1, y1 = max(b[0] + b[2] for b in bbs), max(b[1] + b[3] for b in bbs)
+                    return [max(0, x0 - pad), max(0, y0 - pad), x1 - x0 + 2 * pad, y1 - y0 + 2 * pad]
+                clip = await shoot_clip(p, f'{out}/{n}.png', measure, vw, vh)
             elif 'clip' in t:
-                clip = list(t['clip'])
+                fixed = list(t['clip'])
+
+                async def measure():
+                    return fixed
+                clip = await shoot_clip(p, f'{out}/{n}.png', measure, vw, vh)
             else:
                 clip = [0, sy, vw, vh]
-            await p.screenshot(path=f'{out}/{n}.png', full_page=True,
-                               clip=dict(zip(('x', 'y', 'width', 'height'), clip)))
+                await p.screenshot(path=f'{out}/{n}.png', clip=dict(zip(('x', 'y', 'width', 'height'), [0, 0, vw, vh])))
         boxes = {}
         for text in t.get('texts', []):
             bb = await page_box(p, text)
