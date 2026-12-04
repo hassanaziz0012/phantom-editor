@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Prepare <project>/shorts/NN-<slug>/broll/ for a vertical B-roll build. Safe to re-run (never overwrites scenes.py).
+"""Prepare <project>/shorts/<id>-<slug>/broll/ for a vertical B-roll build. Safe to re-run (never overwrites scenes.py).
 
-    python3 setup.py "<project>" 3          # Short 03
+    python3 setup.py "<project>" b45_48h46  # one Short, by clip ID (or by rank: 3)
     python3 setup.py "<project>" all        # every Short that has a meta.json
 
-Needs `phantom shorts make` to have run first (shorts/NN-*/meta.json gives the source segments).
+Needs `phantom shorts make` to have run first (shorts/<id>-*/meta.json gives the source segments).
 Everything is in SHORT time (0 = the Short's first frame), including research/words.txt, so T('phrase')
 works as in long-form. Real assets the long-form build already fetched are hard-linked in, not re-fetched.
 """
@@ -176,10 +176,32 @@ def setup(project, clip_dir):
     if not os.path.exists(os.path.join(B, 'HANDOFF.md')):
         with open(os.path.join(B, 'HANDOFF.md'), 'w') as f:
             f.write('# Shorts B-roll build: %s\nSkill: phantom-editor/.claude/skills/shorts-broll. Output: renders/broll.mp4 '
-                    '+ renders/fx.m4a, used by `phantom shorts make --only N`.\n## Status\n- [done] setup.py\n'
-                    '- [ ] beat board + scenes\n- [ ] layout.py + snap review\n- [ ] render.sh\n- [ ] shorts make --only N\n'
+                    '+ renders/fx.m4a, used by `phantom shorts make --only <id>`.\n## Status\n- [done] setup.py\n'
+                    '- [ ] beat board + scenes\n- [ ] layout.py + snap review\n- [ ] render.sh\n- [ ] shorts make --only <id>\n'
                     '## Notes\n' % os.path.basename(clip_dir))
     print('ready: %s  (%.1f s, %d words, %d long-form scenes in range)' % (B, total, len(words), len(rows)))
+
+
+def clip_folder(project, which):
+    """Folder name of a Short given by ID (b45_48h46) or rank (3), through shorts/plan.json."""
+    shorts = os.path.join(project, 'shorts')
+    plan_file = os.path.join(shorts, 'plan.json')
+    plan = json.load(open(plan_file)) if os.path.exists(plan_file) else {}
+    clips = plan.get('clips', []) + plan.get('dropped', [])
+    if which.isdigit():
+        n = int(which)
+        clip = plan['clips'][n - 1] if 1 <= n <= len(plan.get('clips', [])) else {}
+        legacy = [d for d in os.listdir(shorts) if d.startswith('%02d-' % n)]   # before clip IDs
+    else:
+        clip = next((c for c in clips if c.get('id') == which), {'id': which})
+        legacy = []
+    if clip.get('dir'):
+        return clip['dir']
+    if clip.get('id'):
+        found = sorted(d for d in os.listdir(shorts) if d.startswith(clip['id'] + '-'))
+        if found:
+            return found[0]
+    return legacy[0] if len(legacy) == 1 else None
 
 
 def main():
@@ -189,8 +211,7 @@ def main():
     shorts = os.path.join(project, 'shorts')
     dirs = sorted(d for d in os.listdir(shorts) if os.path.exists(os.path.join(shorts, d, 'meta.json')))
     if sys.argv[2] != 'all':
-        n = '%02d-' % int(sys.argv[2])
-        dirs = [d for d in dirs if d.startswith(n)]
+        dirs = [d for d in dirs if d == clip_folder(project, sys.argv[2])]
     if not dirs:
         sys.exit('no shorts/%s*/meta.json in %s: run `phantom shorts make` first' % (sys.argv[2], project))
     for d in dirs:

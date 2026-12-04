@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Render one Short's B-roll. Run it with run_in_background (about 1-2 min for a 45 s Short).
-#   bash render.sh "<project>/shorts/NN-<slug>/broll"
+#   bash render.sh "<project>/shorts/<id>-<slug>/broll"
 # Writes renders/broll.mp4 (1080x1920, silent, Short length), renders/fx.m4a (SFX + BGM, no voice) and
 # research/final-sheet.jpg (the end of every B-roll beat, cropped to what the viewer sees). Then run
-# `phantom shorts make "<project>" --only NN` to compose the Short with it.
+# `phantom shorts make "<project>" --only <id>` to compose the Short with it.
 set -euo pipefail
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 B="$(cd "$1" && pwd)"; cd "$B"
@@ -33,4 +33,5 @@ PY
 N=$(ls research/fin | wc -l); C=$(( N < 6 ? N : 6 )); R=$(( (N + C - 1) / C ))
 ffmpeg -v error -y -pattern_type glob -i 'research/fin/*.png' -vf "tile=${C}x${R}" -frames:v 1 research/final-sheet.jpg
 echo "sheet: $B/research/final-sheet.jpg"
-echo "next: phantom shorts make \"$(cd ../../.. && pwd)\" --only $(basename "$(dirname "$B")" | cut -d- -f1)"
+CLIP=$(python3 -c "import json; print(json.load(open('../meta.json')).get('id') or '')" 2>/dev/null || true)
+echo "next: phantom shorts make \"$(cd ../../.. && pwd)\" --only ${CLIP:-$(basename "$(dirname "$B")" | cut -d- -f1)}"

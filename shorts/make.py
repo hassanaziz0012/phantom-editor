@@ -2,15 +2,18 @@
 """
 Cut vertical Shorts out of a finished long-form project.
 
-    phantom shorts make [<project>] [--count N] [--replan] [--only 1,3] [--face-x F] [--no-short-broll] [--dry-run]
+    phantom shorts make [<project>] [--count N] [--replan] [--only 1,b45_48h46] [--selected] [--face-x F]
+                        [--no-short-broll] [--no-sheet] [--dry-run]
 
 1. Two LLM passes over the project's sentences (from trimmed-1word.srt). Pass 1 finds every
    candidate clip (no fixed count; --count is only a hint). Pass 2 tightens, scores (hook,
    standalone, payoff, pull, overall), dedupes and ranks them as keep / maybe / drop. Each clip
    is a body (a run of sentences, in order) plus an optional hook sentence moved to the front.
    The ranked plan is cached in <project>/shorts/plan.json (the old one is kept as plan.prev.json);
-   --replan asks again. Clip numbers are ranks. Without --only, the clips ranked keep are rendered;
-   --dry-run prints the ranking and every clip without rendering.
+   --replan asks again. Clip numbers are ranks; every clip also has a stable ID (shorts/plan.py).
+   Without --only / --selected, the clips ranked keep are rendered; --dry-run prints the ranking
+   and every clip without rendering. Every clip is synced to the 'Short Videos' sheet tab
+   (shorts/sheet.py); --selected renders the rows marked Selected there.
 2. Each clip is cut at word boundaries and composed at 1080x1920:
    - talking-head parts: a 9:16 crop of final-face.mp4 around the face
    - B-roll parts, from one of two sources:
@@ -28,7 +31,7 @@ Cut vertical Shorts out of a finished long-form project.
 3. Captions are burned in (shorts/captions.py): one short line at a time with the spoken word
    highlighted, placed per layout piece so they stay off the face.
 
-Writes <project>/shorts/NN/short.mp4 and meta.json.
+Writes <project>/shorts/<id>-<slug>/short.mp4 and meta.json, then updates the sheet (Status, Short path).
 """
 
 from __future__ import annotations
@@ -46,6 +49,8 @@ from pathlib import Path
 from PIL import Image
 
 import metadata.utils as utils
+from shorts import plan as plans
+from shared.paths import YT_PROJECTS_DIR
 from shared.srt import parse_srt
 from shorts.captions import DEFAULT_STYLE, STYLES, CaptionWord, Piece, build_ass, subtitles_filter
 from shorts.face import detect_face
@@ -221,10 +226,10 @@ def print_ranking(plan: dict) -> None:
     clips = plan["clips"]
     if not any("score" in c for c in clips):
         return
-    print(f"\n{'#':>3}  {'score':>5}  verdict  {'len':>5}  {'hook':>4} {'alone':>5} {'pay':>3} {'pull':>4}  title")
+    print(f"\n{'#':>3}  {'id':<17} {'score':>5}  verdict  {'len':>5}  {'hook':>4} {'alone':>5} {'pay':>3} {'pull':>4}  title")
     for n, c in enumerate(clips, start=1):
         sc = c.get("scores") or {}
-        print(f"{n:>3}  {c.get('score', '?'):>5}  {c.get('verdict', '?'):<7}  {c.get('duration', 0):>4.0f}s"
+        print(f"{n:>3}  {c.get('id', ''):<17} {c.get('score', '?'):>5}  {c.get('verdict', '?'):<7}  {c.get('duration', 0):>4.0f}s"
               f"  {sc.get('hook', '?'):>4} {sc.get('standalone', '?'):>5} {sc.get('payoff', '?'):>3} {sc.get('pull', '?'):>4}"
               f"  {c.get('title', '')}")
     if plan.get("dropped"):
@@ -561,50 +566,71 @@ def probe_duration(path: Path) -> float:
     return float(out.stdout.strip())
 
 
-def slugify(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40] or "clip"
+def sync_sheet(project: Path, plan: dict) -> None:
+    """Best effort: a sheet problem never stops a render."""
+    from shorts.sheet import print_summary, sync_project
+    try:
+        print_summary(project, sync_project(project, plan), dry_run=False)
+    except Exception as e:  # noqa: BLE001 - network, credentials, quota
+        print(f"⚠️  Sheet not updated ({type(e).__name__}: {e}). Run `phantom shorts sync \"{project}\"` later.")
 
 
-def main() -> None:
-    p = argparse.ArgumentParser(description="Cut vertical Shorts from a finished project.")
-    p.add_argument("project", nargs="?", default=".", help="Project folder (default: current directory)")
-    p.add_argument("--count", type=int, default=None,
-                   help="Rough number of candidates to look for (default: as many as the video supports)")
-    p.add_argument("--replan", action="store_true", help="Ask the LLM again instead of reusing shorts/plan.json")
-    p.add_argument("--only", help="Render only these clip numbers (ranks in plan.json), e.g. 1,3. "
-                                  "Default: every clip ranked 'keep'")
-    p.add_argument("--face-x", type=float, default=None,
-                   help="Force the horizontal centre of your face, 0-1 (default: detected per layout piece)")
-    p.add_argument("--no-short-broll", action="store_true",
-                   help="Ignore the per-Short B-roll (<clip>/broll) and use the long-form B-roll")
-    p.add_argument("--captions", choices=sorted(STYLES), default=DEFAULT_STYLE,
-                   help=f"Caption look (default {DEFAULT_STYLE})")
-    p.add_argument("--dry-run", action="store_true", help="Print the plan without rendering")
-    p.add_argument("--profile", help="BrowserLLM profile")
-    args = p.parse_args()
+def make_project(project: Path, args, only: list[str] | None, titles: dict[str, str] | None = None) -> None:
+    """Plans (or reuses the plan) and renders the clips named in ``only`` (ranks or IDs), else the keep ones.
 
-    project = Path(args.project).expanduser().resolve()
+    ``titles`` ({clip ID: title}, from the sheet) replace the plan's titles: a title edited in the
+    sheet, or typed in for a dropped clip (the ranker writes none for those), is the one rendered.
+    """
     for name in ("final.mp4", "final-face.mp4"):
         if not (project / name).is_file():
             sys.exit(f"❌ {project / name} not found.")
-    if not shutil.which("ffmpeg"):
-        sys.exit("❌ ffmpeg not found.")
 
     words = load_words(project)
     sentences = split_sentences(words)
     shorts_dir = project / "shorts"
     shorts_dir.mkdir(exist_ok=True)
-    plan_path = shorts_dir / "plan.json"
+    plan_path = plans.plan_path(project)
 
-    if plan_path.is_file() and not args.replan:
-        plan = json.loads(plan_path.read_text())
-        print(f"📄 Reusing {plan_path} (pass --replan to pick clips again)")
-    else:
+    plan = plans.load_plan(project)
+    planned = plan is None or args.replan
+    if planned:
         plan = ask_for_plan(project, sentences, words, args.count, args.profile)
         if plan_path.is_file():
             shutil.copy(plan_path, shorts_dir / "plan.prev.json")
-        plan_path.write_text(json.dumps(plan, indent=2, ensure_ascii=False))
+    else:
+        print(f"📄 Reusing {plan_path} (pass --replan to pick clips again)")
+    changed = plans.assign_ids(plan, project)
+    for _, clip in plans.all_clips(plan):
+        if (titles or {}).get(clip["id"]) and titles[clip["id"]] != clip.get("title"):
+            clip["title"] = titles[clip["id"]]
+            changed = True
+    if changed or planned:
+        plans.save_plan(project, plan)
     print_ranking(plan)
+    if planned and not args.no_sheet:
+        sync_sheet(project, plan)
+
+    if only and args.selected:   # a Selected row whose clip left the plan (after --replan)
+        known = {c.get("id") for _, c in plans.all_clips(plan)}
+        for cid in only:
+            if cid not in known:
+                print(f"⚠️  {cid} is marked Selected but isn't in plan.json any more: skipped")
+        only = [cid for cid in only if cid in known]
+        if not only:
+            return
+    if only:
+        try:
+            chosen = plans.pick(plan, only)
+        except ValueError as e:
+            sys.exit(f"❌ {e}")
+    elif args.dry_run:
+        chosen = plans.all_clips(plan)[:len(plan["clips"])]
+    else:
+        chosen = [(n, c) for n, c in plans.all_clips(plan) if n and c.get("verdict", "keep") == "keep"]
+        print(f"Rendering the clips ranked keep: {', '.join(str(n) for n, _ in chosen) or 'none'}"
+              " (pick others with --only or --selected)")
+    if not chosen:
+        return
 
     final = project / "final.mp4"
     scenes = load_broll_scenes(project, probe_duration(final))
@@ -615,26 +641,19 @@ def main() -> None:
     if meta_path.is_file():
         video_id = json.loads(meta_path.read_text()).get("videoId")
 
-    if args.only:
-        only = {int(x) for x in args.only.split(",")}
-    else:
-        only = {n for n, c in enumerate(plan["clips"], start=1) if c.get("verdict", "keep") == "keep"}
-        if not args.dry_run:
-            print(f"Rendering the clips ranked keep: {', '.join(map(str, sorted(only))) or 'none'}"
-                  " (pick others with --only)")
-    for n, clip in enumerate(plan["clips"], start=1):
-        if n not in only and not (args.dry_run and not args.only):
-            continue
+    rendered = 0
+    for n, clip in chosen:
         try:
             segments = build_segments(clip, sentences, words)
         except (ValueError, IndexError) as e:
-            print(f"⚠️  Clip {n}: skipped ({e})")
+            print(f"⚠️  Clip {clip['id']}: skipped ({e})")
             continue
         length = sum(s.duration for s in segments)
         hook = _range(clip.get("hook"), len(sentences))
         hook_text = " ".join(sentences[i].text for i in range(hook[0], hook[1] + 1)) if hook else None
         score = f"score {clip['score']} {clip.get('verdict', '')}, " if "score" in clip else ""
-        print(f"\n🎬 {n:02d}. {clip.get('title')}  ({score}{length:.1f}s, {len(segments)} segment(s))")
+        rank = f"{n:02d}" if n else "--"
+        print(f"\n🎬 {rank} {clip['id']}  {clip.get('title')}  ({score}{length:.1f}s, {len(segments)} segment(s))")
         if hook_text:
             print(f"   hook: {hook_text}")
         for s in segments:
@@ -644,17 +663,9 @@ def main() -> None:
         if args.dry_run:
             continue
 
-        clip_dir = shorts_dir / f"{n:02d}-{slugify(clip.get('title', 'clip'))}"
-        for old in shorts_dir.glob(f"{n:02d}-*"):
-            if old != clip_dir and old.is_dir():
-                if (old / "broll").is_dir():   # hand-built B-roll: never delete it
-                    keep = shorts_dir / "_replaced" / old.name
-                    keep.parent.mkdir(exist_ok=True)
-                    shutil.move(str(old), str(keep if not keep.exists() else keep.with_name(f"{old.name}-{id(old)}")))
-                    print(f"   📦 moved {old.name} (has B-roll) to shorts/_replaced/")
-                else:
-                    shutil.rmtree(old)
+        clip_dir = plans.clip_dir(project, clip)
         clip_dir.mkdir(exist_ok=True)
+        clip["dir"] = clip_dir.name
         short_broll = None if args.no_short_broll else load_short_broll(clip_dir, segments)
         if short_broll:
             print(f"   🎞  per-Short B-roll: {short_broll.video.relative_to(project)}"
@@ -662,6 +673,7 @@ def main() -> None:
         layout = render_clip(project, segments, scenes, clip_dir / "short.mp4", args.face_x, bg, broll,
                              args.captions, short_broll)
         meta = {
+            "id": clip["id"],
             "title": clip.get("title"),
             "description": clip.get("description"),
             "hashtags": clip.get("hashtags", []),
@@ -682,7 +694,60 @@ def main() -> None:
             "status": "pending_review",
         }
         (clip_dir / "meta.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False))
+        plans.save_plan(project, plan)
+        rendered += 1
         print(f"   ✅ {clip_dir / 'short.mp4'}")
+    if rendered and not args.no_sheet:
+        sync_sheet(project, plan)
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description="Cut vertical Shorts from a finished project.")
+    p.add_argument("project", nargs="?", default=None,
+                   help="Project folder or name (default: current directory; with --selected: every project in the sheet)")
+    p.add_argument("--count", type=int, default=None,
+                   help="Rough number of candidates to look for (default: as many as the video supports)")
+    p.add_argument("--replan", action="store_true", help="Ask the LLM again instead of reusing shorts/plan.json")
+    p.add_argument("--only", help="Render only these clips, by rank or ID, e.g. 1,b45_48h46. "
+                                  "Default: every clip ranked 'keep'")
+    p.add_argument("--selected", action="store_true",
+                   help="Render the clips marked Selected in the 'Short Videos' sheet tab that aren't rendered yet")
+    p.add_argument("--face-x", type=float, default=None,
+                   help="Force the horizontal centre of your face, 0-1 (default: detected per layout piece)")
+    p.add_argument("--no-short-broll", action="store_true",
+                   help="Ignore the per-Short B-roll (<clip>/broll) and use the long-form B-roll")
+    p.add_argument("--captions", choices=sorted(STYLES), default=DEFAULT_STYLE,
+                   help=f"Caption look (default {DEFAULT_STYLE})")
+    p.add_argument("--no-sheet", action="store_true", help="Don't read or update the 'Short Videos' sheet tab")
+    p.add_argument("--dry-run", action="store_true", help="Print the plan without rendering")
+    p.add_argument("--profile", help="BrowserLLM profile")
+    args = p.parse_args()
+
+    if not shutil.which("ffmpeg"):
+        sys.exit("❌ ffmpeg not found.")
+    only = [x for x in args.only.split(",") if x.strip()] if args.only else None
+
+    if not args.selected:
+        from shorts.sheet import resolve_project
+        make_project(resolve_project(args.project or "."), args, only)
+        return
+
+    if args.only or args.no_sheet:
+        sys.exit("❌ --selected reads the sheet: don't combine it with --only or --no-sheet.")
+    from shorts.sheet import resolve_project, selected_clips
+    project = resolve_project(args.project) if args.project else None
+    picked = selected_clips(project.name if project else None)
+    if not picked:
+        print("Nothing to render: no row is marked Selected with Status Candidate"
+              f"{' for ' + project.name if project else ''}.")
+        return
+    for name, titles in picked.items():
+        print(f"\n📁 {name}: {', '.join(titles)}")
+        folder = project or YT_PROJECTS_DIR / name
+        if not (folder / "final.mp4").is_file():
+            print(f"⚠️  {folder} has no final.mp4: skipped")
+            continue
+        make_project(folder, args, list(titles), titles)
 
 
 if __name__ == "__main__":
