@@ -302,7 +302,11 @@ class Sk:
         return self.curve(sid, [[x, y], [x + w * 0.5, y + 6], [x + w, y - 2]], t, d, k_='underline', stroke=color, sw=sw, rough_=1.2)
 
     def ring(self, sid, x, y, w, h, t=None, color=RED, sw=4, d=0.5):
-        """Hand circle around a box (x, y, w, h)."""
+        """Hand circle around a box (x, y, w, h). A flat box (one line of text, w >= 4h) gets a tight oval that
+        clips its corners, not one ~3 lines tall; for one line inside a paragraph prefer k.underline or k.mark,
+        since any ring there crosses the lines above and below."""
+        if w >= 4 * h:
+            return self.ellipse(sid, x + w / 2, y + h / 2, w * 1.08 + 36, h + 30, t, d, k_='ring', stroke=color, sw=sw, rough_=1.2)
         return self.ellipse(sid, x + w / 2, y + h / 2, w * 1.18 + 30, h * 1.35 + 26, t, d, k_='ring', stroke=color, sw=sw, rough_=1.6)
 
     def mark(self, sid, x, y, w, h, t=None, color=YEL_BG, d=0.4):
