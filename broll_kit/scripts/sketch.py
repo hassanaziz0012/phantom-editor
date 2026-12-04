@@ -42,6 +42,31 @@ W, H = 1920, 1080
 PIP = (1512, 672, 360, 360)          # x, y, w, h of the face square on the 1920x1080 canvas
 PIP_CLEAR = (1480, 640)              # PIP plus a 32 px gap
 
+# Canvas and pacing. Long-form uses these defaults; a Shorts build calls configure() before importing scenes.
+#   w, h        canvas size
+#   transition  'paper': paper slides in/out from the face, camera pans between scenes (long-form)
+#               'cut':   hard cuts with a quick punch-in on every scene (Shorts; make.py does face <-> B-roll)
+#   speed       draw / write / reveal durations are divided by this (Shorts draw ~2x faster)
+#   pip         whether scenes can show the face square
+CANVAS = dict(w=1920, h=1080, transition='paper', speed=1.0, pip=True)
+
+
+def configure(**kw):
+    """Change the canvas before scenes are built (Shorts: configure(w=1080, h=1920, transition='cut', speed=2, pip=False))."""
+    global W, H, FONT_CSS
+    unknown = set(kw) - set(CANVAS)
+    if unknown:
+        raise TypeError('unknown canvas keys: %s' % sorted(unknown))
+    CANVAS.update(kw)
+    W, H = CANVAS['w'], CANVAS['h']
+    FONT_CSS = _font_css()
+
+
+def VB():
+    """viewBox of a full-canvas svg."""
+    return '0 0 %d %d' % (W, H)
+
+
 # ---------------------------------------------------------------- rough.js bridge
 _node = None
 
@@ -69,25 +94,29 @@ def est_w(s, size):
 
 
 # ---------------------------------------------------------------- shared css / js (injected via setup)
-FONT_CSS = """
+def _font_css():
+    return """
 @font-face{font-family:'Excali';src:url('assets/fonts/excalifont.woff2') format('woff2');font-display:block}
 @font-face{font-family:'Shanns';src:url('assets/fonts/comicshanns.woff2') format('woff2');font-display:block}
 #root{background:transparent}
 .paper{position:absolute;inset:0;background:#fff;overflow:hidden;box-shadow:0 0 70px rgba(0,0,0,.35)}
-.grid{position:absolute;top:0;left:-960px;width:3840px;height:1080px;
+.grid{position:absolute;top:0;left:-%(hw)dpx;width:%(w2)dpx;height:%(h)dpx;
   background-image:radial-gradient(circle,#d5d8dc 1.7px,transparent 2px);background-size:40px 40px;background-position:20px 20px}
 .cam{position:absolute;inset:0}
-.sv{position:absolute;left:0;top:0;width:1920px;height:1080px;overflow:visible;pointer-events:none}
+.sv{position:absolute;left:0;top:0;width:%(w)dpx;height:%(h)dpx;overflow:visible;pointer-events:none}
 .tx{position:absolute;font-family:'Excali',sans-serif;color:#1e1e1e;white-space:pre;line-height:1.18}
 .tx.code{font-family:'Shanns',monospace}
 .bx{position:absolute;display:flex;align-items:center;justify-content:center;text-align:center;font-family:'Excali',sans-serif;line-height:1.15;color:#1e1e1e}
 .bx>.sv{left:0;top:0}
 .bx>.lb{position:relative;padding:0 18px}
 .im{position:absolute;overflow:hidden;background:#fff}
-.im img{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;object-position:top left;transform-origin:0 0}
+.im img{position:absolute;left:0;top:0;width:100%%;height:100%%;object-fit:cover;object-position:top left;transform-origin:0 0}
 .lg{position:absolute}
-.lg svg{width:100%;height:100%;display:block}
-"""
+.lg svg{width:100%%;height:100%%;display:block}
+""" % dict(w=W, h=H, hw=W // 2, w2=2 * W)
+
+
+FONT_CSS = _font_css()
 
 SK_JS = r"""
 const SKD=(s,t,d=0.5,fd=null)=>{DRAW(s+' .o path',t,d,'power1.inOut');if(Q(s+' .f').length)tl.fromTo(s+' .f',{opacity:0},{opacity:1,duration:fd??Math.max(0.25,d*0.7),ease:'power1.out'},t+d*0.45)};
@@ -151,10 +180,12 @@ class Shot:
 class Sk:
     _whoosh = 0
 
-    def __init__(self, c, name, prev_face=False, next_face=False, tag=None, face=True):
+    def __init__(self, c, name, prev_face=False, next_face=False, tag=None, face=True, layout=None):
         self.c, self.name = c, name
         self.prev_face, self.next_face = prev_face, next_face
-        self.face = face   # the face square covers the bottom-right corner (see PIP_CLEAR)
+        self.face = face and CANVAS['pip']   # the face square covers the bottom-right corner (see PIP_CLEAR)
+        self.layout = layout   # Shorts: 'stacked' (top 1080x960 only) or 'full' (whole 1080x1920)
+        self.sp = CANVAS['speed']
         self.seed = 1 + sum(ord(ch) for ch in name) * 37
         self.parts, self.jsl, self.cssl = [], [], []
         if tag:
@@ -163,6 +194,14 @@ class Sk:
     # -- time
     def L(self, t):
         return self.c.L(t)
+
+    def _d(self, d):
+        """An animation length scaled by the canvas speed."""
+        return d / self.sp
+
+    def _o(self, d):
+        """Option object for POPIN / RISE at this speed ('' at speed 1, so long-form output is unchanged)."""
+        return '' if self.sp == 1 else ',{d:%.3f}' % (d / self.sp)
 
     def _seed(self):
         self.seed += 7
@@ -192,9 +231,9 @@ class Sk:
 
     def svg(self, sid, inner, t=None, d=0.5, extra=''):
         """Full-canvas svg holding `inner` (one or more g() groups)."""
-        self.parts.append('<svg id="@@-%s" class="sv" viewBox="0 0 1920 1080"%s>%s</svg>' % (sid, extra, inner))
+        self.parts.append('<svg id="@@-%s" class="sv" viewBox="%s"%s>%s</svg>' % (sid, VB(), extra, inner))
         if t is not None:
-            self.jsl.append("SKD('#@@-%s',%.3f,%.3f);" % (sid, self.L(t), d))
+            self.jsl.append("SKD('#@@-%s',%.3f,%.3f);" % (sid, self.L(t), self._d(d)))
         return sid
 
     # -- shapes (x, y in canvas px)
@@ -228,11 +267,12 @@ class Sk:
         # direction of the last bit: for curves sample near the end
         hd = self._head(pts[-2], pts[-1], head, kw)
         tail = self._head(pts[1], pts[0], head, kw) if both else ''
-        self.parts.append('<svg id="@@-%s" class="sv" viewBox="0 0 1920 1080" data-k="arrow"><g id="@@-%s-s">%s</g><g id="@@-%s-h">%s%s</g></svg>'
-                          % (sid, sid, shaft, sid, hd, tail))
+        self.parts.append('<svg id="@@-%s" class="sv" viewBox="%s" data-k="arrow"><g id="@@-%s-s">%s</g><g id="@@-%s-h">%s%s</g></svg>'
+                          % (sid, VB(), sid, shaft, sid, hd, tail))
         if t is not None:
-            self.jsl.append("DRAW('#@@-%s-s .o path',%.3f,%.3f,'power1.inOut');DRAW('#@@-%s-h .o path',%.3f,0.16,'power1.out');"
-                            % (sid, self.L(t), d, sid, self.L(t) + d - 0.02))
+            d = self._d(d)
+            self.jsl.append("DRAW('#@@-%s-s .o path',%.3f,%.3f,'power1.inOut');DRAW('#@@-%s-h .o path',%.3f,%s,'power1.out');"
+                            % (sid, self.L(t), d, sid, self.L(t) + d - 0.02, '0.16' if self.sp == 1 else '%.3f' % self._d(0.16)))
         return sid
 
     def check(self, sid, x, y, s=1.0, t=None, color=GREEN, sw=4.5, snd=True):
@@ -245,11 +285,12 @@ class Sk:
     def cross(self, sid, x, y, s=1.0, t=None, color=RED, sw=4.5, snd=True):
         a = self.g('line', [x - 20 * s, y - 20 * s, x + 20 * s, y + 20 * s], stroke=color, sw=sw, rough_=0.8)
         b = self.g('line', [x + 20 * s, y - 20 * s, x - 20 * s, y + 20 * s], stroke=color, sw=sw, rough_=0.8)
-        self.parts.append('<svg id="@@-%s" class="sv" viewBox="0 0 1920 1080"><g id="@@-%s-a">%s</g><g id="@@-%s-b">%s</g></svg>'
-                          % (sid, sid, a, sid, b))
+        self.parts.append('<svg id="@@-%s" class="sv" viewBox="%s"><g id="@@-%s-a">%s</g><g id="@@-%s-b">%s</g></svg>'
+                          % (sid, VB(), sid, a, sid, b))
         if t is not None:
-            self.jsl.append("DRAW('#@@-%s-a .o path',%.3f,0.14);DRAW('#@@-%s-b .o path',%.3f,0.14);"
-                            % (sid, self.L(t), sid, self.L(t) + 0.13))
+            q = '0.14' if self.sp == 1 else '%.3f' % self._d(0.14)
+            self.jsl.append("DRAW('#@@-%s-a .o path',%.3f,%s);DRAW('#@@-%s-b .o path',%.3f,%s);"
+                            % (sid, self.L(t), q, sid, self.L(t) + self._d(0.13), q))
             if snd:
                 sfx('pop-low', t + 0.1, 0.22)
         return sid
@@ -267,10 +308,10 @@ class Sk:
     def mark(self, sid, x, y, w, h, t=None, color=YEL_BG, d=0.4):
         """Highlighter behind text: solid rough fill, wiped in."""
         inner = self.g('rectangle', [x, y, w, h], stroke='none', fill=color, fs='solid', rough_=1.4)
-        self.parts.append('<svg id="@@-%s" class="sv" viewBox="0 0 1920 1080" style="opacity:.85">%s</svg>' % (sid, inner))
+        self.parts.append('<svg id="@@-%s" class="sv" viewBox="%s" style="opacity:.85">%s</svg>' % (sid, VB(), inner))
         if t is not None:
             self.jsl.append("tl.fromTo('#@@-%s',{clipPath:'inset(0 %.1fpx 0 %.1fpx)'},{clipPath:'inset(0 %.1fpx 0 %.1fpx)',duration:%.2f,ease:'power2.inOut'},%.3f);"
-                            % (sid, W - x + 4, x - 6, W - x - w - 10, x - 6, d, self.L(t)))
+                            % (sid, W - x + 4, x - 6, W - x - w - 10, x - 6, self._d(d), self.L(t)))
         return sid
 
     # -- text
@@ -279,10 +320,10 @@ class Sk:
         """x, y = top-left (align l), top-centre (c) or top-right (r)."""
         css = 'top:%dpx;font-size:%dpx;color:%s;' % (y, size, color)
         if align == 'c':
-            w = w or 1600
+            w = w or min(1600, W - 120)
             css += 'left:%dpx;width:%dpx;text-align:center;' % (x - w / 2, w)
         elif align == 'r':
-            w = w or 1600
+            w = w or min(1600, W - 120)
             css += 'left:%dpx;width:%dpx;text-align:right;' % (x - w, w)
         else:
             css += 'left:%dpx;' % x + ('width:%dpx;white-space:normal;' % w if w else '')
@@ -292,13 +333,13 @@ class Sk:
             lt = self.L(t)
             if anim == 'write':
                 dd = d or min(1.1 + 0.4 * s.count('\n'), max(0.28, 0.035 * len(s)))   # lines write one after another
-                self.jsl.append("WRITE('#@@-%s',%.3f,%.3f);" % (sid, lt, dd))
+                self.jsl.append("WRITE('#@@-%s',%.3f,%.3f);" % (sid, lt, self._d(dd)))
             elif anim == 'pop':
-                self.jsl.append("POPIN('#@@-%s',%.3f);" % (sid, lt))
+                self.jsl.append("POPIN('#@@-%s',%.3f%s);" % (sid, lt, self._o(0.5)))
             elif anim == 'rise':
-                self.jsl.append("RISE('#@@-%s',%.3f);" % (sid, lt))
+                self.jsl.append("RISE('#@@-%s',%.3f%s);" % (sid, lt, self._o(0.5)))
             else:
-                self.jsl.append("FADE('#@@-%s',%.3f,%.3f);" % (sid, lt, d or 0.3))
+                self.jsl.append("FADE('#@@-%s',%.3f,%.3f);" % (sid, lt, self._d(d or 0.3)))
         return sid
 
     def box(self, sid, x, y, w, h, label, size=44, t=None, stroke=INK, fill=None, fs='hachure', anim='draw',
@@ -317,10 +358,11 @@ class Sk:
         if t is not None:
             lt = self.L(t)
             if anim == 'pop':
-                self.jsl.append("POPIN('#@@-%s',%.3f);" % (sid, lt))
+                self.jsl.append("POPIN('#@@-%s',%.3f%s);" % (sid, lt, self._o(0.5)))
             else:
+                d = self._d(d)
                 self.jsl.append("SKD('#@@-%s',%.3f,%.3f);WRITE('#@@-%s-l',%.3f,%.3f);"
-                                % (sid, lt, d, sid, lt + d * 0.55, min(0.8, max(0.25, 0.03 * len(label)))))
+                                % (sid, lt, d, sid, lt + d * 0.55, self._d(min(0.8, max(0.25, 0.03 * len(label))))))
         return sid
 
     # -- media
@@ -334,7 +376,7 @@ class Sk:
                              rough_=0.6)
             if url:
                 fr += self.g('rectangle', [x + 140, y + 11, min(w - 200, 640), bar - 22], stroke=LGREY, sw=2, rough_=0.7)
-            self.parts.append('<svg id="@@-%s-fr" class="sv" viewBox="0 0 1920 1080">%s</svg>' % (sid, fr))
+            self.parts.append('<svg id="@@-%s-fr" class="sv" viewBox="%s">%s</svg>' % (sid, VB(), fr))
             if url:
                 self.parts.append('<div id="@@-%s-url" class="tx" style="left:%dpx;top:%dpx;font-size:28px;color:%s">%s</div>'
                                   % (sid, x + 160, y + bar / 2 - 15, GREY, esc(url)))
@@ -342,13 +384,13 @@ class Sk:
         self.parts.append('<div id="@@-%s" class="im" style="left:%dpx;top:%dpx;width:%dpx;height:%dpx">'
                           '<img id="@@-%s-i" src="%s" alt="" style="%s"/></div>' % (sid, x, iy, w, ih, sid, src, img_css))
         if t is not None:
-            lt = self.L(t)
+            lt, d = self.L(t), self._d(d)
             if frame:
                 self.jsl.append("SKD('#@@-%s-fr',%.3f,%.3f);" % (sid, lt, d))
                 if url:
                     self.jsl.append("FADE('#@@-%s-url',%.3f);" % (sid, lt + d * 0.6))
-            self.jsl.append("tl.fromTo('#@@-%s',{opacity:0,clipPath:'inset(0 0 100%% 0)'},{opacity:1,clipPath:'inset(0 0 0%% 0)',duration:0.55,ease:'power2.out'},%.3f);"
-                            % (sid, lt + (d * 0.5 if frame else 0)))
+            self.jsl.append("tl.fromTo('#@@-%s',{opacity:0,clipPath:'inset(0 0 100%% 0)'},{opacity:1,clipPath:'inset(0 0 0%% 0)',duration:%.2f,ease:'power2.out'},%.3f);"
+                            % (sid, self._d(0.55), lt + (d * 0.5 if frame else 0)))
         return sid
 
     def video(self, sid, src, x, y, w, t, dur, vw=1440, vh=900, url=None, media_start=0.0, bar=52):
@@ -423,7 +465,10 @@ class Sk:
         self.parts.append('<div id="@@-%s" class="lg" style="left:%dpx;top:%dpx;width:%dpx;height:%dpx">%s</div>'
                           % (sid, x, y, size, size, svg))
         if t is not None:
-            self.jsl.append(("POPIN('#@@-%s',%.3f);" if anim == 'pop' else "FADE('#@@-%s',%.3f);") % (sid, self.L(t)))
+            if anim == 'pop':
+                self.jsl.append("POPIN('#@@-%s',%.3f%s);" % (sid, self.L(t), self._o(0.5)))
+            else:
+                self.jsl.append("FADE('#@@-%s',%.3f%s);" % (sid, self.L(t), '' if self.sp == 1 else ',%.3f' % self._d(0.35)))
         return sid
 
     def raw(self, h):
@@ -444,6 +489,8 @@ class Sk:
     def done(self):
         c = self.c
         js = []
+        if CANVAS['transition'] == 'cut':
+            return self._done_cut()
         if self.prev_face:
             js.append("tl.fromTo('#@@-paper',{x:2060,rotation:2.2},{x:0,rotation:0,duration:0.6,ease:'expo.out'},0);")
             sfx('whoosh', c.t0 + 0.06, 0.32)
@@ -460,6 +507,21 @@ class Sk:
         else:
             js.append("tl.to('#@@-cam',{x:-460,opacity:0,filter:'blur(10px)',duration:0.3,ease:'power3.in'},%.3f);"
                       "tl.to('#@@-grid',{x:-460,duration:0.3,ease:'power3.in'},%.3f);" % (end - 0.33, end - 0.33))
+        body = ('<div id="@@-paper" class="paper"><div id="@@-grid" class="grid"></div>'
+                '<div id="@@-cam" class="cam" data-layout-allow-overlap>\n%s\n</div></div>' % '\n'.join(self.parts))
+        return body, '\n'.join(self.cssl), '\n'.join(js)
+
+
+    def _done_cut(self):
+        """Shorts: the scene is there from its first frame (make.py hard-cuts between face and B-roll), with a
+        quick punch-in on the visible part of the canvas and a short whoosh. No exit: the next cut replaces it."""
+        c = self.c
+        origin = '50% 25%' if self.layout == 'stacked' else '50% 50%'
+        js = ["tl.fromTo('#@@-cam',{scale:1.09,transformOrigin:'%s'},{scale:1,transformOrigin:'%s',duration:0.28,ease:'expo.out'},0);"
+              % (origin, origin)]
+        Sk._whoosh += 1
+        sfx(('whoosh-short', 'whoosh-high')[Sk._whoosh % 2], c.t0 + 0.02, 0.14)
+        js += self.jsl
         body = ('<div id="@@-paper" class="paper"><div id="@@-grid" class="grid"></div>'
                 '<div id="@@-cam" class="cam" data-layout-allow-overlap>\n%s\n</div></div>' % '\n'.join(self.parts))
         return body, '\n'.join(self.cssl), '\n'.join(js)
