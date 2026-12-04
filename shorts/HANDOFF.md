@@ -38,7 +38,7 @@ Produces files only. Nothing is posted.
 - `phantom shorts make` syncs after planning and after rendering (`--no-sheet` to skip; a sheet error only warns). `phantom shorts make --selected [<project>]` renders Selected rows with Status Candidate, using the sheet's Title (the ranker writes no title for dropped clips, so type one before selecting a dropped clip; its description and hashtags stay empty).
 - "Finalize the selected Shorts" is documented in the `shorts-broll` skill: `make --selected`, then one Sonnet subagent builds the B-roll and recomposes with `--only <id>`.
 - `setup.py` takes an ID or a rank; `render.sh` prints `--only <id>`.
-- Tested with a fake Sheets service on symlinked copies of the pilot (ranked-test plan, and the old plan with its 01-05 folders); see "First real sync" below.
+- Tested with a fake Sheets service on symlinked copies of the pilot (ranked-test plan, and the old plan with its 01-05 folders). Synced to the real sheet for the pilot (below).
 
 ### Per-Short 9:16 B-roll: `shorts-broll` skill (`.claude/skills/shorts-broll`, kit in `broll_kit/shorts/`)
 
@@ -49,13 +49,18 @@ Produces files only. Nothing is posted.
 
 ### Pilot: `~/Videos/YT Projects/we are in the singularity`
 
-- `shorts/01`-`05`: rendered with per-Short B-roll, approved by Hassan, not posted. Their `plan.json` is the **old one-pass 5-clip plan**. Don't `--replan` there without reason: ranks would change.
-- `shorts/plan.ranked-test.json`: the two-pass result on this video (19 candidates → 14 ranked, 6 keep, 5 dropped). It found two strong new clips (90-year math problem in 88 hours; Riemann hypothesis proof). Known miss: it **dropped "eight frontier models in one week"** (= Short 03, which Hassan liked) as "a list with no payoff". Hassan said leave the ranker as is for now; revisit if it keeps dropping list-style clips.
+- `shorts/01`-`05`: rendered with per-Short B-roll, approved by Hassan, not posted. Folder names stay `NN-<slug>`, linked through `dir`.
+- `shorts/plan.json` is a **hand merge** of the old one-pass plan (backup: `plan.onepass.json`) and `plan.ranked-test.json`. Don't `--replan` it.
+  - 01, 02, 04 and 05 keep their own (rendered) ranges, title and description, and took the ranker's score, verdict, sub-scores and idea from their twin. The twin's tightened ranges, title and reason are under `ranked_as`.
+  - 03 has no score (its twin `b114_126` was dropped; that twin is in `duplicates`, not `dropped`, so it gets no row).
+  - The other 10 ranked clips and 4 dropped ones are new.
+- Sheet: 19 rows for the pilot (5 Rendered, 14 Candidate, no Decisions yet).
+- `shorts/plan.ranked-test.json` (kept as is): the two-pass result on this video (19 candidates → 14 ranked, 6 keep, 5 dropped). It found two strong new clips (90-year math problem in 88 hours; Riemann hypothesis proof). Known miss: it **dropped "eight frontier models in one week"** (= Short 03, which Hassan liked) as "a list with no payoff". Hassan said leave the ranker as is for now; revisit if it keeps dropping list-style clips.
 - `metadata.json` has no `videoId`, so `phantom studio retention` can't be used for this video.
 
 ## Next steps, in order
 
-1. **First real sync of the pilot** (needs Hassan's OK before the first write to the real sheet): `phantom shorts sync "we are in the singularity" --dry-run`, then without `--dry-run`. This adds `id` and `dir` to the pilot's real `plan.json` (old one-pass plan, no scores; its 01-05 rows show as Rendered) and `id` to those folders' `meta.json`. Nothing is re-planned. To see the two-pass ranking in the sheet, the pilot would need `plan.ranked-test.json` as its plan, which re-ranks; Hassan's call.
+1. **Re-planning a project that already has rendered Shorts**: `--replan` gives new IDs to tightened twins of rendered clips, so the rendered rows become `replaced` and the twins come in as new Candidates. The pilot was merged by hand (above). If this keeps coming up, make `--replan` match new clips to rendered ones by sentence overlap (the pilot's twins overlapped 57-100%) and keep the rendered ranges, as the merge did.
 2. **Review gate** `phantom shorts review`: play each `short.mp4`, approve / reject / re-cut, maybe edit the title. Write the result to the sheet's Status and to `meta.json`.
 3. **Posting queue + scheduler**: approved Shorts, about 1 a day per platform, never all at once (cron or scheduled task running `phantom shorts post-next`). The sheet is the queue.
    - **YouTube Shorts:** reuse `youtube_api/upload_video.py` (supports `publishAt`). A vertical video under 3 min is a Short. The "related video" link may only be settable in Studio.
