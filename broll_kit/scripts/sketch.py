@@ -474,6 +474,15 @@ class Sk:
     def raw(self, h):
         self.parts.append(h)
 
+    def fill(self, sid, color, t=None, d=0.2):
+        """Solid colour over the whole canvas (a GO DARK / blackout beat), under everything added after it.
+        Use this, not a canvas-sized rect: layout.py flags that as off_canvas."""
+        self.parts.append('<div id="@@-%s" style="position:absolute;left:0;top:0;width:%dpx;height:%dpx;'
+                          'background:%s"></div>' % (sid, W, H, color))
+        if t is not None:
+            self.jsl.append("FADE('#@@-%s',%.3f,%.3f);" % (sid, self.L(t), self._d(d)))
+        return sid
+
     def js(self, code):
         self.jsl.append(code)
 
