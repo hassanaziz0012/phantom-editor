@@ -2,12 +2,13 @@
 """
 Post Shorts: upload every Approved row of the 'Short Videos' tab to YouTube, scheduled
 =====================================================================================
-    phantom shorts post yt [<project> ...] [--start YYYY-MM-DD] [--time HH:MM] [--every <days>]
+    phantom shorts post yt [<project> ...] [--start YYYY-MM-DD] [--time HH:MM[-HH:MM]] [--every <days>]
                            [--long-video <id|url>] [--limit <n>] [--dry-run] [--test]
 
 The sheet is the queue: rows with Status = Approved, ordered by project, then rank. Each
 Short (<project>/shorts/<id>-<slug>/short.mp4) is uploaded private with a publishAt, one per
---every days at --time, so YouTube makes them public on their own; nothing has to run later.
+--every days at a random minute of the --time window (default 18:00-18:30, local), so
+YouTube makes them public on their own; nothing has to run later.
 Title from the sheet's Title column (else meta.json), description and hashtags from meta.json.
 
 Right after each upload the Short's "Related video" is set to the project's long video
@@ -31,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import random
 import re
 import sys
 import time
@@ -43,7 +45,7 @@ from shorts import sheet as sheets
 
 APPROVED = "Approved"
 SCHEDULED = "Scheduled"
-DEFAULT_TIME = "18:00"
+DEFAULT_TIME = "18:00-18:30"   # a random minute in this window each day, so the times look less automated
 DEFAULT_EVERY = 1
 MAX_TITLE = 100
 LINK_TRIES = 8        # Studio may not take the link until the upload is processed as a Short
@@ -145,11 +147,23 @@ def latest_publish_date(rows: list[tuple[int, dict]]) -> date | None:
     return max(days, default=None)
 
 
-def slots(start: date, at: str, every: int):
-    hour, minute = (int(x) for x in at.split(":"))
+def parse_window(text: str) -> tuple[int, int]:
+    """'HH:MM' or 'HH:MM-HH:MM' -> (first, last) minute of the day. Raises ValueError."""
+    parts = text.split("-")
+    if len(parts) > 2 or not all(re.fullmatch(r"\d{1,2}:\d{2}", p.strip()) for p in parts):
+        raise ValueError(f"--time must be HH:MM or HH:MM-HH:MM, not {text!r}")
+    first, last = ((int(h) * 60 + int(m)) for h, m in (p.strip().split(":") for p in (parts[0], parts[-1])))
+    if not 0 <= first <= last < 24 * 60:
+        raise ValueError(f"--time window {text!r} must be within one day, earliest first")
+    return first, last
+
+
+def slots(start: date, window: tuple[int, int], every: int):
+    """One publish moment per --every days, at a random minute of the window."""
     day = start
     while True:
-        yield datetime(day.year, day.month, day.day, hour, minute).astimezone()
+        minute = random.randint(*window)
+        yield datetime(day.year, day.month, day.day, minute // 60, minute % 60).astimezone()
         day += timedelta(days=every)
 
 
@@ -243,7 +257,9 @@ def main() -> None:
     p.add_argument("projects", nargs="*", help="Project folders or names (default: every project with Approved rows)")
     p.add_argument("--start", help="First publish day, YYYY-MM-DD (default: tomorrow, or the day after the "
                                    "latest Publish date already in the tab)")
-    p.add_argument("--time", default=DEFAULT_TIME, help=f"Local time of day they go public, HH:MM (default {DEFAULT_TIME})")
+    p.add_argument("--time", default=DEFAULT_TIME,
+                   help=f"Local time they go public: HH:MM, or HH:MM-HH:MM for a random minute in that window "
+                        f"each day (default {DEFAULT_TIME})")
     p.add_argument("--every", type=int, default=DEFAULT_EVERY, help="Days between Shorts (default 1)")
     p.add_argument("--long-video", help="The long video's ID or URL; saved to metadata.json as videoId (one project only)")
     p.add_argument("--limit", type=int, help="Upload at most this many")
@@ -254,8 +270,10 @@ def main() -> None:
     p.add_argument("--sheet-id", default=None, help="Google Sheets ID (default: CONTENT_CALENDAR_SHEET_ID)")
     args = p.parse_args()
 
-    if not re.fullmatch(r"\d{1,2}:\d{2}", args.time):
-        sys.exit(f"--time must be HH:MM, not {args.time!r}")
+    try:
+        window = parse_window(args.time)
+    except ValueError as e:
+        sys.exit(str(e))
     if args.every < 1:
         sys.exit("--every must be at least 1")
 
@@ -308,7 +326,7 @@ def main() -> None:
         latest = latest_publish_date(rows)
         if latest and latest + timedelta(days=args.every) > start:
             start = latest + timedelta(days=args.every)
-    when = slots(start, args.time, args.every)
+    when = slots(start, window, args.every)
 
     if not queue and not resumed and not unlinked:
         print("Nothing to post: no Approved rows" + (f" for {', '.join(sorted(only))}" if only else "") + ".")

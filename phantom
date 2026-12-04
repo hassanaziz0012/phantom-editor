@@ -95,7 +95,7 @@ COMMANDS=(
 
     "shorts;make;;py shorts.make;[<project>] [--count <int>] [--replan] [--only <rank|id,...>] [--selected] [--face-x <0-1>] [--captions pill|punch|anton] [--no-short-broll] [--no-sheet] [--dry-run]"
     "shorts;sync;;py shorts.sheet;[<project>...] [--dry-run] [--sheet-id <id>]"
-    "shorts post;yt,youtube;k;py shorts.post;[<project>...] [--start <YYYY-MM-DD>] [--time <HH:MM>] [--every <days>] [--long-video <id|url>] [--limit <int>] [--dry-run] [--test] [--sheet-id <id>]"
+    "shorts post;yt,youtube;k;py shorts.post;[<project>...] [--start <YYYY-MM-DD>] [--time <HH:MM[-HH:MM]>] [--every <days>] [--long-video <id|url>] [--limit <int>] [--dry-run] [--test] [--sheet-id <id>]"
 
     "docs;open;;docs_open;"
 )
