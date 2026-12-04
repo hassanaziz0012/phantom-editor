@@ -65,7 +65,8 @@ def scene_rows():
 def api(args):
     import ast
     here = os.path.dirname(os.path.abspath(__file__))
-    files = [('K', 'sketch.py'), ('D', 'doodles.py'), ('blocks', 'blocks.py')]
+    files = [(p, f) for p, f in (('K', 'sketch.py'), ('D', 'doodles.py'), ('blocks', 'blocks.py'), ('P', 'punch.py'))
+             if os.path.exists(os.path.join(here, f))]   # blocks: long-form only; punch: Shorts only
     if '--src' in args:
         name = args[args.index('--src') + 1]
         for _, fn in files:
@@ -131,16 +132,28 @@ def main(argv):
                 print('%-28s %s' % (phrase + ':', ' '.join('%.2f' % ws[i][0] for i in hits[:8]) or 'NOT FOUND'))
     elif cmd == 'share':
         rows, total = scene_rows()
-        f = b = 0.0
+        cj = os.path.join(ROOT, 'research', 'canvas.json')
+        shorts = json.load(open(cj)) if os.path.exists(cj) else None
+        lo, hi = (shorts['min_scene'], shorts['max_scene']) if shorts else (2.3, 1e9)
+        lay = {r[0]: (r[3:] or [''])[-1] for r in (l.split() for l in open(os.path.join(ROOT, 'scene-list.txt')) if l.strip())}
+        f = b = full = 0.0
         for i, (sid, t0, name) in enumerate(rows):
             d = (rows[i + 1][1] if i + 1 < len(rows) else total) - t0
             if name == 'FACE':
                 f += d
             else:
                 b += d
-            if 0 < d < 2.3:
+                full += d if lay.get(sid) == 'full' else 0
+            if 0 < d < lo:
                 print('short scene: %s %s %.2fs' % (sid, name, d))
-        print('face %.1fs  b-roll %.1fs  b-roll %.0f%%' % (f, b, 100 * b / (f + b)))
+            elif d > (hi if name != 'FACE' else hi * 1.5):
+                print('long %s: %s %s %.2fs (split it into beats)' % ('face beat' if name == 'FACE' else 'scene', sid, name, d))
+        pct = 100 * b / (f + b)
+        if shorts and not shorts['share'][0] <= pct <= shorts['share'][1]:
+            print('b-roll %.0f%% is outside the %d-%d%% target: %s face beats' % (pct, shorts['share'][0], shorts['share'][1],
+                                                                         'add' if pct > shorts['share'][1] else 'drop'))
+        print('face %.1fs  b-roll %.1fs  b-roll %.0f%%' % (f, b, pct)
+              + ('  (full-screen %.1fs, stacked %.1fs)' % (full, b - full) if shorts else ''))
     elif cmd == 'snaptimes':
         back = float(argv[1]) if len(argv) > 1 else 0.6
         rows, total = scene_rows()
