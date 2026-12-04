@@ -93,7 +93,7 @@ COMMANDS=(
     "studio;vocab;k;py youtube_api.studio.cli;[metrics|dimensions]"
     "studio;dump;k;py youtube_api.studio.cli;[--out <dir>] [--periods <p>...] [--retention <int>] [--comments <int>] [--workers <int>]"
 
-    "shorts;make;;py shorts.make;[<project>] [--count <int>] [--replan] [--only <n,...>] [--face-x <0-1>] [--captions pill|punch|anton] [--no-short-broll] [--dry-run]"
+    "shorts;make;;py shorts.make;[<project>] [--count <int>] [--replan] [--only <rank,...>] [--face-x <0-1>] [--captions pill|punch|anton] [--no-short-broll] [--dry-run]"
 
     "docs;open;;docs_open;"
 )
