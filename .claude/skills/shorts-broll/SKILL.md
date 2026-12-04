@@ -14,7 +14,8 @@ short-form viewers: a new picture every ~2 s, each landing on its word with a hi
 three layouts per beat: **face** (face full screen), **stacked** (B-roll top half, face bottom half),
 **full** (B-roll full screen, face hidden). Captions, the face crop and the voice stay make.py's job.
 
-`KIT=/home/hassan/Desktop/programming/phantom-editor/broll_kit` (shared with excalidraw-broll).
+`KIT=/home/hassan/Desktop/programming/phantom-editor/broll_kit` (shared with excalidraw-broll). Shell variables
+don't survive between Bash calls: write the full path, or set `KIT=...` in the same command that uses it.
 
 ## Defaults (don't ask)
 
@@ -50,25 +51,31 @@ Keep `$B/HANDOFF.md` updated after each step.
    and the long-form `research/assets.md` table.
 3. **Beat board**: write `$B/research/storyboard.md`, one line per beat in order: scene id, time window,
    FACE / stacked / full, the one thing on screen (exact text, what a ring or push targets), the word it
-   lands on, the asset. Follow *Pacing* below.
+   lands on, the asset. Follow *Pacing* below. Write the file even for a quick Short: build.py stops without
+   it, and it is what the user edits later.
 4. **Assets** (only if new ones are needed): write `$B/research/assets-request.md` and spawn Agent
    `subagent_type: "broll-assets"`, `model: "haiku"` with `$B` and the request file, as in excalidraw-broll
    step 3. Ask the user only for assets only they can supply.
 5. **Scenes**: Read `.claude/skills/excalidraw-broll/scenes.md` sections *Screenshots* and *API cheat
    sheet* once (its canvas numbers are long-form; use *Canvas* below), and the template in
    `$B/scripts/scenes.py`. Write `board()` plus one function per B-roll beat. Then
-   `python3 scripts/tools.py anchors` (fix all it prints), `python3 scripts/build.py && python3 scripts/tools.py share`
+   `python3 scripts/tools.py anchors` (fix all it prints: it checks the `T()` phrases in `board()` too, and on a
+   miss shows the closest transcript words; copy those exactly), `python3 scripts/build.py && python3 scripts/tools.py share`
    (fix every short/long beat and a B-roll share outside 60-80%).
 6. **Review**: `python3 scripts/plumbing/layout.py` (fix every must-fix; it measures scenes un-zoomed, so a
    `P.push` is fine). Then `bash $KIT/snap.sh "$B"` and spawn Agent `subagent_type: "broll-reviewer"`,
    `model: "sonnet"` with `$B`, the snap folder and the storyboard, and tell it: frames are 9:16 Shorts
    beats, a stacked beat only shows its top half (y < 960), a frame after a `P.push` shows the zoomed view
-   on purpose, and judge pacing as short-form (one bold thing per beat). Apply the fixes you agree with in one replace script.
+   on purpose, and judge pacing as short-form (one bold thing per beat). Ask it to tie every note to a frame
+   and an element, and to skip general advice. Apply the fixes you agree with in one replace script. Then
+   look at the snap sheet yourself for overlaps between doodles and text: layout.py measures text boxes, not
+   the drawn shape of a doodle.
 7. **Render**: `bash $KIT/shorts/render.sh "$B"` with `run_in_background` (~1-2 min). Read
    `research/final-sheet.jpg` once.
 8. **Compose**: `phantom shorts make "<project>" --only N`. make.py uses the Short's B-roll only when it was
    built for the same segments (it warns when stale: re-run setup, re-check anchors, rebuild). Check the
-   result with one contact sheet of frames around every layout switch (ffmpeg `tile`).
+   result of the last render with one contact sheet of frames around every layout switch (ffmpeg `tile`),
+   also after a late one-line tweak.
 9. **Report**: per Short the path, the face / stacked / full split, new assets fetched, and anything for
    the user to check (illustrative numbers, hedged claims).
 
@@ -89,11 +96,18 @@ Keep `$B/HANDOFF.md` updated after each step.
   Vary the entrance from beat to beat; no two consecutive beats share a composition.
 - **Sound**: the kit adds a whoosh on every cut. Add a hit only where something visibly lands (a slam,
   a stamp, a number). Don't stack more than one hit in half a second.
+- **Staggers**: a group that appears item by item (nodes, a tile grid) must finish at least 0.8 s before the
+  beat ends: items × step ≤ beat length − 1 s. 40 nodes in a 2 s beat need a step of 0.025 s, or fewer nodes.
 - **Words**: pictures over text. At most ~6 words per beat, except where the text is the subject (a quote,
   a prompt). Captions already show every spoken word.
 - Same style as long-form (Excalidraw light, Excalifont, rough strokes, hatched pastels), recomposed for
   vertical: never copy long-form coordinates.
-- Facts: as excalidraw-broll (only numbers the user said or a real screenshot shows).
+- Facts: as excalidraw-broll (only numbers the user said or a real screenshot shows). A beat never puts a
+  claim next to a screenshot that says otherwise (a "FREE" slam over a page showing a price): show what the
+  screenshot shows, or leave the screenshot out of that beat. A drawn chart with no source data is labelled
+  as illustrative or kept to shapes without numbers.
+- An asset must show the thing the beat names. Look at a video asset's frames (`tools.py montage`) before you
+  put it on its word: a screen recording is not a picture of drones. If no asset fits, draw it.
 
 ## Canvas
 
@@ -105,9 +119,17 @@ Keep `$B/HANDOFF.md` updated after each step.
   buttons (x > 930, y > 1000). Put the hero high, the detail in the middle.
 - Text at least 48 px; labels 64-100 px; hero numbers and words 160-300 px.
 - No face square, no corner tag, no list cards (`blocks`): Shorts don't use them.
+- Big text: `P.slam` and `k.text` boxes are about 1.26 × size tall per line, starting at `y`. Check the bottom
+  edge against the band before you pick a size.
+- A solid background (a blackout beat): `k.fill(sid, color, t=...)`, not a canvas-sized rect.
 
 ## Gotchas
 
+- `T('phrase')` takes the FIRST match in the Short. A word said twice (the hook moved to the front repeats
+  words from later) needs `after=`. `tools.py anchors` flags these as AMBIGUOUS, and build.py stops on a
+  `board()` whose times go backwards.
+- Doodle anchors differ: `D.robot`'s (cx, cy) is its hip line, with ~220*s of robot above it. Check a doodle's
+  extent with `tools.py api NAME` before placing it next to text.
 - `@@` in scenes.py is the scene-id marker (`#@@-sid`): never use it as a placeholder in a replace script.
 - On a 1.2-2 s beat whose key word comes late, `at()` lands too close to the cut: time the element from
   the beat start (`c.t0 + 0.1`) instead, so it is on screen for most of the beat.
