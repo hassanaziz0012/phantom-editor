@@ -12,7 +12,7 @@ Shorts were picked first because they bring the most reach. Hassan expects 5-10 
 
 ## Where it stands (2026-12-04)
 
-Everything below is committed on master and **not pushed** (master is ~25 commits ahead of origin).
+Everything below is committed on master and **not pushed** (master was 34 commits ahead of origin at handoff).
 
 ### `phantom shorts make [<project>]` (code: `shorts/make.py`, docs: `docs/shorts.md`)
 
@@ -56,6 +56,7 @@ Produces files only. Nothing is posted.
 
 ## Next steps, in order
 
+0. **Now:** Hassan marks pilot rows Selected in the Short Videos tab, then asks a session to "finalize the selected Shorts" (`shorts-broll` skill: `make --selected`, one Sonnet subagent for the B-roll, recompose with `--only <id>`). This is the first real run of that flow: check the sheet's Status and Short path get written back.
 1. **Re-planning a project that already has rendered Shorts**: `--replan` gives new IDs to tightened twins of rendered clips, so the rendered rows become `replaced` and the twins come in as new Candidates. Sync never deletes or reorders rows (new rows go at the bottom). If this comes up often, match new clips to rendered ones by sentence overlap on `--replan` (the pilot's twins overlapped 57-100%).
 2. **Review gate** `phantom shorts review`: play each `short.mp4`, approve / reject / re-cut, maybe edit the title. Write the result to the sheet's Status and to `meta.json`.
 3. **Posting queue + scheduler**: approved Shorts, about 1 a day per platform, never all at once (cron or scheduled task running `phantom shorts post-next`). The sheet is the queue.
