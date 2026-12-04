@@ -25,6 +25,11 @@
                                              (sketch.py), D doodles (doodles.py), blocks. Names filter it
                                              ("api doodles", "api shot ring"). --src NAME prints one function's
                                              source (a pattern for a new doodle). Use it instead of grepping the kit
+  python3 scripts/tools.py switchsheet [--all] [--video PATH] [--out PATH]
+                                             Shorts step 8: one contact sheet of the composed ../short.mp4, two
+                                             frames (-0.25 s, +0.3 s) around every layout switch (face / stacked /
+                                             full; --all: around every cut), plus the last frame, each labelled
+                                             with its time and layout. Writes research/switch-sheet.jpg
   python3 scripts/tools.py compare NEW.mp4 REF.mp4
                                              frame-by-frame SSIM (at 320x180, ~1 min for 7 min of video): mean,
                                              frames under 0.95 and the worst moments. Use it after changing the
@@ -101,6 +106,44 @@ def api(args):
         if rows:
             print('## %s (%s)' % (prefix, fn))
             print('\n'.join(rows))
+
+
+def switchsheet(args):
+    import shutil, tempfile
+    def opt(name, default):
+        if name in args:
+            j = args.index(name); v = args[j + 1]; del args[j:j + 2]; return v
+        return default
+    every = '--all' in args
+    video = opt('--video', os.path.join(ROOT, '..', 'short.mp4'))
+    out = opt('--out', os.path.join(ROOT, 'research', 'switch-sheet.jpg'))
+    if not os.path.exists(video):
+        sys.exit('no %s: compose the Short first (phantom shorts make <project> --only <id>)' % video)
+    dur = float(subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', video],
+                               capture_output=True, text=True, check=True).stdout)
+    kind = lambda r: 'face' if r[2] == 'FACE' else (r[3] if len(r) > 3 else 'stacked')
+    rows = [l.split() for l in open(os.path.join(ROOT, 'scene-list.txt')) if l.strip()]
+    shots, prev = [], None
+    for r in rows:
+        t, k = float(r[1]), kind(r)
+        if prev is not None and (k != prev[1] or every):
+            shots += [(t - 0.25, '%s %s' % (prev[0], prev[1])), (t + 0.3, '%s %s' % (r[0], k))]
+        prev = (r[0], k)
+    shots.append((dur - 0.2, '%s %s end' % prev))
+    tmp = tempfile.mkdtemp()
+    try:
+        for i, (t, label) in enumerate(shots):
+            t = min(max(t, 0), dur - 0.05)
+            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', '%.2f' % t, '-i', video, '-frames:v', '1', '-vf',
+                            "scale=270:480,drawtext=text='%.2f %s':fontcolor=yellow:fontsize=20:x=5:y=5:box=1:boxcolor=black@0.7"
+                            % (t, label), os.path.join(tmp, '%03d.png' % i)], check=True)
+        cols = min(8, len(shots))
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', os.path.join(tmp, '%03d.png'), '-vf',
+                        'tile=%dx%d:padding=4:color=white' % (cols, (len(shots) + cols - 1) // cols), '-frames:v', '1', out],
+                       check=True)
+    finally:
+        shutil.rmtree(tmp)
+    print('%s  %d frames (pairs: just before / just after each %s)' % (out, len(shots), 'cut' if every else 'layout switch'))
 
 
 def main(argv):
@@ -248,6 +291,8 @@ def main(argv):
         print(out)
     elif cmd == 'api':
         api(argv[1:])
+    elif cmd == 'switchsheet':
+        switchsheet(argv[1:])
     elif cmd == 'compare':
         import tempfile
         log = tempfile.mktemp(suffix='.ssim')

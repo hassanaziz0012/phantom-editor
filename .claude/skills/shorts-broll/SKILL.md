@@ -86,8 +86,9 @@ Keep `$B/HANDOFF.md` updated after each step.
    `research/final-sheet.jpg` once.
 8. **Compose**: `phantom shorts make "<project>" --only <id>` (also updates the sheet row). make.py uses the Short's B-roll only when it was
    built for the same segments (it warns when stale: re-run setup, re-check anchors, rebuild). Check the
-   result of the last render with one contact sheet of frames around every layout switch (ffmpeg `tile`),
-   also after a late one-line tweak.
+   result with `cd $B && python3 scripts/tools.py switchsheet` (frames of `short.mp4` just before and after
+   every layout switch, labelled; `--all` for every cut) and Read `research/switch-sheet.jpg` once, also
+   after a late one-line tweak.
 9. **Report**: per Short the path, the face / stacked / full split, new assets fetched, and anything for
    the user to check (illustrative numbers, hedged claims).
 
