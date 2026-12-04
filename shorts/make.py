@@ -2,16 +2,25 @@
 """
 Cut vertical Shorts out of a finished long-form project.
 
-    phantom shorts make [<project>] [--count N] [--replan] [--only 1,3] [--face-x F] [--dry-run]
+    phantom shorts make [<project>] [--count N] [--replan] [--only 1,3] [--face-x F] [--no-short-broll] [--dry-run]
 
 1. An LLM reads the project's sentences (from trimmed-1word.srt) and picks clips. Each clip is
    a body (a run of sentences, in order) plus an optional hook sentence moved to the front.
    The plan is cached in <project>/shorts/plan.json; --replan asks the LLM again.
 2. Each clip is cut at word boundaries and composed at 1080x1920:
    - talking-head parts: a 9:16 crop of final-face.mp4 around the face
-   - B-roll parts (timed from broll/scene-list.txt): B-roll on top (broll/renders/packed.mp4,
-     or final.mp4 with its face bubble covered), and the face crop on the bottom half
-   The face is detected per layout piece (OpenCV Haar cascade, see shorts/face.py).
+   - B-roll parts, from one of two sources:
+     * per-Short B-roll (built by the shorts-broll skill, .claude/skills/shorts-broll): if
+       <clip>/broll/renders/broll.mp4 and broll/research/render-plan.json exist and the plan was
+       built for this clip's segments, the layout pieces come from the plan's beats (short time):
+       "face" = face crop, "stacked" = broll.mp4 (top 1080x960) over the face crop,
+       "broll" = full-screen broll.mp4. broll/renders/fx.m4a (SFX + BGM) is mixed under the voice.
+       A plan built for other segments is stale: it is ignored with a warning.
+       --no-short-broll forces the long-form source below.
+     * long-form B-roll (timed from broll/scene-list.txt): B-roll on top
+       (broll/renders/packed.mp4, or final.mp4 with its face bubble covered), face crop below.
+   The face is detected per layout piece (OpenCV Haar cascade, see shorts/face.py); not for
+   full-screen "broll" pieces.
 3. Captions are burned in (shorts/captions.py): one short line at a time with the spoken word
    highlighted, placed per layout piece so they stay off the face.
 
@@ -225,6 +234,64 @@ def load_broll_scenes(project: Path, total: float) -> list[tuple[float, float, b
     return out
 
 
+@dataclass
+class ShortBroll:
+    """A per-Short B-roll build: video (and optional SFX/BGM) in SHORT time plus its beats."""
+    video: Path
+    fx: Path | None
+    beats: list[tuple[float, float, str]]  # (start, end, "face"|"stacked"|"broll"), short time
+
+
+def load_short_broll(clip_dir: Path, segments: list[Segment]) -> ShortBroll | None:
+    """The clip's own B-roll build, or None (with a warning if it's stale or unreadable)."""
+    plan_path = clip_dir / "broll" / "research" / "render-plan.json"
+    video = clip_dir / "broll" / "renders" / "broll.mp4"
+    if not (plan_path.is_file() and video.is_file()):
+        return None
+    stale = "⚠️  shorts B-roll is stale (built for other segments): ignoring it; re-run the shorts-broll build"
+    try:
+        plan = json.loads(plan_path.read_text())
+        segs = plan["segments"]
+        beats = [(float(b[0]), float(b[1]), str(b[2])) for b in plan["beats"]]
+        if len(segs) != len(segments) or any(
+            abs(float(a) - s.start) > 0.02 or abs(float(z) - s.end) > 0.02 for (a, z), s in zip(segs, segments)
+        ):
+            print(f"   {stale}")
+            return None
+    except (KeyError, ValueError, TypeError, IndexError) as e:
+        print(f"   ⚠️  shorts B-roll plan unreadable ({e}): ignoring it")
+        return None
+    if any(k not in ("face", "stacked", "broll") for _, _, k in beats):
+        print("   ⚠️  shorts B-roll plan has an unknown beat kind: ignoring it")
+        return None
+    fx = clip_dir / "broll" / "renders" / "fx.m4a"
+    return ShortBroll(video, fx if fx.is_file() else None, beats)
+
+
+def split_by_beats(seg: Segment, out_t: float, beats) -> list[tuple[float, float, str, float]]:
+    """(source a, source z, kind, short-time start) pieces of a segment that starts at out_t in the Short.
+
+    Beats are in short time; a piece never crosses the segment's edges. Pieces shorter than
+    MIN_PIECE are merged into the previous piece (or the next one, for the first).
+    """
+    out_z = out_t + seg.duration
+    pieces: list[list] = []
+    for s, e, kind in beats:
+        a, z = max(out_t, s), min(out_z, e)
+        if z - a > 1e-3:
+            pieces.append([a, z, kind])
+    merged: list[list] = []
+    for p in pieces:
+        if merged and p[1] - p[0] < MIN_PIECE:
+            merged[-1][1] = p[1]
+        else:
+            merged.append(p)
+    if len(merged) > 1 and merged[0][1] - merged[0][0] < MIN_PIECE:
+        merged[1][0] = merged[0][0]
+        merged.pop(0)
+    return [(seg.start + a - out_t, seg.start + z - out_t, k, a) for a, z, k in merged]
+
+
 class BrollSource:
     """Where the stacked layout's top half comes from.
 
@@ -295,7 +362,8 @@ def face_crop(width: int, face_x: float) -> str:
 # ---------------------------------------------------------------- rendering
 
 def render_clip(project: Path, segments: list[Segment], scenes, out: Path, face_x: float | None, bg: str,
-                broll: BrollSource, caption_style: str = DEFAULT_STYLE) -> list[dict]:
+                broll: BrollSource, caption_style: str = DEFAULT_STYLE,
+                short_broll: ShortBroll | None = None) -> list[dict]:
     """Renders the Short. Returns the layout pieces it used, for meta.json."""
     final, face = project / "final.mp4", project / "final-face.mp4"
     layout: list[dict] = []
@@ -320,24 +388,40 @@ def render_clip(project: Path, segments: list[Segment], scenes, out: Path, face_
 
         px, py, pw, ph = PIP_BOX
         for si, seg in enumerate(segments):
-            for pi, (a, z, is_broll) in enumerate(split_by_layout(seg, scenes)):
+            if short_broll:
+                seg_pieces = split_by_beats(seg, out_t, short_broll.beats)
+            else:
+                seg_pieces = [(a, z, "stacked" if b else "face", out_t + a - seg.start)
+                              for a, z, b in split_by_layout(seg, scenes)]
+            for pi, (a, z, kind, short_a) in enumerate(seg_pieces):
                 dur = z - a
+                tag = f"s{si}p{pi}"
+                if kind == "broll":
+                    box = None
+                    pieces.append(Piece(short_a, short_a + dur, kind, None))
+                    layout.append({"start": round(a, 3), "end": round(z, 3), "layout": kind})
+                    b_in = add_input(short_broll.video, short_a, dur)
+                    filters.append(f"[{b_in}:v]scale={W}:{H},setsar=1,fps={FPS},setpts=PTS-STARTPTS[{tag}]")
+                    vlabels.append(f"[{tag}]")
+                    continue
                 box = detect_face(face, a, z, fallback_x=last_x)
                 if face_x is not None:
                     box.cx = face_x
                 fx = last_x = box.cx
-                kind = "stacked" if is_broll else "face"
-                pieces.append(Piece(out_t + a - seg.start, out_t + z - seg.start, kind, box))
+                pieces.append(Piece(short_a, short_a + dur, kind, box))
                 layout.append({"start": round(a, 3), "end": round(z, 3), "layout": kind, **box.to_json()})
                 f_in = add_input(face, a, dur)
-                tag = f"s{si}p{pi}"
-                if is_broll:
-                    src, src_t, mask = broll.locate(a, z)
-                    b_in = add_input(src, src_t, dur)
-                    pre = f"drawbox=x={px}:y={py}:w={pw}:h={ph}:color={bg}:t=fill," if mask else ""
-                    filters.append(
-                        f"[{b_in}:v]{pre}scale={W}:-2,pad={W}:{H // 2}:(ow-iw)/2:(oh-ih)/2:color={bg},setsar=1[{tag}t]"
-                    )
+                if kind == "stacked":
+                    if short_broll:
+                        b_in = add_input(short_broll.video, short_a, dur)
+                        filters.append(f"[{b_in}:v]crop={W}:{H // 2}:0:0,setsar=1[{tag}t]")
+                    else:
+                        src, src_t, mask = broll.locate(a, z)
+                        b_in = add_input(src, src_t, dur)
+                        pre = f"drawbox=x={px}:y={py}:w={pw}:h={ph}:color={bg}:t=fill," if mask else ""
+                        filters.append(
+                            f"[{b_in}:v]{pre}scale={W}:-2,pad={W}:{H // 2}:(ow-iw)/2:(oh-ih)/2:color={bg},setsar=1[{tag}t]"
+                        )
                     filters.append(f"[{f_in}:v]{face_crop(round(SRC_H * W / (H // 2)), fx)},scale={W}:{H // 2},setsar=1[{tag}b]")
                     filters.append(f"[{tag}t][{tag}b]vstack,fps={FPS},setpts=PTS-STARTPTS[{tag}]")
                 else:
@@ -359,7 +443,13 @@ def render_clip(project: Path, segments: list[Segment], scenes, out: Path, face_
         build_ass(words, pieces, tmpd / "c.ass", caption_style)
 
         filters.append(f"{''.join(vlabels)}concat=n={len(vlabels)}:v=1:a=0[vc]")
-        filters.append(f"{''.join(alabels)}concat=n={len(alabels)}:v=0:a=1[aout]")
+        if short_broll and short_broll.fx:
+            filters.append(f"{''.join(alabels)}concat=n={len(alabels)}:v=0:a=1[voice]")
+            fx_in = add_input(short_broll.fx, 0.0, out_t)
+            filters.append(f"[{fx_in}:a]aresample=48000,asetpts=PTS-STARTPTS[fx]")
+            filters.append("[voice][fx]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.95[aout]")
+        else:
+            filters.append(f"{''.join(alabels)}concat=n={len(alabels)}:v=0:a=1[aout]")
         filters.append(f"[vc]{subtitles_filter('c.ass')}[vout]")
 
         cmd = [
@@ -396,6 +486,8 @@ def main() -> None:
     p.add_argument("--only", help="Render only these clip numbers, e.g. 1,3")
     p.add_argument("--face-x", type=float, default=None,
                    help="Force the horizontal centre of your face, 0-1 (default: detected per layout piece)")
+    p.add_argument("--no-short-broll", action="store_true",
+                   help="Ignore the per-Short B-roll (<clip>/broll) and use the long-form B-roll")
     p.add_argument("--captions", choices=sorted(STYLES), default=DEFAULT_STYLE,
                    help=f"Caption look (default {DEFAULT_STYLE})")
     p.add_argument("--dry-run", action="store_true", help="Print the plan without rendering")
@@ -458,8 +550,12 @@ def main() -> None:
             if old != clip_dir and old.is_dir():
                 shutil.rmtree(old)
         clip_dir.mkdir(exist_ok=True)
+        short_broll = None if args.no_short_broll else load_short_broll(clip_dir, segments)
+        if short_broll:
+            print(f"   🎞  per-Short B-roll: {short_broll.video.relative_to(project)}"
+                  f"{' + fx.m4a' if short_broll.fx else ''}")
         layout = render_clip(project, segments, scenes, clip_dir / "short.mp4", args.face_x, bg, broll,
-                             args.captions)
+                             args.captions, short_broll)
         meta = {
             "title": clip.get("title"),
             "description": clip.get("description"),
@@ -470,6 +566,7 @@ def main() -> None:
             "segments": [[round(s.start, 3), round(s.end, 3)] for s in segments],
             "transcript": " ".join(w.text for s in segments for w in s.words),
             "layout": layout,
+            "broll_source": "short" if short_broll else "long",
             "caption_style": args.captions,
             "source_project": project.name,
             "source_video_id": video_id,
