@@ -50,10 +50,17 @@ core.setup(
 
 import scenes  # noqa: E402
 
+if not os.path.exists(os.path.join(ROOT, 'research/storyboard.md')):
+    raise SystemExit('research/storyboard.md is missing: write the beat board there first (skill step 3)')
 board = scenes.board()
 for t, fn, kw in board:
     if fn is not None and kw.get('layout', 'stacked') not in GEOMETRY:
         raise SystemExit('%s: layout must be stacked or full, not %r' % (fn.__name__, kw.get('layout')))
+for (ta, fa, _), (tb, fb, _) in zip(board, board[1:]):
+    if tb <= ta:
+        raise SystemExit('board(): %s at %.2f s does not come after %s at %.2f s. A phrase probably matched an '
+                         'earlier sentence: use T(phrase, after=...) (tools.py anchors lists them)'
+                         % (getattr(fb, '__name__', 'F'), tb, getattr(fa, '__name__', 'F'), ta))
 
 
 def hook_end():
