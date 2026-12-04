@@ -210,7 +210,8 @@ def card(k, sid, x, y, w, h, t=None, stroke=INK, fill='#fff', fs='solid', seed=0
 
 
 def robot(k, sid, cx, cy, s=1.0, t=None, color=INK, fill=CLAUDE_BG, d=0.5):
-    """The AI agent as a little robot standing at (cx, cy) = hip centre; ~230*s tall, ~150*s wide."""
+    """The AI agent as a little robot; (cx, cy) = hip line, NOT its centre. It spans y cy-220*s (antenna) to
+    cy+34*s (feet), x cx-82*s to cx+82*s: almost all of it is ABOVE cy, so leave ~220*s of room above cy."""
     g = k.g('line', [cx, cy - 205 * s, cx, cy - 178 * s], stroke=color, sw=3)
     g += k.g('ellipse', [cx, cy - 212 * s, 16 * s, 16 * s], stroke=color, sw=2.4, fill=CLAUDE, fs='solid')
     g += k.g('rectangle', [cx - 58 * s, cy - 178 * s, 116 * s, 80 * s], stroke=color, sw=3, fill=fill, fs='solid')

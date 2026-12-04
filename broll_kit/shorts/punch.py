@@ -11,7 +11,9 @@ REGION = {'stacked': (540, 480), 'full': (540, 960)}   # centre of what the view
 
 
 def slam(k, sid, x, y, text, size, t, color='#1e1e1e', align='c', w=None, hit='impact-bass-1', vol=0.22):
-    """Text that lands with a scale-down slam (0.24 s) and an SFX hit. x, y as k.text (align c: x = centre)."""
+    """Text that lands with a scale-down slam (0.24 s) and an SFX hit. x, y as k.text (align c: x = centre, y = top).
+    Its box: ~1.26 * size tall per line (y to y + 1.26*size) and est_w(text, size) wide. Check that box against
+    the canvas bands before picking size: a 300 px slam at y 1000 already reaches the caption band (y 1250)."""
     k.text(sid, x, y, text, size, t=None, color=color, align=align, w=w)
     k.js("SLAM('#@@-%s',%.3f);" % (sid, k.L(t)))
     if hit:
