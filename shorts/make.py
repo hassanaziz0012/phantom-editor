@@ -55,6 +55,15 @@ from shared.srt import parse_srt
 from shorts.captions import DEFAULT_STYLE, STYLES, CaptionWord, Piece, build_ass, subtitles_filter
 from shorts.face import detect_face
 
+VERBOSE = False
+
+
+def vprint(*a, **k) -> None:
+    """Detail lines, shown with -v/--verbose only (the default output is kept short for LLM callers)."""
+    if VERBOSE:
+        print(*a, **k)
+
+
 W, H = 1080, 1920
 SRC_W, SRC_H = 1920, 1080
 FPS = 30
@@ -176,7 +185,7 @@ def ask_for_plan(project: Path, sentences: list[Sentence], words: list[Word], co
     hint = f" The creator asked for about {count}; go over or under if the video calls for it." if count else ""
     prompt = utils.load_prompt("pick_shorts_clips.md", title=title, summary=summary or "(none)", sentences=listing,
                                minutes=f"{sentences[-1].end / 60:.0f}", count_hint=hint)
-    print(f"🤖 Pass 1: finding candidate clips in {len(sentences)} sentences...")
+    vprint(f"🤖 Pass 1: finding candidate clips in {len(sentences)} sentences...")
     found = _ask_json(prompt, "candidates", profile)
 
     candidates, blocks = [], []
@@ -192,10 +201,10 @@ def ask_for_plan(project: Path, sentences: list[Sentence], words: list[Word], co
                       f"      {text}")
     if not candidates:
         raise ValueError("pass 1 returned no usable candidates")
-    print(f"   {len(candidates)} candidates")
+    vprint(f"   {len(candidates)} candidates")
 
     prompt = utils.load_prompt("rank_shorts_clips.md", title=title, sentences=listing, candidates="\n\n".join(blocks))
-    print(f"🤖 Pass 2: scoring and ranking {len(candidates)} candidates...")
+    vprint(f"🤖 Pass 2: scoring and ranking {len(candidates)} candidates...")
     judged = _ask_json(prompt, "clips", profile)
 
     clips = []
@@ -226,15 +235,16 @@ def print_ranking(plan: dict) -> None:
     clips = plan["clips"]
     if not any("score" in c for c in clips):
         return
-    print(f"\n{'#':>3}  {'id':<17} {'score':>5}  verdict  {'len':>5}  {'hook':>4} {'alone':>5} {'pay':>3} {'pull':>4}  title")
+    extra = f"  {'hook':>4} {'alone':>5} {'pay':>3} {'pull':>4}" if VERBOSE else ""
+    print(f"{'#':>3}  {'id':<14} {'verdict':<7} {'score':>5} {'len':>5}{extra}  title")
     for n, c in enumerate(clips, start=1):
         sc = c.get("scores") or {}
-        print(f"{n:>3}  {c.get('id', ''):<17} {c.get('score', '?'):>5}  {c.get('verdict', '?'):<7}  {c.get('duration', 0):>4.0f}s"
-              f"  {sc.get('hook', '?'):>4} {sc.get('standalone', '?'):>5} {sc.get('payoff', '?'):>3} {sc.get('pull', '?'):>4}"
-              f"  {c.get('title', '')}")
+        extra = (f"  {sc.get('hook', '?'):>4} {sc.get('standalone', '?'):>5} {sc.get('payoff', '?'):>3} {sc.get('pull', '?'):>4}"
+                 if VERBOSE else "")
+        print(f"{n:>3}  {c.get('id', ''):<14} {c.get('verdict', '?'):<7} {c.get('score', '?'):>5} {c.get('duration', 0):>4.0f}s"
+              f"{extra}  {c.get('title', '')}")
     if plan.get("dropped"):
         print(f"     + {len(plan['dropped'])} dropped (see plan.json \"dropped\")")
-    print()
 
 
 def _range(value, n: int) -> tuple[int, int] | None:
@@ -566,11 +576,15 @@ def probe_duration(path: Path) -> float:
     return float(out.stdout.strip())
 
 
-def sync_sheet(project: Path, plan: dict) -> None:
+def sync_sheet(project: Path, plan: dict, dry_run: bool = False) -> None:
     """Best effort: a sheet problem never stops a render."""
     from shorts.sheet import print_summary, sync_project
     try:
-        print_summary(project, sync_project(project, plan), dry_run=False)
+        s = sync_project(project, plan, dry_run=dry_run)
+        if dry_run and not VERBOSE:   # print_summary lists every row in a dry run: one line is enough
+            print(f"📊 {project.name}: would add {s['added']}, update {s['updated']}, unchanged {s['unchanged']} (sheet)")
+        else:
+            print_summary(project, s, dry_run=dry_run)
     except Exception as e:  # noqa: BLE001 - network, credentials, quota
         print(f"⚠️  Sheet not updated ({type(e).__name__}: {e}). Run `phantom shorts sync \"{project}\"` later.")
 
@@ -598,7 +612,7 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
         if plan_path.is_file():
             shutil.copy(plan_path, shorts_dir / "plan.prev.json")
     else:
-        print(f"📄 Reusing {plan_path} (pass --replan to pick clips again)")
+        vprint(f"📄 Reusing {plan_path} (pass --replan to pick clips again)")
     changed = plans.assign_ids(plan, project)
     for _, clip in plans.all_clips(plan):
         if (titles or {}).get(clip["id"]) and titles[clip["id"]] != clip.get("title"):
@@ -606,9 +620,10 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
             changed = True
     if changed or planned:
         plans.save_plan(project, plan)
-    print_ranking(plan)
-    if planned and not args.no_sheet:
-        sync_sheet(project, plan)
+    if args.dry_run or planned or not only or VERBOSE:   # --only/--selected already know what they render
+        print_ranking(plan)
+    if (planned or args.dry_run) and not args.no_sheet:
+        sync_sheet(project, plan, dry_run=args.dry_run)
 
     if only and args.selected:   # a Selected row whose clip left the plan (after --replan)
         known = {c.get("id") for _, c in plans.all_clips(plan)}
@@ -653,13 +668,13 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
         hook_text = " ".join(sentences[i].text for i in range(hook[0], hook[1] + 1)) if hook else None
         score = f"score {clip['score']} {clip.get('verdict', '')}, " if "score" in clip else ""
         rank = f"{n:02d}" if n else "--"
-        print(f"\n🎬 {rank} {clip['id']}  {clip.get('title')}  ({score}{length:.1f}s, {len(segments)} segment(s))")
+        vprint(f"\n🎬 {rank} {clip['id']}  {clip.get('title')}  ({score}{length:.1f}s, {len(segments)} segment(s))")
         if hook_text:
-            print(f"   hook: {hook_text}")
+            vprint(f"   hook: {hook_text}")
         for s in segments:
-            print(f"   {s.start:7.2f}-{s.end:7.2f}  {' '.join(w.text for w in s.words)[:90]}")
+            vprint(f"   {s.start:7.2f}-{s.end:7.2f}  {' '.join(w.text for w in s.words)[:90]}")
         if not MIN_LEN <= length <= MAX_LEN:
-            print(f"   ⚠️  {length:.1f}s is outside {MIN_LEN:.0f}-{MAX_LEN:.0f}s")
+            print(f"⚠️  {clip['id']}: {length:.1f}s is outside {MIN_LEN:.0f}-{MAX_LEN:.0f}s")
         if args.dry_run:
             continue
 
@@ -668,7 +683,7 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
         clip["dir"] = clip_dir.name
         short_broll = None if args.no_short_broll else load_short_broll(clip_dir, segments)
         if short_broll:
-            print(f"   🎞  per-Short B-roll: {short_broll.video.relative_to(project)}"
+            vprint(f"   🎞  per-Short B-roll: {short_broll.video.relative_to(project)}"
                   f"{' + fx.m4a' if short_broll.fx else ''}")
         layout = render_clip(project, segments, scenes, clip_dir / "short.mp4", args.face_x, bg, broll,
                              args.captions, short_broll)
@@ -696,7 +711,7 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
         (clip_dir / "meta.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False))
         plans.save_plan(project, plan)
         rendered += 1
-        print(f"   ✅ {clip_dir / 'short.mp4'}")
+        print(f"✅ {clip['id']}  {clip_dir}  ({length:.0f}s)", flush=True)
     if rendered and not args.no_sheet:
         sync_sheet(project, plan)
 
@@ -720,8 +735,12 @@ def main() -> None:
                    help=f"Caption look (default {DEFAULT_STYLE})")
     p.add_argument("--no-sheet", action="store_true", help="Don't read or update the 'Short Videos' sheet tab")
     p.add_argument("--dry-run", action="store_true", help="Print the plan without rendering")
+    p.add_argument("-v", "--verbose", action="store_true",
+                   help="Show every step: LLM passes, hook and segments per clip, full ranking scores, sheet changes")
     p.add_argument("--profile", help="BrowserLLM profile")
     args = p.parse_args()
+    global VERBOSE
+    VERBOSE = args.verbose
 
     if not shutil.which("ffmpeg"):
         sys.exit("❌ ffmpeg not found.")
@@ -742,7 +761,7 @@ def main() -> None:
               f"{' for ' + project.name if project else ''}.")
         return
     for name, titles in picked.items():
-        print(f"\n📁 {name}: {', '.join(titles)}")
+        vprint(f"\n📁 {name}: {', '.join(titles)}")
         folder = project or YT_PROJECTS_DIR / name
         if not (folder / "final.mp4").is_file():
             print(f"⚠️  {folder} has no final.mp4: skipped")

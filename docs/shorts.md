@@ -32,7 +32,8 @@ Picks clips with an LLM, cuts them at word boundaries, composes them at 1080x192
   - `--captions STYLE`: Caption look, `pill` (default), `punch` or `anton`. Saved in `meta.json` as `caption_style`.
   - `--face-x F`: Force the horizontal centre of your face, 0–1, instead of detecting it.
   - `--no-short-broll`: Ignore the per-Short B-roll in the clip's `broll/` folder and use the long-form B-roll.
-  - `--dry-run`: Plan if needed (and sync the new plan to the sheet), then print the ranking and every clip (segments, hook, length) without rendering.
+  - `--dry-run`: Plan if needed, then print the ranking (rank, id, verdict, score, length, title) and a one-line sheet-sync preview without rendering. Nothing is written to the sheet.
+  - `-v`, `--verbose`: Default output is compact (ranking, one `✅ <id>  <folder>  (<len>)` line per rendered clip, warnings). `-v` adds the LLM passes, per-clip hook and segments, sub-scores and sheet row changes.
   - `--profile`: BrowserLLM profile.
 
 ### [sheet.py](../shorts/sheet.py)
