@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""Prepare <project>/shorts/NN-<slug>/broll/ for a vertical B-roll build. Safe to re-run (never overwrites scenes.py).
+
+    python3 setup.py "<project>" 3          # Short 03
+    python3 setup.py "<project>" all        # every Short that has a meta.json
+
+Needs `phantom shorts make` to have run first (shorts/NN-*/meta.json gives the source segments).
+Everything is in SHORT time (0 = the Short's first frame), including research/words.txt, so T('phrase')
+works as in long-form. Real assets the long-form build already fetched are hard-linked in, not re-fetched.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+KIT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BGM_LIB = os.path.expanduser('~/Videos/Asset Library/BGM/Hello World.mp3')
+FPS = 30
+
+
+def sh(cmd, **kw):
+    subprocess.run(cmd, check=True, **kw)
+
+
+def probe(p):
+    return float(subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', p],
+                                capture_output=True, text=True, check=True).stdout.strip())
+
+
+def load_words(project, parent):
+    """Source-time words: the long-form build's words.txt, else converted from trimmed-1word.srt."""
+    src = os.path.join(parent, 'research', 'words.txt')
+    if not os.path.exists(src):
+        src = os.path.join('/tmp', 'shorts-words-%d.txt' % os.getpid())
+        sh([sys.executable, os.path.join(KIT, 'scripts/plumbing/srt_to_words.py'),
+            os.path.join(project, 'trimmed-1word.srt'), src], stdout=subprocess.DEVNULL)
+    out = []
+    for line in open(src):
+        if line.strip():
+            a, b, w = line.rstrip('\n').split(' ', 2)
+            out.append((float(a), float(b), w))
+    return out
+
+
+def retime(words, segments):
+    """Words inside the segments, shifted to Short time (segments play back to back, hook first)."""
+    out, o = [], 0.0
+    for a, z in segments:
+        for s, e, w in words:
+            if a <= (s + e) / 2 <= z:
+                out.append((round(o + max(s, a) - a, 3), round(o + min(e, z) - a, 3), w))
+        o += z - a
+    return out, round(o, 3)
+
+
+def parent_scenes(parent, segments):
+    """Long-form scenes overlapping each segment, mapped to Short time: [(short_t0, short_t1, sid, fn)]."""
+    sl = os.path.join(parent, 'scene-list.txt')
+    if not os.path.exists(sl):
+        return []
+    rows = [l.split() for l in open(sl) if l.strip()]
+    starts = [float(r[1]) for r in rows]
+    out, o = [], 0.0
+    for a, z in segments:
+        for i, r in enumerate(rows):
+            s0 = starts[i]
+            s1 = starts[i + 1] if i + 1 < len(rows) else 1e9
+            x0, x1 = max(a, s0), min(z, s1)
+            if x1 - x0 > 0.3:
+                out.append((round(o + x0 - a, 2), round(o + x1 - a, 2), r[0], r[2]))
+        o += z - a
+    return out
+
+
+def setup(project, clip_dir):
+    meta = json.load(open(os.path.join(clip_dir, 'meta.json')))
+    segments = meta['segments']
+    parent = os.path.join(project, 'broll')
+    B = os.path.join(clip_dir, 'broll')
+    face_src = os.path.join(project, 'final-face.mp4')
+    if not os.path.exists(face_src):
+        face_src = os.path.join(project, 'final.mp4')
+
+    if not os.path.exists(os.path.join(B, 'index.html')):
+        sh(['npx', '--yes', 'hyperframes', 'init', 'broll', '--example', 'blank'], cwd=clip_dir, stdout=subprocess.DEVNULL)
+    for d in ('scripts', 'research', 'renders', 'assets/audio', 'assets/sfx', 'assets/img', 'assets/fonts',
+              'assets/video', 'assets/logos'):
+        os.makedirs(os.path.join(B, d), exist_ok=True)
+
+    # kit code (always refreshed) + this Short's scenes.py (only if missing)
+    sc = os.path.join(B, 'scripts')
+    shutil.rmtree(os.path.join(sc, 'plumbing'), ignore_errors=True)
+    shutil.copytree(os.path.join(KIT, 'scripts/plumbing'), os.path.join(sc, 'plumbing'),
+                    ignore=shutil.ignore_patterns('__pycache__'))
+    for f in ('sketch.py', 'doodles.py', 'tools.py'):
+        shutil.copy(os.path.join(KIT, 'scripts', f), sc)
+    shutil.copy(os.path.join(KIT, 'shorts/build.py'), os.path.join(sc, 'build.py'))
+    shutil.copy(os.path.join(KIT, 'shorts/punch.py'), sc)
+    if not os.path.exists(os.path.join(sc, 'scenes.py')):
+        shutil.copy(os.path.join(KIT, 'shorts/scenes.py'), os.path.join(sc, 'scenes.py'))
+    if not os.path.isdir(os.path.join(KIT, 'node/node_modules')):
+        sh(['npm', 'i', '--no-audit', '--no-fund'], cwd=os.path.join(KIT, 'node'), stdout=subprocess.DEVNULL)
+    link = os.path.join(sc, 'node')
+    if os.path.islink(link):
+        os.remove(link)
+    os.symlink(os.path.join(KIT, 'node'), link)
+
+    # transcript in Short time
+    words, total = retime(load_words(project, parent), segments)
+    with open(os.path.join(B, 'research/words.txt'), 'w') as f:
+        f.write(''.join('%.3f %.3f %s\n' % w for w in words))
+    json.dump(dict(title=meta.get('title'), hook=meta.get('hook'), segments=segments, total=total,
+                   clip_dir=clip_dir, project=project), open(os.path.join(B, 'research/short.json'), 'w'), indent=1)
+
+    # fonts, SFX, the long-form build's real assets (hard links: no copies, no re-fetching)
+    for f in os.listdir(os.path.join(KIT, 'assets/fonts')):
+        shutil.copy(os.path.join(KIT, 'assets/fonts', f), os.path.join(B, 'assets/fonts'))
+    for sub in ('sfx', 'img'):
+        for f in os.listdir(os.path.join(KIT, 'assets', sub)):
+            dst = os.path.join(B, 'assets', sub, f)
+            if not os.path.exists(dst):
+                shutil.copy(os.path.join(KIT, 'assets', sub, f), dst)
+    for sub in ('img', 'logos', 'video'):
+        src = os.path.join(parent, 'assets', sub)
+        if not os.path.isdir(src):
+            continue
+        for f in os.listdir(src):
+            s, dst = os.path.join(src, f), os.path.join(B, 'assets', sub, f)
+            if f in ('face.mp4', 'pip.mp4', 'pip-deco.png', 'pip-mask.png') or f.endswith('.tmp.mp4') \
+                    or not os.path.isfile(s) or os.path.exists(dst):
+                continue
+            try:
+                os.link(s, dst)
+            except OSError:
+                shutil.copy(s, dst)
+    peaks = os.path.join(B, 'research/sfx-peaks.json')
+    if not os.path.exists(peaks):
+        sh([sys.executable, 'scripts/plumbing/sfx_peaks.py', 'assets/sfx', 'research/sfx-peaks.json'], cwd=B,
+           stdout=subprocess.DEVNULL)
+
+    # voice (previews only; make.py cuts the real audio) and BGM, both Short length
+    voice = os.path.join(B, 'assets/audio/voice.m4a')
+    if not os.path.exists(voice):
+        parts = ''.join('[0:a]atrim=%.3f:%.3f,asetpts=PTS-STARTPTS[a%d];' % (a, z, i) for i, (a, z) in enumerate(segments))
+        sh(['ffmpeg', '-v', 'error', '-y', '-i', face_src, '-filter_complex',
+            parts + ''.join('[a%d]' % i for i in range(len(segments))) + 'concat=n=%d:v=0:a=1[o]' % len(segments),
+            '-map', '[o]', '-c:a', 'aac', '-b:a', '192k', voice])
+    bgm = os.path.join(B, 'assets/audio/bgm.m4a')
+    if not os.path.exists(bgm):
+        src = os.path.join(parent, 'assets/audio/bgm.m4a')
+        start = 0.0
+        if os.path.exists(src):   # the long video's BGM at this Short's first source second (already -16 LUFS)
+            start = max(0.0, min(segments[0][0], probe(src) - total - 1))
+            pre = ['-ss', '%.2f' % start, '-i', src]
+            norm = ''
+        else:
+            pre = ['-stream_loop', '-1', '-i', BGM_LIB]
+            norm = ',loudnorm=I=-16:TP=-1.5'
+        sh(['ffmpeg', '-v', 'error', '-y'] + pre + ['-t', '%.3f' % (total + 0.5), '-af',
+            'afade=t=in:d=0.4,afade=t=out:st=%.3f:d=1.2%s' % (max(0.0, total - 1.2), norm), '-c:a', 'aac', '-b:a', '160k', bgm])
+
+    # what the long-form build drew for these spans (to reuse its assets and ideas)
+    rows = parent_scenes(parent, segments)
+    with open(os.path.join(B, 'research/source.md'), 'w') as f:
+        f.write('# Source for this Short\n\nTitle: %s\nHook: %s\nLength: %.1f s, segments (source time): %s\n\n'
+                % (meta.get('title'), meta.get('hook'), total, segments))
+        if rows:
+            f.write('## Long-form scenes over these spans (Short time)\n\n'
+                    'Their scene code is in ../../../broll/scripts/scenes.py (`rg -n "def <fn>"`), their storyboard in\n'
+                    '../../../broll/research/storyboard.md, their assets table in ../../../broll/research/assets.md.\n\n')
+            f.write(''.join('- %6.2f-%6.2f  %s %s\n' % r for r in rows))
+        else:
+            f.write('The long-form video has no B-roll build: every picture is new.\n')
+
+    if not os.path.exists(os.path.join(B, 'HANDOFF.md')):
+        with open(os.path.join(B, 'HANDOFF.md'), 'w') as f:
+            f.write('# Shorts B-roll build: %s\nSkill: phantom-editor/.claude/skills/shorts-broll. Output: renders/broll.mp4 '
+                    '+ renders/fx.m4a, used by `phantom shorts make --only N`.\n## Status\n- [done] setup.py\n'
+                    '- [ ] beat board + scenes\n- [ ] layout.py + snap review\n- [ ] render.sh\n- [ ] shorts make --only N\n'
+                    '## Notes\n' % os.path.basename(clip_dir))
+    print('ready: %s  (%.1f s, %d words, %d long-form scenes in range)' % (B, total, len(words), len(rows)))
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    project = os.path.abspath(os.path.expanduser(sys.argv[1]))
+    shorts = os.path.join(project, 'shorts')
+    dirs = sorted(d for d in os.listdir(shorts) if os.path.exists(os.path.join(shorts, d, 'meta.json')))
+    if sys.argv[2] != 'all':
+        n = '%02d-' % int(sys.argv[2])
+        dirs = [d for d in dirs if d.startswith(n)]
+    if not dirs:
+        sys.exit('no shorts/%s*/meta.json in %s: run `phantom shorts make` first' % (sys.argv[2], project))
+    for d in dirs:
+        setup(project, os.path.join(shorts, d))
+
+
+if __name__ == '__main__':
+    main()
