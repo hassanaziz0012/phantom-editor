@@ -22,7 +22,12 @@ line per problem:
   late           an element that starts in the last 0.8 s of the scene
   under_face     an element reaches into the bottom-right corner that the face square covers (x > 1480 and
                  y > 640). Move it, or give the scene face=False in board() if it really needs the full canvas.
-Exit code 1 when there is an off_canvas, text_overlap, line_on_text, label_spills, never_shown or under_face.
+  under_captions / under_ui   (Shorts) an element reaches into the caption band or the platform's buttons
+Exit code 1 when there is an off_canvas, text_overlap, line_on_text, label_spills, never_shown, under_face,
+under_captions or under_ui.
+
+A Shorts build writes research/canvas.json (canvas size, minimum text size and, per scene, the visible frame,
+safe area and keep-out zones); without it the long-form 1920x1080 rules above apply.
 """
 import asyncio, json, os, re, sys
 
@@ -33,9 +38,21 @@ sys.path.insert(0, os.path.join(ROOT, 'scripts'))
 from sketch import PIP_CLEAR  # noqa: E402
 W, H = 1920, 1080
 SAFE = (96, 54, 1824, 1026)
-HARD = ('off_canvas', 'text_overlap', 'line_on_text', 'label_spills', 'never_shown', 'under_face')
+MIN_TEXT = 28
+HARD = ('off_canvas', 'text_overlap', 'line_on_text', 'label_spills', 'never_shown', 'under_face', 'under_captions',
+        'under_ui')
 STROKES = ('arrow', 'line', 'curve', 'poly')   # data-k of strokes that must not run through text
 FACE_BOX = [PIP_CLEAR[0], PIP_CLEAR[1], W, H]   # where the face square sits, plus its gap
+CANVAS = None   # research/canvas.json (Shorts), loaded by scenes()
+
+
+def geometry(sid, face):
+    """(frame, safe, keepouts) of one scene. keepouts: [x0, y0, x1, y1, code, what]."""
+    if CANVAS:
+        g = dict(CANVAS['default'], **CANVAS['scenes'].get(sid, {}))
+        return g['frame'], g['safe'], g['keepouts']
+    keep = [FACE_BOX + ['under_face', "the face square's corner"]] if face else []
+    return [0, 0, W, H], SAFE, keep
 
 # Runs in the page. Returns every item under the scene's .cam with its box, relative to the canvas.
 PROBE = r"""
@@ -174,8 +191,17 @@ PROBE = r"""
 }
 """
 
+# Shorts: P.push() zooms the paper onto a detail on purpose. Measure the composition un-zoomed.
+PROBE_UNZOOMED = ("(sid) => { const p = document.getElementById(sid + '-paper'); const k = p ? p.style.transform : '';"
+                  " if (p) p.style.transform = 'none'; const r = (" + PROBE + ")(sid); if (p) p.style.transform = k; return r; }")
+
 
 def scenes():
+    global CANVAS, W, H, MIN_TEXT
+    cj = os.path.join(ROOT, 'research', 'canvas.json')
+    if os.path.exists(cj):
+        CANVAS = json.load(open(cj))
+        W, H, MIN_TEXT = CANVAS['w'], CANVAS['h'], CANVAS['min_text']
     if not os.path.exists(os.path.join(ROOT, 'scene-list.txt')):
         sys.exit('no scene-list.txt in %s: run this from the broll/ folder, after python3 scripts/build.py' % ROOT)
     rows = [l.split() for l in open(os.path.join(ROOT, 'scene-list.txt')) if l.strip()]
@@ -218,10 +244,12 @@ def fmt(b):
     return '(%d,%d %dx%d)' % (b[0], b[1], b[2] - b[0], b[3] - b[1])
 
 
-def analyse(samples, dur, face=False):
+def analyse(samples, dur, face=False, geo=None):
     """samples: [(t, items)] -> {(code, ids): message}, keeping the first time each problem is seen.
-    face: the scene shows the face square, so nothing may reach into FACE_BOX."""
+    face: the scene shows the face square, so nothing may reach into FACE_BOX.
+    geo: (frame, safe, keepouts) from geometry(); default is the long-form canvas."""
     found = {}
+    frame, safe, keepouts = geo or geometry(None, face)
 
     def add(code, ids, msg, t):
         found.setdefault((code, ids), '%s  @%.1fs' % (msg, t))
@@ -233,24 +261,25 @@ def analyse(samples, dur, face=False):
             kinds[(it['kind'], it['id'])] = it
             if it['shown'] > 0.5:
                 seen.add((it['kind'], it['id']))
-            if it['shown'] > 0.03 and t <= dur - 0.8:
+            if it['shown'] > 0.03 and t <= dur - (CANVAS['late'] if CANVAS else 0.8):
                 begun.add((it['kind'], it['id']))
         for it in vis:
             b, name = it['box'], '%s %s' % (it['kind'], it['id'])
             label = ' "%s"' % it['txt'] if it['kind'] == 'text' else ''
-            if b[0] < -2 or b[1] < -2 or b[2] > W + 2 or b[3] > H + 2:
-                add('off_canvas', (name,), '%s%s %s leaves the 1920x1080 frame' % (name, label, fmt(b)), t)
-            elif it['kind'] != 'shape' and (b[0] < SAFE[0] - 4 or b[1] < SAFE[1] - 4 or b[2] > SAFE[2] + 4 or b[3] > SAFE[3] + 4):
-                side = ', '.join(s for s, bad in (('left', b[0] < SAFE[0] - 4), ('top', b[1] < SAFE[1] - 4),
-                                                  ('right', b[2] > SAFE[2] + 4), ('bottom', b[3] > SAFE[3] + 4)) if bad)
+            if b[0] < frame[0] - 2 or b[1] < frame[1] - 2 or b[2] > frame[2] + 2 or b[3] > frame[3] + 2:
+                add('off_canvas', (name,), '%s%s %s leaves the %dx%d frame' % (name, label, fmt(b), frame[2] - frame[0],
+                                                                                frame[3] - frame[1]), t)
+            elif it['kind'] != 'shape' and (b[0] < safe[0] - 4 or b[1] < safe[1] - 4 or b[2] > safe[2] + 4 or b[3] > safe[3] + 4):
+                side = ', '.join(s for s, bad in (('left', b[0] < safe[0] - 4), ('top', b[1] < safe[1] - 4),
+                                                  ('right', b[2] > safe[2] + 4), ('bottom', b[3] > safe[3] + 4)) if bad)
                 add('outside_safe', (name,), '%s%s %s past the safe area: %s' % (name, label, fmt(b), side), t)
-            if face:
-                fw, fh = min(b[2], W) - max(b[0], FACE_BOX[0]), min(b[3], H) - max(b[1], FACE_BOX[1])
+            for kx0, ky0, kx1, ky1, code, what in keepouts:
+                fw, fh = min(b[2], kx1) - max(b[0], kx0), min(b[3], ky1) - max(b[1], ky0)
                 if fw > 8 and fh > 8:
-                    add('under_face', (name,), '%s%s %s reaches into the face square\'s corner (x > %d, y > %d)'
-                        % (name, label, fmt(b), FACE_BOX[0], FACE_BOX[1]), t)
+                    zone = '(x > %d, y > %d)' % (kx0, ky0) if code == 'under_face' else '(%d,%d %dx%d)' % (kx0, ky0, kx1 - kx0, ky1 - ky0)
+                    add(code, (name,), '%s%s %s reaches into %s %s' % (name, label, fmt(b), what, zone), t)
             if it['kind'] == 'text':
-                if it['size'] < 28:
+                if it['size'] < MIN_TEXT and not it['id'].endswith('-url'):   # a browser frame's address bar
                     add('small_text', (name,), '%s%s is %d px' % (name, label, it['size']), t)
                 h = it.get('host')
                 if h and (b[0] < h[0] - 2 or b[1] < h[1] - 2 or b[2] > h[2] + 2 or b[3] > h[3] + 2):
@@ -301,7 +330,8 @@ def analyse(samples, dur, face=False):
         if key not in seen:
             add('never_shown', (name,), '%s%s is never fully visible before the scene exits' % (name, label), dur)
         elif key not in begun:
-            add('late', (name,), '%s%s starts in the last 0.8 s of the scene' % (name, label), dur - 0.8)
+            late = CANVAS['late'] if CANVAS else 0.8
+            add('late', (name,), '%s%s starts in the last %.1f s of the scene' % (name, label, late), dur - late)
     return found
 
 
@@ -326,7 +356,7 @@ async def main(only):
                 samples = []
                 for t in times:
                     await page.evaluate('([s, t]) => { window.__timelines[s].seek(t, false); }', [sid, t])
-                    items = await page.evaluate(PROBE, sid)
+                    items = await page.evaluate(PROBE_UNZOOMED if CANVAS else PROBE, sid)
                     if items is None:
                         break
                     samples.append((t, items))
@@ -335,7 +365,7 @@ async def main(only):
             if not samples:
                 print('%s %-18s could not be read (no #%s-cam)' % (sid, name, sid))
                 continue
-            found = analyse(samples, dur, face)
+            found = analyse(samples, dur, face, geometry(sid, face))
             for (code, _), msg in sorted(found.items(), key=lambda kv: (kv[0][0] not in HARD, kv[0])):
                 print('%s %-18s %-13s %s' % (sid, name[:18], code, msg))
                 total += 1
