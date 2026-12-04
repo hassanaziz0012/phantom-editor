@@ -21,10 +21,10 @@ the face-only original as `final-face.mp4`, which the kit then uses as its sourc
 gone (the pipeline deletes it when it re-encodes `final.mp4`), `broll/` is out of date: delete it and
 start again.
 
-The plumbing is built and proven in `kit/`. Your job is the creative part: a storyboard and scenes unique
+The plumbing is built and proven in `$KIT`. Your job is the creative part: a storyboard and scenes unique
 to this video. The reference build is in `reference/`.
 
-`KIT=/home/hassan/Desktop/programming/phantom-editor/.claude/skills/excalidraw-broll/kit`
+`KIT=/home/hassan/Desktop/programming/phantom-editor/broll_kit` (shared with the shorts-broll skill)
 
 ## Defaults (don't ask)
 
@@ -175,3 +175,5 @@ the video), and list what was used and cropped in the report.
 
 - `scenes.md`: at step 4, once. Scene API, screenshots, render-safe JS, motion, gotchas.
 - `render.md`: only when QC fails, the render breaks, or you change the render path or the kit.
+- Shorts get their own vertical B-roll from the `shorts-broll` skill, on the same kit (`$KIT/shorts/`).
+  Kit changes must keep the long-form build byte-identical unless the change is meant for it.
