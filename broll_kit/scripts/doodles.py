@@ -5,6 +5,7 @@ Compose them into new layouts per video; never paste a previous video's composit
 import math
 
 from plumbing.core import sfx
+import sketch as sk
 from sketch import INK, GREY, LGREY, RED, RED_BG, GREEN, GREEN_BG, BLUE, BLUE_BG, ORANGE, YEL_BG, VIOLET, VIO_BG, CLAUDE, CLAUDE_BG
 
 
@@ -64,9 +65,9 @@ def gauge(k, sid, gx, gy, r, t=None, to_deg=128, label=None):
     arc = [(gx + r * math.cos(math.pi + i * math.pi / 20), gy + r * math.sin(math.pi + i * math.pi / 20))
            for i in range(21)]
     k.curve(sid, arc, t=t and t - 0.3, stroke=INK, sw=4, d=0.5)
-    k.raw('<svg class="sv" viewBox="0 0 1920 1080"><g id="@@-%sn"><line x1="%d" y1="%d" x2="%d" y2="%d" stroke="%s" '
+    k.raw('<svg class="sv" viewBox="%s"><g id="@@-%sn"><line x1="%d" y1="%d" x2="%d" y2="%d" stroke="%s" '
           'stroke-width="7" stroke-linecap="round"/></g><circle cx="%d" cy="%d" r="12" fill="%s"/></svg>'
-          % (sid, gx, gy, gx - r + 40, gy, RED, gx, gy, INK))
+          % (sk.VB(), sid, gx, gy, gx - r + 40, gy, RED, gx, gy, INK))
     if t is not None:
         k.js("tl.fromTo('#@@-%sn',{rotation:0,svgOrigin:'%d %d'},{rotation:%d,svgOrigin:'%d %d',duration:1.0,"
              "ease:'power2.out'},%.3f);" % (sid, gx, gy, to_deg, gx, gy, k.L(t)))
