@@ -4,9 +4,13 @@ Cut vertical Shorts out of a finished long-form project.
 
     phantom shorts make [<project>] [--count N] [--replan] [--only 1,3] [--face-x F] [--no-short-broll] [--dry-run]
 
-1. An LLM reads the project's sentences (from trimmed-1word.srt) and picks clips. Each clip is
-   a body (a run of sentences, in order) plus an optional hook sentence moved to the front.
-   The plan is cached in <project>/shorts/plan.json; --replan asks the LLM again.
+1. Two LLM passes over the project's sentences (from trimmed-1word.srt). Pass 1 finds every
+   candidate clip (no fixed count; --count is only a hint). Pass 2 tightens, scores (hook,
+   standalone, payoff, pull, overall), dedupes and ranks them as keep / maybe / drop. Each clip
+   is a body (a run of sentences, in order) plus an optional hook sentence moved to the front.
+   The ranked plan is cached in <project>/shorts/plan.json (the old one is kept as plan.prev.json);
+   --replan asks again. Clip numbers are ranks. Without --only, the clips ranked keep are rendered;
+   --dry-run prints the ranking and every clip without rendering.
 2. Each clip is cut at word boundaries and composed at 1080x1920:
    - talking-head parts: a 9:16 crop of final-face.mp4 around the face
    - B-roll parts, from one of two sources:
@@ -122,27 +126,110 @@ def split_sentences(words: list[Word]) -> list[Sentence]:
 
 # ---------------------------------------------------------------- planning
 
-def ask_for_plan(project: Path, sentences: list[Sentence], count: int, profile: str | None) -> dict:
+def _context(project: Path) -> tuple[str, str]:
     meta_path = project / "metadata.json"
     title = project.name
     if meta_path.is_file():
         title = json.loads(meta_path.read_text()).get("title") or title
-    summary_path = project / "summary.md"
     summary = ""
     if (project / "outline.md").is_file():
         summary = (project / "outline.md").read_text()[:4000]
-    elif summary_path.is_file():
-        summary = summary_path.read_text()
-    listing = "\n".join(f"[{s.id}] {s.start:.1f}-{s.end:.1f} {s.text}" for s in sentences)
-    prompt = utils.load_prompt(
-        "pick_shorts_clips.md", title=title, summary=summary or "(none)", sentences=listing, count=count
-    )
-    print(f"🤖 Asking Claude to pick {count} clips from {len(sentences)} sentences...")
+    elif (project / "summary.md").is_file():
+        summary = (project / "summary.md").read_text()
+    return title, summary
+
+
+def _ask_json(prompt: str, key: str, profile: str | None) -> list:
     raw = utils.ask_browserllm(prompt, model="sonnet-5.5", effort="high", output_json=True, profile=profile)
     parsed = utils.parse_json_response(raw)
-    if not isinstance(parsed, dict) or not isinstance(parsed.get("clips"), list):
-        raise ValueError(f"Unexpected LLM response:\n{raw}")
-    return parsed
+    if not isinstance(parsed, dict) or not isinstance(parsed.get(key), list):
+        raise ValueError(f"Unexpected LLM response (no {key!r} list):\n{raw}")
+    return parsed[key]
+
+
+def clip_text(clip: dict, sentences: list[Sentence], words: list[Word]) -> tuple[float, str]:
+    """(spoken length, text as it plays) for a clip's hook/body ranges. Raises ValueError if they're unusable."""
+    try:
+        segments = build_segments(clip, sentences, words)
+    except IndexError as e:
+        raise ValueError(str(e)) from e
+    length = sum(s.duration for s in segments)
+    parts = [" ".join(w.text for w in s.words) for s in segments]
+    if clip.get("hook") and len(parts) > 1:
+        return length, "HOOK: " + parts[0] + "\n      BODY: " + " … ".join(parts[1:])
+    return length, "BODY: " + " … ".join(parts)
+
+
+VERDICT_ORDER = {"keep": 0, "maybe": 1, "drop": 2}
+
+
+def ask_for_plan(project: Path, sentences: list[Sentence], words: list[Word], count: int | None,
+                 profile: str | None) -> dict:
+    """Two passes: find every candidate (no fixed count), then score, tighten, dedupe and rank them."""
+    title, summary = _context(project)
+    listing = "\n".join(f"[{s.id}] {s.start:.1f}-{s.end:.1f} {s.text}" for s in sentences)
+    hint = f" The creator asked for about {count}; go over or under if the video calls for it." if count else ""
+    prompt = utils.load_prompt("pick_shorts_clips.md", title=title, summary=summary or "(none)", sentences=listing,
+                               minutes=f"{sentences[-1].end / 60:.0f}", count_hint=hint)
+    print(f"🤖 Pass 1: finding candidate clips in {len(sentences)} sentences...")
+    found = _ask_json(prompt, "candidates", profile)
+
+    candidates, blocks = [], []
+    for c in found:
+        try:
+            length, text = clip_text(c, sentences, words)
+        except ValueError as e:
+            print(f"   ⚠️  candidate dropped, bad ranges ({e}): {c}")
+            continue
+        candidates.append(c)
+        n = len(candidates)
+        blocks.append(f"[{n}] {length:.1f}s  hook {c.get('hook')}  body {c.get('body')}  idea: {c.get('idea', '')}\n"
+                      f"      {text}")
+    if not candidates:
+        raise ValueError("pass 1 returned no usable candidates")
+    print(f"   {len(candidates)} candidates")
+
+    prompt = utils.load_prompt("rank_shorts_clips.md", title=title, sentences=listing, candidates="\n\n".join(blocks))
+    print(f"🤖 Pass 2: scoring and ranking {len(candidates)} candidates...")
+    judged = _ask_json(prompt, "clips", profile)
+
+    clips = []
+    for j in judged:
+        try:
+            cand = candidates[int(j.get("candidate")) - 1]
+        except (TypeError, ValueError, IndexError):
+            continue
+        clip = {**j, "idea": cand.get("idea"), "found": {"hook": cand.get("hook"), "body": cand.get("body")}}
+        try:
+            clip["duration"] = round(clip_text(clip, sentences, words)[0], 1)
+        except ValueError:   # the judge's tightened ranges don't work: keep pass 1's
+            clip["hook"], clip["body"] = cand.get("hook"), cand.get("body")
+            clip["duration"] = round(clip_text(clip, sentences, words)[0], 1)
+        if not MIN_LEN <= clip["duration"] <= MAX_LEN and clip.get("verdict") == "keep":
+            clip["verdict"] = "maybe"
+            clip["reason"] = f"{clip.get('reason', '')} ({clip['duration']:.0f}s is outside {MIN_LEN:.0f}-{MAX_LEN:.0f}s)"
+        clips.append(clip)
+    clips.sort(key=lambda c: (VERDICT_ORDER.get(c.get("verdict"), 1), -float(c.get("score") or 0)))
+    return {
+        "clips": [c for c in clips if c.get("verdict") != "drop"],
+        "dropped": [c for c in clips if c.get("verdict") == "drop"],
+        "candidates": candidates,
+    }
+
+
+def print_ranking(plan: dict) -> None:
+    clips = plan["clips"]
+    if not any("score" in c for c in clips):
+        return
+    print(f"\n{'#':>3}  {'score':>5}  verdict  {'len':>5}  {'hook':>4} {'alone':>5} {'pay':>3} {'pull':>4}  title")
+    for n, c in enumerate(clips, start=1):
+        sc = c.get("scores") or {}
+        print(f"{n:>3}  {c.get('score', '?'):>5}  {c.get('verdict', '?'):<7}  {c.get('duration', 0):>4.0f}s"
+              f"  {sc.get('hook', '?'):>4} {sc.get('standalone', '?'):>5} {sc.get('payoff', '?'):>3} {sc.get('pull', '?'):>4}"
+              f"  {c.get('title', '')}")
+    if plan.get("dropped"):
+        print(f"     + {len(plan['dropped'])} dropped (see plan.json \"dropped\")")
+    print()
 
 
 def _range(value, n: int) -> tuple[int, int] | None:
@@ -481,9 +568,11 @@ def slugify(text: str) -> str:
 def main() -> None:
     p = argparse.ArgumentParser(description="Cut vertical Shorts from a finished project.")
     p.add_argument("project", nargs="?", default=".", help="Project folder (default: current directory)")
-    p.add_argument("--count", type=int, default=5, help="How many clips to ask for (default 5)")
+    p.add_argument("--count", type=int, default=None,
+                   help="Rough number of candidates to look for (default: as many as the video supports)")
     p.add_argument("--replan", action="store_true", help="Ask the LLM again instead of reusing shorts/plan.json")
-    p.add_argument("--only", help="Render only these clip numbers, e.g. 1,3")
+    p.add_argument("--only", help="Render only these clip numbers (ranks in plan.json), e.g. 1,3. "
+                                  "Default: every clip ranked 'keep'")
     p.add_argument("--face-x", type=float, default=None,
                    help="Force the horizontal centre of your face, 0-1 (default: detected per layout piece)")
     p.add_argument("--no-short-broll", action="store_true",
@@ -511,8 +600,11 @@ def main() -> None:
         plan = json.loads(plan_path.read_text())
         print(f"📄 Reusing {plan_path} (pass --replan to pick clips again)")
     else:
-        plan = ask_for_plan(project, sentences, args.count, args.profile)
+        plan = ask_for_plan(project, sentences, words, args.count, args.profile)
+        if plan_path.is_file():
+            shutil.copy(plan_path, shorts_dir / "plan.prev.json")
         plan_path.write_text(json.dumps(plan, indent=2, ensure_ascii=False))
+    print_ranking(plan)
 
     final = project / "final.mp4"
     scenes = load_broll_scenes(project, probe_duration(final))
@@ -523,9 +615,15 @@ def main() -> None:
     if meta_path.is_file():
         video_id = json.loads(meta_path.read_text()).get("videoId")
 
-    only = {int(x) for x in args.only.split(",")} if args.only else None
+    if args.only:
+        only = {int(x) for x in args.only.split(",")}
+    else:
+        only = {n for n, c in enumerate(plan["clips"], start=1) if c.get("verdict", "keep") == "keep"}
+        if not args.dry_run:
+            print(f"Rendering the clips ranked keep: {', '.join(map(str, sorted(only))) or 'none'}"
+                  " (pick others with --only)")
     for n, clip in enumerate(plan["clips"], start=1):
-        if only and n not in only:
+        if n not in only and not (args.dry_run and not args.only):
             continue
         try:
             segments = build_segments(clip, sentences, words)
@@ -535,7 +633,8 @@ def main() -> None:
         length = sum(s.duration for s in segments)
         hook = _range(clip.get("hook"), len(sentences))
         hook_text = " ".join(sentences[i].text for i in range(hook[0], hook[1] + 1)) if hook else None
-        print(f"\n🎬 {n:02d}. {clip.get('title')}  ({length:.1f}s, {len(segments)} segment(s))")
+        score = f"score {clip['score']} {clip.get('verdict', '')}, " if "score" in clip else ""
+        print(f"\n🎬 {n:02d}. {clip.get('title')}  ({score}{length:.1f}s, {len(segments)} segment(s))")
         if hook_text:
             print(f"   hook: {hook_text}")
         for s in segments:
@@ -548,7 +647,13 @@ def main() -> None:
         clip_dir = shorts_dir / f"{n:02d}-{slugify(clip.get('title', 'clip'))}"
         for old in shorts_dir.glob(f"{n:02d}-*"):
             if old != clip_dir and old.is_dir():
-                shutil.rmtree(old)
+                if (old / "broll").is_dir():   # hand-built B-roll: never delete it
+                    keep = shorts_dir / "_replaced" / old.name
+                    keep.parent.mkdir(exist_ok=True)
+                    shutil.move(str(old), str(keep if not keep.exists() else keep.with_name(f"{old.name}-{id(old)}")))
+                    print(f"   📦 moved {old.name} (has B-roll) to shorts/_replaced/")
+                else:
+                    shutil.rmtree(old)
         clip_dir.mkdir(exist_ok=True)
         short_broll = None if args.no_short_broll else load_short_broll(clip_dir, segments)
         if short_broll:
@@ -561,6 +666,10 @@ def main() -> None:
             "description": clip.get("description"),
             "hashtags": clip.get("hashtags", []),
             "reason": clip.get("reason"),
+            "rank": n,
+            "score": clip.get("score"),
+            "scores": clip.get("scores"),
+            "verdict": clip.get("verdict"),
             "hook": hook_text,
             "duration": round(length, 2),
             "segments": [[round(s.start, 3), round(s.end, 3)] for s in segments],
