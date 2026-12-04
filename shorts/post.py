@@ -12,9 +12,11 @@ YouTube makes them public on their own; nothing has to run later.
 Title from the sheet's Title column (else meta.json), description and hashtags from meta.json.
 
 Right after each upload the Short's "Related video" is set to the project's long video
-(metadata.json `videoId`) through Studio's internal API (the Data API has no such field),
-then read back to check. Then the row gets Status = Scheduled, Publish date and Posted URLs,
-and meta.json gets status "scheduled" plus a `youtube` block.
+(metadata.json `videoId`) on Studio's edit page (youtube_api/studio/related.py; neither the
+Data API nor plain HTTP can set it), then read back to check. The long video must be public
+or unlisted: Studio's picker skips private and scheduled videos. Then the row gets
+Status = Scheduled, Publish date and Posted URLs, and meta.json gets status "scheduled"
+plus a `youtube` block.
 
 Shorts announce nothing: no X, Substack, email or LinkedIn post. This calls upload_video()
 directly, never `phantom publish yt`.
@@ -167,7 +169,7 @@ def slots(start: date, window: tuple[int, int], every: int):
         day += timedelta(days=every)
 
 
-def problems(s: Short, long_ids: dict[Path, str | None]) -> list[str]:
+def problems(s: Short, long_ids: dict[Path, str | None], long_issues: dict[Path, str]) -> list[str]:
     out = []
     if not s.video or not s.video.is_file():
         out.append(f"no short.mp4 in {s.project / 'shorts'}/{s.clip_id}-*")
@@ -179,20 +181,24 @@ def problems(s: Short, long_ids: dict[Path, str | None]) -> list[str]:
         out.append("meta.json has no description")
     if not long_ids.get(s.project):
         out.append("no long video ID (metadata.json videoId): pass --long-video <id|url>")
+    elif s.project in long_issues:
+        out.append(long_issues[s.project])
     return out
 
 
 # ---------------------------------------------------------------- YouTube / Studio
 
-def link_related(studio, video_id: str, related_id: str) -> bool:
-    """Set the Short's related video and read it back. Retries while the upload is processing."""
-    from youtube_api.studio.content import get_related_video, set_related_video
+def link_related(studio, video_id: str, related_id: str, related_title: str | None = None) -> bool:
+    """Set the Short's related video in Studio and read it back. Retries while the upload is processing."""
+    from youtube_api.studio.content import get_related_video
+    from youtube_api.studio.related import set_related_video
     from youtube_api.studio.session import StudioError
 
     last = None
     for attempt in range(1, LINK_TRIES + 1):
         try:
-            set_related_video(studio, video_id, related_id)
+            if get_related_video(studio, video_id) != related_id:
+                set_related_video(video_id, related_id, related_title)
             got = get_related_video(studio, video_id)
             if got == related_id:
                 print(f"   🔗 related video: {related_id} (read back OK)")
@@ -201,10 +207,36 @@ def link_related(studio, video_id: str, related_id: str) -> bool:
         except StudioError as e:
             last = str(e)
         if attempt < LINK_TRIES:
-            print(f"   … related video not set yet ({last}); retrying in {LINK_WAIT}s")
+            print(f"   … related video not set yet ({last[:200]}); retrying in {LINK_WAIT}s")
             time.sleep(LINK_WAIT)
     print(f"   ❌ related video NOT set on {video_id}: {last}. Re-run to retry.")
     return False
+
+
+def long_video_problems(studio, long_ids: dict) -> tuple[dict[str, str], dict[Path, str]]:
+    """({long video ID: title}, {project: problem}) from Studio. The picker skips private videos."""
+    from youtube_api.studio.content import get_videos
+    from youtube_api.studio.session import StudioError
+
+    found = {}
+    for vid in sorted({v for v in long_ids.values() if v}):
+        try:
+            found.update({v["video_id"]: v for v in get_videos(studio, [vid])})
+        except StudioError:
+            pass
+    titles, issues = {}, {}
+    for project, vid in long_ids.items():
+        if not vid:
+            continue
+        v = found.get(vid)
+        if not v:
+            issues[project] = f"long video {vid} isn't on the channel"
+        elif v.get("privacy") == "private":
+            issues[project] = (f"long video {vid} is private" + (" (scheduled)" if v.get("scheduled") else "")
+                               + ": Studio only links Shorts to public or unlisted videos")
+        else:
+            titles[vid] = v.get("title")
+    return titles, issues
 
 
 def upload(youtube, s: Short, publish_at: datetime | None, category_id: str | None, private: bool = False) -> str:
@@ -332,6 +364,11 @@ def main() -> None:
         print("Nothing to post: no Approved rows" + (f" for {', '.join(sorted(only))}" if only else "") + ".")
         return
 
+    from youtube_api.studio.session import Studio
+
+    studio = Studio()
+    long_titles, long_issues = long_video_problems(studio, long_ids)
+
     # ---------------------------------------------------------------- dry run
     if args.dry_run or args.test:
         planned = [(s, None if args.test else next(when)) for s in queue[:1 if args.test else None]]
@@ -339,7 +376,7 @@ def main() -> None:
         print(f"{'TEST (private, no schedule, deleted after)' if args.test else 'DRY RUN'}: "
               f"{len(planned)} Short(s) to upload" + (f", from {start} at {args.time}, every {args.every} day(s)" if not args.test else ""))
         for s, t in planned:
-            issues = problems(s, long_ids)
+            issues = problems(s, long_ids, long_issues)
             bad += bool(issues)
             print_plan(s, t, long_ids.get(s.project), issues)
         for s in resumed:
@@ -353,21 +390,25 @@ def main() -> None:
             return
         if bad or not planned:
             sys.exit("\nFix the problems above first.")
-        return run_test(planned[0][0], long_ids[planned[0][0].project])
+        first = planned[0][0]
+        return run_test(studio, first, long_ids[first.project], long_titles.get(long_ids[first.project]))
 
     # ---------------------------------------------------------------- real run
-    blocked = {s.clip_id: problems(s, long_ids) for s in queue}
+    blocked = {s.clip_id: problems(s, long_ids, long_issues) for s in queue}
+    blocked.update({s.clip_id: [long_issues[s.project]] for s in resumed + unlinked if s.project in long_issues})
     if any(blocked.values()):
         for cid, issues in blocked.items():
             for i in issues:
                 print(f"❌ {cid}: {i}")
         sys.exit("Nothing uploaded. Fix the problems above (or check them with --dry-run).")
 
-    from youtube_api.studio.session import Studio
     from youtube_api.upload_video import get_authenticated_service
 
     youtube = get_authenticated_service()
-    studio = Studio()
+
+    def link(s: Short) -> bool:
+        related = long_ids[s.project]
+        return link_related(studio, s.youtube["video_id"], related, long_titles.get(related))
 
     def finish(s: Short, publish_at: str) -> None:
         vid = s.youtube["video_id"]
@@ -378,7 +419,7 @@ def main() -> None:
             "long video url": f"https://youtu.be/{long_ids[s.project]}",
         })
         if not s.youtube.get("related_linked"):
-            s.meta["youtube"]["related_linked"] = link_related(studio, vid, long_ids[s.project])
+            s.meta["youtube"]["related_linked"] = link(s)
             s.save_meta()
 
     for s in resumed:
@@ -405,7 +446,7 @@ def main() -> None:
 
     for s in unlinked:
         print(f"\n🔗 {s.clip_id}: retrying the related video on {s.youtube['video_id']}")
-        s.meta["youtube"]["related_linked"] = link_related(studio, s.youtube["video_id"], long_ids[s.project])
+        s.meta["youtube"]["related_linked"] = link(s)
         s.save_meta()
         failed += not s.meta["youtube"]["related_linked"]
 
@@ -413,22 +454,33 @@ def main() -> None:
           + (f". ⚠️ {failed} without a confirmed related video: re-run to retry." if failed else "."))
 
 
-def run_test(s: Short, related: str) -> None:
-    from youtube_api.studio.session import Studio
+def run_test(studio, s: Short, related: str, related_title: str | None) -> None:
     from youtube_api.upload_video import get_authenticated_service
 
     youtube = get_authenticated_service()
-    studio = Studio()
     test = Short(s.row, s.project, s.clip_id, s.rank, s.folder, f"[TEST] {s.title}"[:MAX_TITLE], s.meta)
     vid = upload(youtube, test, None, category_of(s.project), private=True)
     ok = False
     try:
-        ok = link_related(studio, vid, related)
+        ok = link_related(studio, vid, related, related_title)
     finally:
-        youtube.videos().delete(id=vid).execute()
-        print(f"🗑  deleted test video {vid}")
+        delete_video(vid)
     sys.exit(0 if ok else 1)
 
+
+def delete_video(video_id: str) -> None:
+    """Delete an upload, on a fresh connection (a long-idle one can time out), retrying a few times."""
+    from youtube_api.upload_video import get_authenticated_service
+
+    for attempt in range(1, 4):
+        try:
+            get_authenticated_service().videos().delete(id=video_id).execute()
+            print(f"🗑  deleted test video {video_id}")
+            return
+        except Exception as e:
+            print(f"⚠️  deleting {video_id} failed ({e}); retrying" if attempt < 3 else
+                  f"❌ couldn't delete test video {video_id}: delete it in Studio. ({e})")
+            time.sleep(5)
 
 if __name__ == "__main__":
     main()

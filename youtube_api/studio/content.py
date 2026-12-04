@@ -226,8 +226,8 @@ def list_comments(
 
 
 # ── Shorts: related video ─────────────────────────────────────────────────────
-# A Short's "Related video" (the long video it links to). The Data API has no field for it;
-# Studio sets it with video_manager/metadata_update, as its edit page does.
+# A Short's "Related video" (the long video it links to). Reading it is plain HTTP; setting it
+# needs Studio's page (a BotGuard attestation), see related.py.
 
 def get_related_video(studio: Studio, video_id: str) -> Optional[str]:
     """The video a Short links to as its related video, or None."""
@@ -240,13 +240,3 @@ def get_related_video(studio: Studio, video_id: str) -> Optional[str]:
     links = (videos[0].get("videoLinkageShortsAttribution") or {}).get("links") or []
     return links[0].get("targetExternalVideoId") if links else None
 
-
-def set_related_video(studio: Studio, video_id: str, related_id: Optional[str]) -> None:
-    """Link the Short ``video_id`` to ``related_id`` (None clears the link). Raises StudioError if Studio refuses."""
-    response = studio.call("video_manager/metadata_update", {
-        "encryptedVideoId": video_id,
-        "videoLinkageShortsAttribution": {"targetExternalVideoId": [related_id] if related_id else []},
-    })
-    result = response.get("videoLinkageShortsAttribution") or {}
-    if result.get("success") is False or response.get("overallResult", {}).get("resultCode") not in (None, "UPDATE_SUCCESS"):
-        raise StudioError(f"related video not set on {video_id}: {json.dumps(response)[:400]}")
