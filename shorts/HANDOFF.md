@@ -49,18 +49,14 @@ Produces files only. Nothing is posted.
 
 ### Pilot: `~/Videos/YT Projects/we are in the singularity`
 
-- `shorts/01`-`05`: rendered with per-Short B-roll, approved by Hassan, not posted. Folder names stay `NN-<slug>`, linked through `dir`.
-- `shorts/plan.json` is a **hand merge** of the old one-pass plan (backup: `plan.onepass.json`) and `plan.ranked-test.json`. Don't `--replan` it.
-  - 01, 02, 04 and 05 keep their own (rendered) ranges, title and description, and took the ranker's score, verdict, sub-scores and idea from their twin. The twin's tightened ranges, title and reason are under `ranked_as`.
-  - 03 has no score (its twin `b114_126` was dropped; that twin is in `duplicates`, not `dropped`, so it gets no row).
-  - The other 10 ranked clips and 4 dropped ones are new.
-- Sheet: 19 rows for the pilot (5 Rendered, 14 Candidate, no Decisions yet).
-- `shorts/plan.ranked-test.json` (kept as is): the two-pass result on this video (19 candidates → 14 ranked, 6 keep, 5 dropped). It found two strong new clips (90-year math problem in 88 hours; Riemann hypothesis proof). Known miss: it **dropped "eight frontier models in one week"** (= Short 03, which Hassan liked) as "a list with no payoff". Hassan said leave the ranker as is for now; revisit if it keeps dropping list-style clips.
+- **Old Shorts archived** in `<project>/shorts-old/`: the five one-pass Shorts `01`-`05` (rendered, per-Short B-roll builds, approved by Hassan, never posted), `plan.onepass.json` and `plan.merged.json` (a short-lived hand merge with the ranked plan). Hassan chose to start over from the two-pass ranking.
+- `shorts/plan.json` is now `plan.ranked-test.json` plus clip IDs (14 ranked: 6 keep, 8 maybe; 5 dropped). Nothing rendered yet. Sheet: 19 rows for the pilot in rank order, all Candidate, Decision empty, waiting for Hassan to mark Selected.
+- `shorts/plan.ranked-test.json` (kept as is, same as `plan.json` without IDs): the two-pass result on this video (19 candidates → 14 ranked, 6 keep, 5 dropped). It found two strong new clips (90-year math problem in 88 hours; Riemann hypothesis proof). Known miss: it **dropped "eight frontier models in one week"** (= Short 03, which Hassan liked) as "a list with no payoff". Hassan said leave the ranker as is for now; revisit if it keeps dropping list-style clips.
 - `metadata.json` has no `videoId`, so `phantom studio retention` can't be used for this video.
 
 ## Next steps, in order
 
-1. **Re-planning a project that already has rendered Shorts**: `--replan` gives new IDs to tightened twins of rendered clips, so the rendered rows become `replaced` and the twins come in as new Candidates. The pilot was merged by hand (above). If this keeps coming up, make `--replan` match new clips to rendered ones by sentence overlap (the pilot's twins overlapped 57-100%) and keep the rendered ranges, as the merge did.
+1. **Re-planning a project that already has rendered Shorts**: `--replan` gives new IDs to tightened twins of rendered clips, so the rendered rows become `replaced` and the twins come in as new Candidates. Sync never deletes or reorders rows (new rows go at the bottom). If this comes up often, match new clips to rendered ones by sentence overlap on `--replan` (the pilot's twins overlapped 57-100%).
 2. **Review gate** `phantom shorts review`: play each `short.mp4`, approve / reject / re-cut, maybe edit the title. Write the result to the sheet's Status and to `meta.json`.
 3. **Posting queue + scheduler**: approved Shorts, about 1 a day per platform, never all at once (cron or scheduled task running `phantom shorts post-next`). The sheet is the queue.
    - **YouTube Shorts:** reuse `youtube_api/upload_video.py` (supports `publishAt`). A vertical video under 3 min is a Short. The "related video" link may only be settable in Studio.
