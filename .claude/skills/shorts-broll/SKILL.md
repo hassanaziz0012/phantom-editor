@@ -14,8 +14,8 @@ short-form viewers: a new picture every ~2 s, each landing on its word with a hi
 three layouts per beat: **face** (face full screen), **stacked** (B-roll top half, face bottom half),
 **full** (B-roll full screen, face hidden). Captions, the face crop and the voice stay make.py's job.
 
-`KIT=/home/hassan/Desktop/programming/phantom-editor/broll_kit` (shared with excalidraw-broll). Shell variables
-don't survive between Bash calls: write the full path, or set `KIT=...` in the same command that uses it.
+The kit is `broll_kit/` (shared with excalidraw-broll). Shell variables don't survive between Bash calls:
+write full paths, or set `KIT=...` / `B=...` in the same command that uses them.
 
 ## Defaults (don't ask)
 
@@ -35,60 +35,48 @@ to finalize them:
 
 1. `phantom shorts make --selected` (add the project to limit it to one). It renders every Selected row
    whose Status is Candidate and sets Status = Rendered. Note the clip IDs and folders it prints.
-2. Spawn one Agent with `model: "sonnet"` for the batch: tell it to read `.claude/skills/shorts-broll/SKILL.md` and follow
-   steps 1-9 for those Shorts, one after another, and give it the project path and clip IDs. Don't build them here.
-3. Check its report and the contact sheets it made, then report per Short: path, face / stacked / full
-   split, anything to check. The sheet's B-roll column shows `Short` once each is recomposed.
+2. Start one `shorts-broll-builder` agent per clip, all in one message, with `run_in_background: true`
+   and the prompt `Project: <project path>` / `Clip ID: <id>`. Don't build them here.
+3. When all have finished, `phantom shorts sync "<project>"` and report per Short: path, face / stacked / full
+   split, anything to check.
 
 ## Token budget
 
+- One Short per agent (`shorts-broll-builder`). Its cost rules are in its agent file.
 - Don't load the `hyperframes*` skills or open the kit source. `tools.py api [names]` prints signatures,
   `tools.py api --src NAME` one function's source; punch.py's docstring is its whole API.
-- Read the long-form storyboard only for the scenes `research/source.md` lists. Read the long-form
-  scenes.py only for those functions (`rg -n "def s_name" -A40`), and only to see which assets and boxes
-  they used.
-- Write each Short's `scenes.py` in one or two `Write` calls. Apply fix rounds as one replace script.
-- Several Shorts: do them one after another in this session (they share the long video's context), and
-  run the renders in the background while you write the next Short.
-- Don't poll background jobs.
+- Don't open long-form files: `research/brief.md` has what you need from them.
 
-## Steps (per Short; `B=<project>/shorts/<id>-<slug>/broll`)
+## Steps (per Short; `B=<project>/shorts/<id>-<slug>/broll`, `KIT=/home/hassan/Desktop/programming/phantom-editor/broll_kit`)
 
-Keep `$B/HANDOFF.md` updated after each step.
-
-1. **Setup**: `python3 $KIT/shorts/setup.py "<project>" <id>` (or a rank, or `all`; ~30 s each). It writes the transcript
-   in Short time (`T('phrase')` works as in long-form, hook first), `research/source.md` (title, hook, and
-   the long-form scenes over these spans), links the assets, and copies the scenes template.
-2. **Read**: `research/source.md`, `cd $B && python3 scripts/tools.py plan`, the listed storyboard entries,
-   and the long-form `research/assets.md` table.
-3. **Beat board**: write `$B/research/storyboard.md`, one line per beat in order: scene id, time window,
+1. **Setup + read**: `python3 $KIT/shorts/setup.py "<project>" <id> && cat "$B/research/brief.md"` (one
+   call). setup writes the transcript in Short time (`T('phrase')` works as in long-form, hook first),
+   links the assets, copies the scenes template, and writes `brief.md`: title, hook, plan, the long-form
+   storyboard lines and scene code over these spans, the assets table and the word timings.
+2. **Beat board**: write `$B/research/storyboard.md`, one line per beat in order: scene id, time window,
    FACE / stacked / full, the one thing on screen (exact text, what a ring or push targets), the word it
-   lands on, the asset. Follow *Pacing* below. Write the file even for a quick Short: build.py stops without
-   it, and it is what the user edits later.
-4. **Assets** (only if new ones are needed): write `$B/research/assets-request.md` and spawn Agent
+   lands on, the asset. Follow *Pacing* below. build.py stops without it, and it is what the user edits later.
+3. **Assets** (only if new ones are needed): write `$B/research/assets-request.md` and spawn Agent
    `subagent_type: "broll-assets"`, `model: "haiku"` with `$B` and the request file, as in excalidraw-broll
-   step 3. Ask the user only for assets only they can supply.
-5. **Scenes**: Read `.claude/skills/excalidraw-broll/scenes.md` sections *Screenshots* and *API cheat
-   sheet* once (its canvas numbers are long-form; use *Canvas* below), and the template in
-   `$B/scripts/scenes.py`. Write `board()` plus one function per B-roll beat. Then
-   `python3 scripts/tools.py anchors` (fix all it prints: it checks the `T()` phrases in `board()` too, and on a
-   miss shows the closest transcript words; copy those exactly), `python3 scripts/build.py && python3 scripts/tools.py share`
-   (fix every short/long beat and a B-roll share outside 60-80%).
-6. **Review**: `python3 scripts/plumbing/layout.py` (fix every must-fix; it measures scenes un-zoomed, so a
-   `P.push` is fine). Then `bash $KIT/snap.sh "$B"` and spawn Agent `subagent_type: "broll-reviewer"`,
-   `model: "sonnet"` with `$B`, the snap folder and the storyboard, and tell it this is a Short (its
-   *Shorts* rules cover stacked and pushed frames) and to judge pacing as short-form (one bold thing per beat). Ask it to tie every note to a frame
-   and an element, and to skip general advice. Apply the fixes you agree with in one replace script. Then
-   look at the snap sheet yourself for overlaps between doodles and text: layout.py measures text boxes, not
-   the drawn shape of a doodle.
-7. **Render**: `bash $KIT/shorts/render.sh "$B"` with `run_in_background` (~1-2 min). Read
-   `research/final-sheet.jpg` once.
-8. **Compose**: `phantom shorts make "<project>" --only <id>` (also updates the sheet row). make.py uses the Short's B-roll only when it was
-   built for the same segments (it warns when stale: re-run setup, re-check anchors, rebuild). Check the
-   result with `cd $B && python3 scripts/tools.py switchsheet` (frames of `short.mp4` just before and after
-   every layout switch, labelled; `--all` for every cut) and Read `research/switch-sheet.jpg` once, also
-   after a late one-line tweak.
-9. **Report**: per Short the path, the face / stacked / full split, new assets fetched, and anything for
+   step 3. Ask for assets only the user can supply in your report instead of waiting.
+4. **Scenes**: Read `.claude/skills/excalidraw-broll/scenes.md` sections *Screenshots* and *API cheat
+   sheet* once (its canvas numbers are long-form; use *Canvas* below), and `$B/scripts/scenes.py` (the
+   template). Write `board()` plus one function per B-roll beat. Then `cd $B && python3 scripts/tools.py check`:
+   it runs anchors, build, share, layout and snap and stops at the first stage with problems. Fix them
+   (anchor misses show the closest transcript words: copy those exactly; keep B-roll at 60-80%) and re-run
+   until it prints the summary with the snap sheet paths.
+5. **Review**: spawn Agent `subagent_type: "broll-reviewer"` (foreground) with `$B`, the snap folder and the
+   storyboard; say it is a Short. Don't Read the contact sheets yourself. Apply every note in one replace
+   script, including weak-picture notes (redraw the beat, don't keep plain boxes), then
+   `python3 scripts/tools.py check --no-snap`. Skip a note only when it is wrong about what the beat shows or
+   says, and give the reason in your report.
+6. **Render + compose**: `bash $KIT/shorts/finish.sh "$B"`. It renders (at most 3 renders run at once across
+   Shorts), recomposes with `phantom shorts make --only <id> --no-sheet` and writes the switch sheet. It
+   returns within ~4 minutes: on `RUNNING` (exit 3) run the same command again; on exit 1 read the log tail
+   it prints. make.py warns when the B-roll is stale (re-run setup and check).
+7. **Check the cut**: Read `$B/research/switch-sheet.jpg` once (frames of `short.mp4` just before and after
+   every layout switch). Fix a broken switch, then re-run `finish.sh`.
+8. **Report**: per Short the path, the face / stacked / full split, new assets fetched, and anything for
    the user to check (illustrative numbers, hedged claims).
 
 ## Pacing (the point of this skill)
