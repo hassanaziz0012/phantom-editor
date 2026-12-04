@@ -11,6 +11,8 @@
   python3 scripts/tools.py snaptimes [BACK]  comma list: each B-roll scene's end - BACK (default 0.6 s), for
                                              `npx hyperframes snapshot --at ...` (every element should be on screen)
   python3 scripts/tools.py check             run `hyperframes check` and print only errors/warnings, one line each
+                                             (in a Short's broll/: anchors, build, share, layout, snap in one go;
+                                             stops at the first stage with problems; --no-snap skips the snap)
   python3 scripts/tools.py anchors           before the first build: every T() phrase in board() (NOT FOUND, with
                                              the closest transcript words; AMBIGUOUS when said more than once
                                              without after=) and every A()/at() phrase in scenes.py, checked
@@ -146,6 +148,51 @@ def switchsheet(args):
     print('%s  %d frames (pairs: just before / just after each %s)' % (out, len(shots), 'cut' if every else 'layout switch'))
 
 
+LAYOUT_HARD = ('off_canvas', 'text_overlap', 'line_on_text', 'label_spills', 'never_shown', 'under_face',
+               'under_captions', 'under_ui')   # = plumbing/layout.py HARD
+
+
+def check_all(args):
+    """anchors -> build -> share -> layout -> snap. Stops at the first stage with problems a human must fix."""
+    py, here = sys.executable, os.path.join(ROOT, 'scripts')
+
+    def run(*cmd):
+        r = subprocess.run(list(cmd), cwd=ROOT, capture_output=True, text=True)
+        return r.returncode, (r.stdout + r.stderr).strip()
+
+    def fail(stage, text):
+        print('CHECK FAILED at %s:\n%s' % (stage, text))
+        return 1
+
+    rc, out = run(py, os.path.join(here, 'tools.py'), 'anchors')   # prints only problems
+    if out or rc:
+        return fail('anchors', out)
+    rc, built = run(py, os.path.join(here, 'build.py'))
+    if rc:
+        return fail('build', built)
+    rc, out = run(py, os.path.join(here, 'tools.py'), 'share')     # problems first, last line is the summary
+    lines = out.splitlines()
+    problems = lines[:-1] if lines and lines[-1].startswith('face ') else lines
+    if rc or problems:
+        return fail('share', '\n'.join(problems))
+    share = lines[-1]
+    rc, out = run(py, os.path.join(here, 'plumbing/layout.py'))
+    lines = out.splitlines()
+    hard = [l for l in lines if re.search(r'\b(%s)\b' % '|'.join(LAYOUT_HARD), l)]
+    if rc or hard:
+        return fail('layout', '\n'.join(hard or lines))
+    print(built.splitlines()[-1] if built else 'build ok')
+    print(share)
+    print(lines[-1] if lines else 'layout: no output')
+    if '--no-snap' not in args:
+        kit = os.path.dirname(os.path.realpath(os.path.join(here, 'node')))
+        rc, out = run('bash', os.path.join(kit, 'snap.sh'), ROOT)
+        if rc:
+            return fail('snap', out)
+        print('snap: ' + ' '.join(out.replace(ROOT + '/', '').split()))
+    return 0
+
+
 def main(argv):
     cmd = argv[0] if argv else ''
     if cmd == 'words':
@@ -205,7 +252,9 @@ def main(argv):
         ts = ['%.2f' % ((rows[i + 1][1] if i + 1 < len(rows) else total) - back)
               for i, (_, _, name) in enumerate(rows) if name != 'FACE']
         print(','.join(ts))
-    elif cmd == 'check':
+    elif cmd == 'check' and os.path.exists(os.path.join(ROOT, 'research/short.json')):   # a Short's build
+        sys.exit(check_all(argv[1:]))
+    elif cmd in ('hfcheck', 'check'):
         r = subprocess.run(['npx', 'hyperframes', 'check', '--json'], cwd=ROOT, capture_output=True, text=True)
         d = json.loads(r.stdout)
         shown, hidden = [], set()
