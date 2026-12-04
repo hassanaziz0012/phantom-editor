@@ -45,6 +45,9 @@ scaled to about 0.43, whatever the beat's layout. The storyboard says which beat
 Geometry (overflow, overlaps, text off canvas, things under the face square) is already checked by a
 script. Skip it unless it is glaring. Look for what a script can't judge:
 
+- **Doodle overlaps**: a drawn shape (figure, icon, arrow, ring) running through text or another element.
+  The script measures text boxes only, not drawn shapes, and nobody else looks at the sheets for this.
+
 - **Wrong text**: typos, wrong names or spellings, numbers that differ from the storyboard, text that is
   cut off or unreadable.
 - **Wrong target**: a ring, arrow, highlight or strike-through that points at the wrong thing or at
