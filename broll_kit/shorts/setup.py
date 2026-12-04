@@ -10,6 +10,7 @@ works as in long-form. Real assets the long-form build already fetched are hard-
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -71,6 +72,69 @@ def parent_scenes(parent, segments):
                 out.append((round(o + x0 - a, 2), round(o + x1 - a, 2), r[0], r[2]))
         o += z - a
     return out
+
+
+def write_brief(project, B, meta, words, total, rows):
+    """research/brief.md: everything an agent needs to start, in one file (skips sections whose source is missing)."""
+    parent = os.path.join(project, 'broll')
+    out = ['# Brief: %s\nHook: %s\nLength: %.1f s. Everything below is in Short time unless marked long-form.\n'
+           % (meta.get('title'), meta.get('hook'), total)]
+    if rows:
+        out.append('## Long-form scenes over these spans\n' + ''.join('%.2f-%.2f %s %s\n' % r for r in rows))
+    # tools.py plan
+    r = subprocess.run([sys.executable, 'scripts/tools.py', 'plan'], cwd=B, capture_output=True, text=True)
+    if r.stdout.strip():
+        out.append('## Sentences (tools.py plan: #, start, text)\n' + r.stdout)
+    sb = os.path.join(parent, 'research/storyboard.md')
+    if os.path.exists(sb) and rows:
+        # storyboard ids can differ from scene-list ids: match by long-form time window
+        sl = [l.split() for l in open(os.path.join(parent, 'scene-list.txt')) if l.strip()]
+        span = {r[0]: (float(r[1]), float(sl[i + 1][1]) if i + 1 < len(sl) else 1e9) for i, r in enumerate(sl)}
+        wins = [span[r[2]] for r in rows if r[2] in span and r[3] != 'FACE']
+        lines = []
+        for l in open(sb):
+            m = re.match(r'\s*\S+\s*\|\s*([\d.]+)-([\d.]+)', l)
+            if m and any(min(float(m.group(2)), b) - max(float(m.group(1)), a) > 1.0 for a, b in wins):
+                lines.append(l.rstrip())
+        if lines:
+            out.append('## Long-form storyboard (id | window | concept | must be visible | assets | face square)\n'
+                       + '\n'.join(lines) + '\n')
+    sp = os.path.join(parent, 'scripts/scenes.py')
+    if os.path.exists(sp) and rows:
+        src = open(sp).read().split('\n')
+        bodies = []
+        for fn in dict.fromkeys(r[3] for r in rows if r[3] != 'FACE'):
+            i = next((k for k, l in enumerate(src) if l.startswith('def %s(' % fn)), None)
+            if i is None:
+                continue
+            j = i + 1
+            while j < len(src) and not src[j].startswith(('def ', '@')) and j - i < 40:
+                j += 1
+            bodies.append('\n'.join(src[i:j]).rstrip())
+        if bodies:
+            out.append('## Long-form scene code (what assets and boxes they used; capped at 40 lines)\n```python\n'
+                       + '\n\n'.join(bodies) + '\n```\n')
+    ap = os.path.join(parent, 'research/assets.md')
+    if os.path.exists(ap):
+        keep = []
+        for l in open(ap):
+            c = [x.strip() for x in l.strip().strip('|').split('|')]
+            if l.startswith('|') and len(c) >= 7 and not set(l) <= set('|- \n') and c[0] != 'name':
+                # name, WxH, what it shows, texts not found (if any), status; drop file path and privacy notes
+                extra = '' if c[4] in ('none', '') else ' [missing: %s]' % c[4]
+                keep.append('%s | %s | %s%s | %s' % (c[0], c[2], c[3], extra, c[6]))
+        if keep:
+            out.append('## Long-form assets (name | WxH | shows | status; files in assets/img, assets/video, assets/logos)\n'
+                       + '\n'.join(keep) + '\n')
+    wl = ['%s@%.2f' % (w, a) for a, _, w in words]
+    wrapped, cur = [], ''
+    for x in wl:
+        if len(cur) + len(x) > 110:
+            wrapped.append(cur)
+            cur = ''
+        cur += (' ' if cur else '') + x
+    out.append('## Words (word@start)\n' + '\n'.join(wrapped + [cur]) + '\n')
+    open(os.path.join(B, 'research/brief.md'), 'w').write('\n'.join(out))
 
 
 def setup(project, clip_dir):
@@ -172,6 +236,7 @@ def setup(project, clip_dir):
             f.write(''.join('- %6.2f-%6.2f  %s %s\n' % r for r in rows))
         else:
             f.write('The long-form video has no B-roll build: every picture is new.\n')
+    write_brief(project, B, meta, words, total, rows)
 
     if not os.path.exists(os.path.join(B, 'HANDOFF.md')):
         with open(os.path.join(B, 'HANDOFF.md'), 'w') as f:
