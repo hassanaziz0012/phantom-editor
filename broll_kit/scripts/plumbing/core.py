@@ -390,7 +390,9 @@ def build(only=None):
     if CAPTIONS:
         write_captions()
     # 4th column 'noface': a B-roll scene registered with face=False (no picture-in-picture over it)
-    _write('scene-list.txt', ''.join('s%02d %7.2f %s%s\n' % (i + 1, sc['t'], sc['fn'].__name__ if sc['fn'] else 'FACE',
-                                                           ' noface' if sc['kw'].get('face') is False else '')
+    # 5th column (Shorts): the scene's layout, stacked or full
+    _write('scene-list.txt', ''.join('s%02d %7.2f %s%s%s\n' % (i + 1, sc['t'], sc['fn'].__name__ if sc['fn'] else 'FACE',
+                                                             ' noface' if sc['kw'].get('face') is False else '',
+                                                             ' ' + sc['kw']['layout'] if sc['kw'].get('layout') else '')
                                      for i, sc in enumerate(SCENES)))
     print('scenes', len(SCENES), 'sfx', len(SFX), 'captions', len(CAPTIONS), 'total %.2fs' % CFG['total'])
