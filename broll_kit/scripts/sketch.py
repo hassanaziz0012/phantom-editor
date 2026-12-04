@@ -18,7 +18,7 @@ Usage inside a scene function (see scenes.md, or `tools.py api`):
     return k.done()
 All times passed to Sk are ABSOLUTE seconds (T(...) values); None means "already there".
 """
-import json, os, subprocess, math, html as _html
+import json, os, subprocess, sys, math, html as _html
 
 from plumbing.core import sfx, path as root_path
 
@@ -451,16 +451,28 @@ class Sk:
     def logo(self, sid, name, x, y, size, t=None, color=None, anim='pop'):
         """Brand logo. `name` = a simple-icons slug (claude, upwork, cloudflare, notion, github, ...; see
         https://simpleicons.org) or a file assets/logos/<name>.svg you added yourself. Brand colour by default;
-        near-white brand colours fall back to ink so they show on paper."""
+        near-white brand colours fall back to ink so they show on paper. A slug simple-icons doesn't have
+        (it drops brands, e.g. slack) prints a WARNING with near slugs and draws the name as text instead."""
         p = root_path('assets/logos/%s.svg' % name)
         if os.path.exists(p):
             svg, col = open(p).read(), color or LOGO_COLORS.get(name, INK)
         else:
             ic = rough('icon', [name])
-            svg, col = ic['svg'], color or LOGO_COLORS.get(name) or '#' + ic['hex']
-            r, g, b = (int(col[i:i + 2], 16) for i in (1, 3, 5))
-            if 0.2126 * r + 0.7152 * g + 0.0722 * b > 215:
-                col = INK
+            if ic.get('missing'):
+                # simple-icons drops brands (slack, ...): don't crash the build, draw the name as a wordmark
+                print('WARNING k.logo(%r, %r): no simple-icon with that slug%s. Drawing the name as text; add '
+                      'assets/logos/%s.svg or pick another slug.' % (sid, name, ' (near: %s)' % ', '.join(ic['near'])
+                                                                     if ic['near'] else '', name), file=sys.stderr)
+                label = esc(name.replace('-', ' ').title())
+                svg = ('<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"><text x="50" y="50" '
+                       'text-anchor="middle" dominant-baseline="central" font-family="Excali,sans-serif" '
+                       'font-size="%d">%s</text></svg>' % (min(48, 170 // max(len(label), 1)), label))
+                col = color or INK
+            else:
+                svg, col = ic['svg'], color or LOGO_COLORS.get(name) or '#' + ic['hex']
+                r, g, b = (int(col[i:i + 2], 16) for i in (1, 3, 5))
+                if 0.2126 * r + 0.7152 * g + 0.0722 * b > 215:
+                    col = INK
         svg = svg.replace('<svg ', '<svg fill="%s" ' % col, 1)
         self.parts.append('<div id="@@-%s" class="lg" style="left:%dpx;top:%dpx;width:%dpx;height:%dpx">%s</div>'
                           % (sid, x, y, size, size, svg))
