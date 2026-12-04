@@ -48,6 +48,8 @@ def file_icon(k, sid, x, y, w, h, label, t=None, stroke=GREEN, fill='#b2f2bb', s
 
 
 def lightbulb(k, sid, cx, cy, t=None, color=ORANGE, fill=YEL_BG):
+    """Light bulb centred on (cx, cy). Its rays reach x cx-170..cx+170 and y cy-190 (base to cy+180): keep
+    bulbs at least ~360 px apart, or the rays of neighbours cross."""
     k.ellipse(sid, cx, cy, 220, 240, t=t, stroke=color, fill=fill, sw=3.5)
     k.rect(sid + 'b', cx - 50, cy + 120, 100, 60, t=t and t + 0.25, stroke=color, sw=3)
     for i, (dx, dy) in enumerate(((-170, -60), (170, -60), (0, -190), (-130, -170), (130, -170))):
