@@ -4,7 +4,6 @@
     T('two critical')              # start time of the first match
     T('hacked', after=1.5)         # first match at/after 1.5 s
     T('websites', end=True)        # end time of the last word of the match
-    word_times('two critical')     # start time of each word in the match
 
 Matching ignores case and punctuation (keeps % and $).
 """
@@ -57,7 +56,3 @@ def T(phrase, after=0.0, end=False):
     i, n = _find(phrase, after)
     return W[i + n - 1][1] if end else W[i][0]
 
-
-def word_times(phrase, after=0.0):
-    i, n = _find(phrase, after)
-    return [W[i + k][0] for k in range(n)]

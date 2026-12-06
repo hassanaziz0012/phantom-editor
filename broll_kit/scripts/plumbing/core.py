@@ -1,10 +1,9 @@
 """Style-free HyperFrames build plumbing.
 
-  setup(...)           project paths, size, audio, and the video's own CSS / caption style
+  setup(...)           project paths, size, audio, and the video's own CSS
   S(t, fn, **kw)       register a scene starting at t (s); it lasts until the next scene starts
   sfx(name, hit, vol)  place an SFX so its measured peak lands on `hit`
-  cap(text, t, dur)    add a caption ("*word*" gets class acc)
-  build()              write compositions/<id>.html per scene, compositions/captions.html, index.html
+  build()              write compositions/<id>.html per scene and index.html
 
 A scene function is fn(c, **kw) -> (body_html, css, js). Inside all three, @@ is replaced by the
 scene id: prefix every selector/id with it (a bare class selector hits other scenes).
@@ -12,9 +11,9 @@ scene id: prefix every selector/id with it (a bare class selector hits other sce
 c.end(back) = local time `back` s before the scene ends. JS runs with `tl` (the scene timeline)
 and HELPERS_JS in scope.
 """
-import html as _html, json, math, os, random, re, subprocess
+import json, math, os, re, subprocess
 
-from .anchors import T, word_times, load as load_transcript  # noqa: F401  (re-exported for scenes)
+from .anchors import T, load as load_transcript  # noqa: F401  (re-exported for scenes)
 
 CFG = dict(
     root='.', total=None, fps=30, width=1920, height=1080,
@@ -26,16 +25,13 @@ CFG = dict(
     js='',            # video's extra shared JS helpers
     head='',          # extra tags for index.html <head> (fonts, ...)
     bg='#000',        # index.html page background (seen only where no scene paints)
-    caption_css='',   # video's caption style (.capg = clip wrapper, .capin = box, .cw = word, .acc)
-    caption_markup=None,  # fn(text) -> inner html; default words(text, 'cw')
-    caption_anim=None,    # fn(sel, t, dur) -> js; default plain opacity in/out
     sfx_nudge=None,
     underlay='',      # raw html placed in the root before the scene hosts (e.g. the face <video>)
     overlay='',       # raw html placed in the root after the scene hosts (e.g. a picture-in-picture <video>)
     main_js='',       # js added to the main timeline `tl` in index.html (animates underlay / overlay clips)
 )
 
-SCENES, SFX, CAPTIONS = [], [], []
+SCENES, SFX = [], []
 HOSTS = []   # (sid, t0, dur, fn name) of every B-roll scene, filled by build()
 
 
@@ -70,12 +66,6 @@ def sfx(name, hit, vol=0.4):
     SFX.append((name, hit, vol))
 
 
-def cap(text, t, dur=None):
-    if dur is None:
-        dur = max(1.6, 0.6 + 0.32 * len(text.replace('*', '').split()))
-    CAPTIONS.append((text, t, dur))
-
-
 class Ctx:
     def __init__(self, sid, t0, dur):
         self.p, self.t0, self.dur = sid, t0, dur
@@ -85,71 +75,6 @@ class Ctx:
 
     def end(self, back=0.0):
         return round(self.dur - back, 3)
-
-
-# ---------------------------------------------------------------- markup helpers
-def esc(t):
-    return _html.escape(t, quote=False)
-
-
-def words(text, cls='w'):
-    """'a *two words* here' -> one <span class=cls> per word; words inside *...* also get class acc."""
-    out, on = [], False
-    for w in text.split():
-        start = w.startswith('*')
-        stop = w.endswith('*') and (len(w) > 1 or not start)
-        on = on or start
-        out.append('<span class="%s%s">%s</span>' % (cls, ' acc' if on else '', esc(w.strip('*'))))
-        on = on and not stop
-    return ' '.join(out)
-
-
-def inline_svg(rel, cls=''):
-    """Inline an SVG file (relative to root) with width/height removed so CSS sizes it."""
-    s = re.sub(r'<!--.*?-->|<\?xml.*?\?>', '', open(path(rel)).read(), flags=re.S)
-    s = re.sub(r'(<svg\b[^>]*?)\s(width|height)="[^"]*"', r'\1', s, count=1)
-    s = re.sub(r'(<svg\b[^>]*?)\s(width|height)="[^"]*"', r'\1', s, count=1)
-    return s.replace('<svg', '<svg class="%s"' % cls, 1) if cls else s
-
-
-def seeded(seed):
-    return random.Random(seed)
-
-
-# ---------------------------------------------------------------- screenshot helpers
-def load_boxes(rel='research/boxes.json'):
-    """boxes.json from boxes.py: {img: {"h_css": page height, "boxes": {text: [x, y, w, h] as page fractions}}}"""
-    return json.load(open(path(rel)))
-
-
-def box(boxes, img, key):
-    """Box for `key` on screenshot `img`; key may be a prefix of the measured text."""
-    b = boxes[img]['boxes']
-    if b.get(key):
-        return b[key]
-    for k, v in b.items():
-        if k.startswith(key) and v:
-            return v
-    raise KeyError((img, key))
-
-
-def box_px(b, img_w, img_h):
-    """Fractional box -> (x, y, w, h) in pixels of the image as displayed."""
-    return b[0] * img_w, b[1] * img_h, b[2] * img_w, b[3] * img_h
-
-
-def pan_js(sel, img_w, img_h, view_w, view_h, focus, z0=1.0, z1=1.18, start_focus=None, t=0.0, d=1.0,
-           ease='power2.inOut'):
-    """Ken Burns move of an image element (transform-origin 0 0) inside a view_w x view_h window.
-    focus / start_focus: [fx, fy] page fractions or a box [x, y, w, h]. The view never leaves the image."""
-    def cam(f, z):
-        fx, fy = ((f[0] + f[2] / 2), (f[1] + f[3] / 2)) if len(f) == 4 else f
-        tx = min(0, max(view_w - img_w * z, view_w / 2 - fx * img_w * z))
-        ty = min(0, max(view_h - img_h * z, view_h / 2 - fy * img_h * z))
-        return round(tx, 1), round(ty, 1)
-    (x0, y0), (x1, y1) = cam(start_focus or focus, z0), cam(focus, z1)
-    return ("tl.fromTo('%s',{x:%s,y:%s,scale:%s},{x:%s,y:%s,scale:%s,duration:%.3f,ease:'%s'},%.3f);"
-            % (sel, x0, y0, z0, x1, y1, z1, d, ease, t))
 
 
 # ---------------------------------------------------------------- shared js (motion only, no look)
@@ -196,28 +121,6 @@ def write_scene(sid, body, css, js):
     _write('compositions/%s.html' % sid, _comp(
         sid, BASE_CSS + CFG['css'] + '\n' + css.replace('@@', sid), body.replace('@@', sid),
         HELPERS_JS + CFG['js'] + '\n' + js.replace('@@', sid)))
-
-
-def _default_caption_anim(sel, t, dur):
-    return ("tl.fromTo('%s .cw',{opacity:0},{opacity:1,duration:0.16,stagger:0.06},%.3f);\n"
-            "tl.to('%s',{opacity:0,duration:0.18},%.3f);" % (sel, t, sel, t + dur - 0.2))
-
-
-def write_captions():
-    markup = CFG['caption_markup'] or (lambda text: words(text, 'cw'))
-    anim = CFG['caption_anim'] or _default_caption_anim
-    groups, js, lanes = [], [], []
-    for i, (text, t, dur) in enumerate(sorted(CAPTIONS, key=lambda c: c[1])):
-        cid = 'cap%02d' % i
-        dur = min(dur, CFG['total'] - t)  # never run past the film
-        groups.append('<div id="%s" class="clip capg" data-start="%.3f" data-duration="%.3f" data-track-index="%d">'
-                      '<div class="capin" id="%s-in">%s</div></div>'
-                      % (cid, t, dur, 1 + _lane(lanes, t, t + dur), cid, markup(text)))
-        js.append(anim('#%s-in' % cid, t, dur))
-    js.append('tl.set({}, {}, %.3f);' % CFG['total'])  # timeline spans the whole film
-    _write('compositions/captions.html', _comp(
-        'captions', '#root{position:absolute;inset:0;pointer-events:none}\n' + CFG['caption_css'],
-        '\n'.join(groups), '\n'.join(js), ' data-layout-allow-caption-zone'))
 
 
 def write_index(hosts, audio, rel='index.html', total=None, main_js=None):
@@ -361,7 +264,7 @@ def write_packed(rel, windows, underlay, total):
 
 
 def build(only=None):
-    """Write every scene (or only the ids in `only`), captions and index.html."""
+    """Write every scene (or only the ids in `only`) and index.html."""
     if CFG['total'] is None:
         raise RuntimeError('call setup(...) before build()')
     os.makedirs(path('compositions'), exist_ok=True)
@@ -373,7 +276,7 @@ def build(only=None):
         t0 = sc['t']
         dur = round((SCENES[i + 1]['t'] if i + 1 < len(SCENES) else CFG['total']) - t0, 3)
         if dur <= 0:
-            raise ValueError('scene %s (%s) at %.3f has no length' % (sid, sc['fn'].__name__, t0))
+            raise ValueError('scene %s (%s) at %.3f has no length' % (sid, sc['fn'].__name__ if sc['fn'] else 'FACE', t0))
         if sc['fn'] is None:          # a gap: nothing hosted, the underlay shows through
             continue
         body, css, js = sc['fn'](Ctx(sid, t0, dur), **sc['kw'])
@@ -382,17 +285,11 @@ def build(only=None):
         end = SCENES[i + 1]['t'] if i + 1 < len(SCENES) else CFG['total']   # unrounded: hosts meet exactly
         HOSTS.append((sid, t0, end - t0, sc['fn'].__name__))
         hosts.append(_host(sid, t0, end - t0, sc['fn'].__name__))
-    if CAPTIONS:
-      hosts.append('<div id="captions" data-composition-id="captions" data-composition-src="compositions/captions.html" '
-                 'data-start="0" data-duration="%.3f" data-track-index="2" data-track-kind="captions" data-width="%d" '
-                 'data-height="%d" style="z-index:5"></div>' % (CFG['total'], CFG['width'], CFG['height']))
     write_index([CFG['underlay']] + hosts + [CFG['overlay']], _audio_clips())
-    if CAPTIONS:
-        write_captions()
     # 4th column 'noface': a B-roll scene registered with face=False (no picture-in-picture over it)
     # 5th column (Shorts): the scene's layout, stacked or full
     _write('scene-list.txt', ''.join('s%02d %7.2f %s%s%s\n' % (i + 1, sc['t'], sc['fn'].__name__ if sc['fn'] else 'FACE',
                                                              ' noface' if sc['kw'].get('face') is False else '',
                                                              ' ' + sc['kw']['layout'] if sc['kw'].get('layout') else '')
                                      for i, sc in enumerate(SCENES)))
-    print('scenes', len(SCENES), 'sfx', len(SFX), 'captions', len(CAPTIONS), 'total %.2fs' % CFG['total'])
+    print('scenes', len(SCENES), 'sfx', len(SFX), 'total %.2fs' % CFG['total'])
