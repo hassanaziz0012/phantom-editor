@@ -9,10 +9,8 @@ Contract:
   * Every element id passed to k.* must be unique within the scene.
 Delete the EXAMPLE scenes below once you have written your own.
 """
-from plumbing.core import S, T, sfx
-from sketch import (Sk, esc, est_w, INK, GREY, LGREY, FAINT, RED, RED_BG, GREEN, GREEN_BG, BLUE, BLUE_BG, ORANGE,
-                    YEL_BG, VIOLET, VIO_BG, CLAUDE, CLAUDE_BG)
-import doodles as D
+from plumbing.core import S, T
+from sketch import (Sk, RED)
 import punch as P
 
 F = None

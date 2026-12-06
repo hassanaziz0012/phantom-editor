@@ -35,6 +35,9 @@ import asyncio, json, os, re, sys
 
 from playwright.async_api import async_playwright
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from plumbing import theme  # noqa: E402
+
 VW, VH = (int(x) for x in os.environ.get('VIEW', '1600x1000').split('x'))
 SCALE = float(os.environ.get('SCALE', '1.25'))
 BOXES_ONLY = False   # --boxes-only
@@ -59,7 +62,7 @@ def x_embed(t):
     """An x.com / twitter.com post URL becomes its public embed (no login, no Chrome), cropped to the post."""
     m = re.match(r'https?://(?:www\.|mobile\.)?(?:x|twitter)\.com/[^/]+/status(?:es)?/(\d+)', t.get('url', ''))
     if m:
-        t = dict(t, url='https://platform.twitter.com/embed/Tweet.html?id=%s&theme=light&dnt=true' % m.group(1))
+        t = dict(t, url='https://platform.twitter.com/embed/Tweet.html?id=%s&theme=%s&dnt=true' % (m.group(1), theme.name()))
         t.setdefault('view', '560x1200')
         t.setdefault('element', 'css=article')
         t.setdefault('wait', 2)

@@ -21,10 +21,13 @@ All times passed to Sk are ABSOLUTE seconds (T(...) values); None means "already
 import json, os, subprocess, sys, math, html as _html
 
 from plumbing.core import sfx, path as root_path
+from plumbing import theme
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 # ---------------------------------------------------------------- palette (Excalidraw light)
+# Always write scenes in these light colours. research/theme.txt = dark remaps every colour the kit emits
+# (plumbing/theme.py, Excalidraw's own dark mode), so scene code is the same for both themes.
 INK, GREY, LGREY, FAINT = '#1e1e1e', '#868e96', '#ced4da', '#e9ecef'
 RED, RED_BG = '#e03131', '#ffc9c9'
 GREEN, GREEN_BG = '#2f9e44', '#b2f2bb'
@@ -95,7 +98,7 @@ def est_w(s, size):
 
 # ---------------------------------------------------------------- shared css / js (injected via setup)
 def _font_css():
-    return """
+    return theme.recolor("""
 @font-face{font-family:'Excali';src:url('assets/fonts/excalifont.woff2') format('woff2');font-display:block}
 @font-face{font-family:'Shanns';src:url('assets/fonts/comicshanns.woff2') format('woff2');font-display:block}
 #root{background:transparent}
@@ -113,7 +116,7 @@ def _font_css():
 .im img{position:absolute;left:0;top:0;width:100%%;height:100%%;object-fit:cover;object-position:top left;transform-origin:0 0}
 .lg{position:absolute}
 .lg svg{width:100%%;height:100%%;display:block}
-""" % dict(w=W, h=H, hw=W // 2, w2=2 * W)
+""" % dict(w=W, h=H, hw=W // 2, w2=2 * W))
 
 
 FONT_CSS = _font_css()
@@ -188,6 +191,7 @@ class Sk:
         self.sp = CANVAS['speed']
         self.seed = 1 + sum(ord(ch) for ch in name) * 37
         self.parts, self.jsl, self.cssl = [], [], []
+        self.keep = set()   # indexes of parts emitted in their final colours (theme.recolor skips them)
         if tag:
             self._tag(*tag)
 
@@ -454,9 +458,10 @@ class Sk:
 
     def logo(self, sid, name, x, y, size, t=None, color=None, anim='pop'):
         """Brand logo. `name` = a simple-icons slug (claude, upwork, cloudflare, notion, github, ...; see
-        https://simpleicons.org) or a file assets/logos/<name>.svg you added yourself. Brand colour by default;
-        near-white brand colours fall back to ink so they show on paper. A slug simple-icons doesn't have
-        (it drops brands, e.g. slack) prints a WARNING with near slugs and draws the name as text instead."""
+        https://simpleicons.org) or a file assets/logos/<name>.svg you added yourself. Brand colour by default
+        (exact in both themes); one that would vanish on the paper (near-white, or near-black in the dark theme)
+        falls back to ink. A slug simple-icons doesn't have (it drops brands, e.g. slack) prints a WARNING with
+        near slugs and draws the name as text instead."""
         p = root_path('assets/logos/%s.svg' % name)
         if os.path.exists(p):
             svg, col = open(p).read(), color or LOGO_COLORS.get(name, INK)
@@ -475,9 +480,11 @@ class Sk:
             else:
                 svg, col = ic['svg'], color or LOGO_COLORS.get(name) or '#' + ic['hex']
                 r, g, b = (int(col[i:i + 2], 16) for i in (1, 3, 5))
-                if 0.2126 * r + 0.7152 * g + 0.0722 * b > 215:
+                lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                if (lum < 45) if theme.DARK else (lum > 215):
                     col = INK
-        svg = svg.replace('<svg ', '<svg fill="%s" ' % col, 1)
+        svg = svg.replace('<svg ', '<svg fill="%s" ' % (theme.color(INK) if col == INK else col), 1)
+        self.keep.add(len(self.parts))   # brand colours stay exact in the dark theme
         self.parts.append('<div id="@@-%s" class="lg" style="left:%dpx;top:%dpx;width:%dpx;height:%dpx">%s</div>'
                           % (sid, x, y, size, size, svg))
         if t is not None:
@@ -492,7 +499,9 @@ class Sk:
 
     def fill(self, sid, color, t=None, d=0.2):
         """Solid colour over the whole canvas (a GO DARK / blackout beat), under everything added after it.
-        Use this, not a canvas-sized rect: layout.py flags that as off_canvas."""
+        Use this, not a canvas-sized rect: layout.py flags that as off_canvas. Black stays black in the dark theme."""
+        if color.lower() in ('#000', '#000000', 'black'):
+            self.keep.add(len(self.parts))
         self.parts.append('<div id="@@-%s" style="position:absolute;left:0;top:0;width:%dpx;height:%dpx;'
                           'background:%s"></div>' % (sid, W, H, color))
         if t is not None:
@@ -532,10 +541,15 @@ class Sk:
         else:
             js.append("tl.to('#@@-cam',{x:-460,opacity:0,filter:'blur(10px)',duration:0.3,ease:'power3.in'},%.3f);"
                       "tl.to('#@@-grid',{x:-460,duration:0.3,ease:'power3.in'},%.3f);" % (end - 0.33, end - 0.33))
-        body = ('<div id="@@-paper" class="paper"><div id="@@-grid" class="grid"></div>'
-                '<div id="@@-cam" class="cam" data-layout-allow-overlap>\n%s\n</div></div>' % '\n'.join(self.parts))
-        return body, '\n'.join(self.cssl), '\n'.join(js)
+        return self._out(js)
 
+
+    def _out(self, js):
+        """(body, css, js) with every colour in the project's theme (plumbing/theme.py)."""
+        parts = [p if i in self.keep else theme.recolor(p) for i, p in enumerate(self.parts)]
+        body = ('<div id="@@-paper" class="paper"><div id="@@-grid" class="grid"></div>'
+                '<div id="@@-cam" class="cam" data-layout-allow-overlap>\n%s\n</div></div>' % '\n'.join(parts))
+        return body, theme.recolor('\n'.join(self.cssl)), theme.recolor('\n'.join(js))
 
     def _done_cut(self):
         """Shorts: the scene is there from its first frame (make.py hard-cuts between face and B-roll), with a
@@ -547,9 +561,7 @@ class Sk:
         Sk._whoosh += 1
         sfx(('whoosh-short', 'whoosh-high')[Sk._whoosh % 2], c.t0 + 0.02, 0.14)
         js += self.jsl
-        body = ('<div id="@@-paper" class="paper"><div id="@@-grid" class="grid"></div>'
-                '<div id="@@-cam" class="cam" data-layout-allow-overlap>\n%s\n</div></div>' % '\n'.join(self.parts))
-        return body, '\n'.join(self.cssl), '\n'.join(js)
+        return self._out(js)
 
 
 LOGO_COLORS = dict(claude='#D97757', upwork='#14a800', cloudflare='#F38020', googlechrome='#4285F4', github='#181717',

@@ -6,7 +6,7 @@ import math
 
 from plumbing.core import sfx
 import sketch as sk
-from sketch import INK, GREY, LGREY, RED, RED_BG, GREEN, GREEN_BG, BLUE, BLUE_BG, ORANGE, YEL_BG, VIOLET, VIO_BG, CLAUDE, CLAUDE_BG
+from sketch import INK, GREY, LGREY, RED, RED_BG, GREEN, GREEN_BG, BLUE, BLUE_BG, ORANGE, YEL_BG, VIOLET, CLAUDE, CLAUDE_BG
 
 
 def browser(k, sid, x, y, w, h, t=None, url=None):

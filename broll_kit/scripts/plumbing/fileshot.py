@@ -4,11 +4,15 @@
 Usage (from the broll/ folder):
   python3 scripts/plumbing/fileshot.py OUT_DIR name=/path/to/file [name2=/path ...]
   python3 scripts/plumbing/fileshot.py OUT_DIR --cmd name="phantom --help"
-Writes OUT_DIR/<name>.png (2000x1250, via shoot.py): the first LINES lines in a light editor look, or the
+Writes OUT_DIR/<name>.png (2000x1250, via shoot.py): the first LINES lines in an editor look (light, or dark
+when research/theme.txt is dark), or the
 command's output in a dark terminal look. Env: LINES=36  TITLE_PARTS=2 (path parts shown in the tab).
 Check the image for secrets before using it.
 """
-import html, os, subprocess, sys, tempfile, urllib.parse
+import html, os, shutil, subprocess, sys, tempfile, urllib.parse
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from plumbing import theme  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LINES = int(os.environ.get('LINES', '36'))
@@ -19,11 +23,11 @@ FONT = '"JetBrains Mono","DejaVu Sans Mono",monospace'
 def editor(title, text):
     rows = ''.join('<div class="r"><span class="n">%d</span>%s</div>' % (i + 1, html.escape(l[:118]) or '&nbsp;')
                    for i, l in enumerate(text.split('\n')[:LINES]))
-    return ('<!doctype html><meta charset=utf-8><style>body{margin:0;background:#fff;color:#1e1e1e;font:23px/1.42 %s}'
-            '.tab{background:#f1f3f5;padding:14px 26px;font-size:22px;border-bottom:1px solid #8884}'
-            '.r{white-space:pre;padding-left:8px}.n{display:inline-block;width:56px;text-align:right;color:#adb5bd;'
-            'margin-right:26px}.c{padding-top:10px}</style><div class=tab>%s</div><div class=c>%s</div>'
-            % (FONT, html.escape(title), rows))
+    style = ('<!doctype html><meta charset=utf-8><style>body{margin:0;background:#fff;color:#1e1e1e;font:23px/1.42 %s}'
+             '.tab{background:#f1f3f5;padding:14px 26px;font-size:22px;border-bottom:1px solid #8884}'
+             '.r{white-space:pre;padding-left:8px}.n{display:inline-block;width:56px;text-align:right;color:#adb5bd;'
+             'margin-right:26px}.c{padding-top:10px}</style>' % FONT)
+    return theme.recolor(style) + '<div class=tab>%s</div><div class=c>%s</div>' % (html.escape(title), rows)
 
 
 def term(cmd, text):
@@ -38,6 +42,13 @@ def main(argv):
     if is_cmd:
         args = args[1:]
     tmp = tempfile.mkdtemp(prefix='fileshot-')
+    try:
+        shoot(out, args, tmp, is_cmd)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def shoot(out, args, tmp, is_cmd):
     targets = []
     for a in args:
         name, val = a.split('=', 1)

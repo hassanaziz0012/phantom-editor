@@ -7,7 +7,7 @@ Never hand-edit compositions/ or index.html.
 The canvas is 1080x1920. A 'stacked' beat only shows its top 1080x960 (make.py puts the face crop under it),
 a 'full' beat shows all of it (the face is hidden). FACE beats render nothing: make.py shows the face there.
 Writes research/render-plan.json (beats + SFX/BGM for make.py) and research/canvas.json (layout.py's rules)."""
-import json, math, os, subprocess, sys
+import json, math, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -16,7 +16,7 @@ import sketch  # noqa: E402
 SPEED = 2.0   # drawing / writing runs this much faster than long-form
 sketch.configure(w=1080, h=1920, transition='cut', speed=SPEED, pip=False)
 
-from plumbing import core  # noqa: E402
+from plumbing import core, theme  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(HERE, '..'))
 FPS = 30
@@ -43,7 +43,7 @@ core.setup(
     voice='assets/audio/voice.m4a',
     bgm='assets/audio/bgm.m4a', bgm_volume=0.12, bgm_fade_in=0.4,
     peaks='research/sfx-peaks.json',
-    bg='#fff',
+    bg=theme.color('#fff'),   # make.py pads stacked beats with the canvas colour it samples
     css=sketch.FONT_CSS,
     js=sketch.SK_JS,
 )
@@ -85,7 +85,7 @@ scenes.register()
 core.build(only=set(sys.argv[1:]) or None)
 
 # render.html: the whole Short, scenes only, no audio. Face beats stay blank; make.py never uses them.
-core.write_packed('render.html', [[0.0, TOTAL, 0.0]], '', TOTAL)
+core.write_packed('render.html', [[0.0, round(TOTAL, 3), 0.0]], '', TOTAL)
 
 # beats for make.py, in Short time: [start, end, 'face' | 'stacked' | 'broll'] (make.py's name for full-screen)
 beats = []

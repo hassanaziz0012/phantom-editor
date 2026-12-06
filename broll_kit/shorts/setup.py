@@ -41,6 +41,8 @@ def load_words(project, parent):
         if line.strip():
             a, b, w = line.rstrip('\n').split(' ', 2)
             out.append((float(a), float(b), w))
+    if src.startswith('/tmp/shorts-words-'):
+        os.remove(src)
     return out
 
 
@@ -166,7 +168,15 @@ def setup(project, clip_dir):
         face_src = os.path.join(project, 'final.mp4')
 
     if not os.path.exists(os.path.join(B, 'index.html')):
-        sh(['npx', '--yes', 'hyperframes', 'init', 'broll', '--example', 'blank'], cwd=clip_dir, stdout=subprocess.DEVNULL)
+        if os.path.isdir(B) and os.listdir(B):   # e.g. a pre-set research/theme.txt: init refuses a non-empty dir
+            tmp = os.path.join(clip_dir, '.broll-init')
+            shutil.rmtree(tmp, ignore_errors=True)
+            os.makedirs(tmp)
+            sh(['npx', '--yes', 'hyperframes', 'init', 'broll', '--example', 'blank'], cwd=tmp, stdout=subprocess.DEVNULL)
+            shutil.copytree(os.path.join(tmp, 'broll'), B, dirs_exist_ok=True)
+            shutil.rmtree(tmp)
+        else:
+            sh(['npx', '--yes', 'hyperframes', 'init', 'broll', '--example', 'blank'], cwd=clip_dir, stdout=subprocess.DEVNULL)
     for d in ('scripts', 'research', 'renders', 'assets/audio', 'assets/sfx', 'assets/img', 'assets/fonts',
               'assets/video', 'assets/logos'):
         os.makedirs(os.path.join(B, d), exist_ok=True)
@@ -188,6 +198,11 @@ def setup(project, clip_dir):
     if os.path.islink(link):
         os.remove(link)
     os.symlink(os.path.join(KIT, 'node'), link)
+
+    # theme (research/theme.txt, see scripts/plumbing/theme.py): the long-form build's, unless this Short has its own
+    theme_src = os.path.join(parent, 'research/theme.txt')
+    if os.path.exists(theme_src) and not os.path.exists(os.path.join(B, 'research/theme.txt')):
+        shutil.copy(theme_src, os.path.join(B, 'research/theme.txt'))
 
     # transcript in Short time
     words, total = retime(load_words(project, parent), segments, meta.get('word_starts'))
