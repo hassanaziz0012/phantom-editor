@@ -33,7 +33,7 @@ DUR=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$SRC")
 # face footage, seekable: HyperFrames needs keyframes <= ~1 s apart, or face clips show frozen frames.
 # The pipeline now encodes final.mp4 that way, so its video stream is copied as is (seconds, no quality
 # loss). An older final.mp4 with keyframes seconds apart is re-encoded in the background (~4 min).
-if [ ! -f "$B/assets/video/face.mp4" ] && ! pgrep -f "face.tmp.mp4" >/dev/null; then
+if [ ! -f "$B/assets/video/face.mp4" ] && ! pgrep -f "$B/assets/video/face.tmp.mp4" >/dev/null; then
   MAXGAP=$(ffprobe -v error -select_streams v:0 -show_entries packet=pts_time,flags -of csv=p=0 "$SRC" \
     | awk -F, '$2 ~ /K/ { if (seen && $1 - last > max) max = $1 - last; last = $1; seen = 1 }
                { end = $1 } END { if (end - last > max) max = end - last; printf "%.3f", max }')
@@ -43,9 +43,9 @@ if [ ! -f "$B/assets/video/face.mp4" ] && ! pgrep -f "face.tmp.mp4" >/dev/null; 
     echo "face.mp4: copied from $(basename "$SRC") without re-encoding (keyframes ${MAXGAP} s apart)"
   else
     echo "face.mp4: $(basename "$SRC") keyframes are up to ${MAXGAP} s apart, re-encoding in the background"
-    nohup sh -c "ffmpeg -y -v error -i '$SRC' -an -c:v libx264 -preset medium -crf 15 -g 30 -keyint_min 30 \
-      -pix_fmt yuv420p -movflags +faststart '$B/assets/video/face.tmp.mp4' && mv '$B/assets/video/face.tmp.mp4' \
-      '$B/assets/video/face.mp4'" > "$B/research/face-encode.log" 2>&1 &
+    nohup bash -c 'ffmpeg -y -v error -i "$1" -an -c:v libx264 -preset medium -crf 15 -g 30 -keyint_min 30 \
+      -pix_fmt yuv420p -movflags +faststart "$2/assets/video/face.tmp.mp4" && mv "$2/assets/video/face.tmp.mp4" \
+      "$2/assets/video/face.mp4"' _ "$SRC" "$B" > "$B/research/face-encode.log" 2>&1 &
   fi
 fi
 

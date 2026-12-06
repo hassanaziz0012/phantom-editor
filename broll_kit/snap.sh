@@ -8,5 +8,6 @@ cd "$B"
 python3 scripts/build.py >/dev/null
 TIMES="${3:-$(python3 scripts/tools.py snaptimes)}"
 rm -rf "$OUT"
-npx hyperframes snapshot --at "$TIMES" --no-end -o "$OUT" >/dev/null 2>&1 || { echo "snapshot failed"; exit 1; }
+npx hyperframes snapshot --at "$TIMES" --no-end -o "$OUT" > research/snap.log 2>&1 \
+  || { echo "snapshot failed (research/snap.log):"; tail -8 research/snap.log; exit 1; }
 ls "$OUT"/contact-sheet*.jpg
