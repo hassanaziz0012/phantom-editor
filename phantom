@@ -17,10 +17,10 @@ unset VIRTUAL_ENV
 COMMANDS=(
     "projects;status;;py projects.current_pipeline;[arguments]"
     "projects;process;r;py projects.process_video;<raw_video> [arguments]"
-    "projects;newvideo;r;py projects.newvideo;<project_name>"
+    "projects;newvideo;r;py projects.newvideo;<project_name> [--dir <path>]"
     "projects;cleanup;;py projects.cleanup;[<project_path>] [--full]"
 
-    "edit;add-bgm,add_bgm;;run video_editing/add_bgm_to_video.sh;<path_to_video> <bgm_track> [--volume <percentage>]"
+    "edit;add-bgm,add_bgm;;run video_editing/add_bgm_to_video.sh;<path_to_video> <bgm_track> [--volume <percentage>] [-R|--recursive]"
     "edit;process-audio;r;run audio_processing/process_audio.sh;[-R|--recursive] <path>"
     "edit;inspect-video;r;py review.video_inspector;<video_path> [arguments]"
     "edit;review-audio;r;py review.audio_review;<video_or_audio_path> [arguments]"
@@ -43,13 +43,13 @@ COMMANDS=(
     "meta;recommend,recommendations;;py metadata.recommendations.recommend;[<project_path>] [arguments]"
     "meta;prepare-recommendations,prepare-yt-recommendations;;py metadata.recommendations.prepare_yt_recommendations;[<channel>] [--limit <int>] [--force] [--fresh] [--json]"
 
-    "publish;yt,youtube;;py youtube_api.upload_video;<video_path> [--playlist <playlist_id_or_name>] [--title <rank_or_title> | --keep-title] [--set-thumbnail-for <video_id>]"
+    "publish;yt,youtube;;py youtube_api.upload_video;<video_path> [--playlist <playlist_id_or_name>] [--title <rank_or_title> | --keep-title] [--skip-socials] [--skip-email] [--set-thumbnail-for <video_id>]"
     "publish;x,tweet,twitter;r;py twitter.post_tweet;[--image | --image-file <path>] [--substack] <tweet_content>"
     "publish;substack;;py substack.post_note;[<text>] [-f <file>] [-i <images>...] [-v <video>] [--headless]"
-    "publish;linkedin;;py linkedin.new_post;[<text>] [-f <file>] [-i <images>...] [--url <url>]"
+    "publish;linkedin;;py linkedin.new_post;[<text>] [-f <file>] [-i <images>...] [--url <url>] [--title <title>] [--description <text>] [--thumbnail <image>]"
     "publish;devto;;py devto.post;<markdown_file> [-t <title>] [--tags <tags>...] [-c <cover>] [--canonical-url <url>] [--series <name>] [--schedule \"YYYY-MM-DD HH:MM\"] [--draft]"
     "publish;email,emails;;py emails.resend_broadcast;--title <title> --description <desc> --url <url> [arguments]"
-    "publish;yap;;py content.yap_to_post;--platform <linkedin|substack>"
+    "publish;yap;;py content.yap_to_post;--platform <linkedin|substack> [-f <file> | -t <text>] [--no-sheet] [--sheet-id <id>]"
 
     "research reddit;post,scrape,scrape-post;;py reddit.scrape_reddit_post;<url> [--headless] [--max-comments <int>] [--json]"
     "research reddit;analyze,analyze-post;;py reddit.analyze_post;<url> [--headless] [--json]"
@@ -57,11 +57,12 @@ COMMANDS=(
     "research reddit;search,scrapesearch,scrape-search;;py reddit.scrape_search;<query> [--sort <sort>] [--time <time>] [--limit <int>] [--headless] [--json]"
     "research reddit;profile,scrape-profile,user;;py reddit.scrape_profile;<username_or_url> [--posts <int>] [--comments <int>] [--sort <sort>] [--time <time>] [--json]"
     "research reddit;serve;;py reddit.serve;[--port <int>] [--headless]   (answers post/feed scrape requests as JSON lines on stdin)"
+    "research x;spy,growth-spy;;py twitter.growth_spy;<profile <handle>...|posts <handle> [--since <date>] [--until <date>] [--max <int>]|search <query> [--latest]|mine [--days <int>]|check [--days <int>]> [--out <file>]"
     "research skool;post,scrape,scrape-post;;py skool.scrape_post;<url> [--max-comments <int>] [--sort oldest|top] [--headless] [--json]"
     "research skool;community,scrapecommunity,scrape-community;;py skool.scrape_community;<url_or_slug> [--limit <int>] [-o|--output <file>] [--headless] [--json]"
 
     "ideas;from-comments,generate-from-comments;r;py ideas.comments.generate_ideas;<video> [--limit <int>] [--order <relevance|time>] [--no-export] [--json]"
-    "ideas;from-outlier,generate-from-outlier;r;py ideas.generate_from_outlier;<video> [--no-export] [--fresh-summary] [--json]"
+    "ideas;from-outlier,generate-from-outlier;r;py ideas.generate_from_outlier;<video> [--model <model>] [--sheet-id <id>] [--no-export] [--json]"
     "ideas;from-x,from-feed;;py ideas.from_x;[--no-export] [--profile <name>]"
     "ideas;export;;py ideas.export_ideas_to_sheet;[--file <path> | --idea <text>] [arguments]"
     "ideas;archive;;py ideas.archive_reviewed_ideas;[--dry-run]"
@@ -83,7 +84,7 @@ COMMANDS=(
     "studio;comments;k;py youtube_api.studio.cli;[--video <video>] [--unanswered] [--order <newest|relevant>] [--limit <int>] [--json]"
     "studio;reports;k;py youtube_api.studio.cli;[--json]"
     "studio;report;k;py youtube_api.studio.cli;<name> [--period <period>] [--video <ids>] [--playlist <id>] [--filter DIM=v,...] [--limit <int>] [--json]"
-    "studio;query;k;py youtube_api.studio.cli;--metrics <M,...> [--dims <D,...>] [--order <col>] [--period <period>] [--video <ids>] [--filter DIM=v,...] [--limit <int>] [--json]"
+    "studio;query;k;py youtube_api.studio.cli;--metrics <M,...> [--dims <D,...>] [--order <col>] [--asc] [--period <period>] [--video <ids>] [--filter DIM=v,...] [--limit <int>] [--json]"
     "studio;retention;k;py youtube_api.studio.cli;<video> | --channel [--period <period>] [--json]"
     "studio;typical;k;py youtube_api.studio.cli;[--video <video>] [--period <period>] [--series] [--json]"
     "studio;funnel;k;py youtube_api.studio.cli;[--video <video>] [--period <period>] [--json]"
@@ -93,10 +94,11 @@ COMMANDS=(
     "studio;vocab;k;py youtube_api.studio.cli;[metrics|dimensions]"
     "studio;dump;k;py youtube_api.studio.cli;[--out <dir>] [--periods <p>...] [--retention <int>] [--comments <int>] [--workers <int>]"
 
-    "shorts;make;;py shorts.make;[<project>] [--count <int>] [--replan] [--only <rank|id,...>] [--selected] [--face-x <0-1>] [--captions pill|punch|anton] [--no-short-broll] [--no-sheet] [--dry-run] [-v]"
+    "shorts;make;;py shorts.make;[<project>] [--count <int>] [--replan] [--only <rank|id,...>] [--selected] [--face-x <0-1>] [--captions pill|punch|anton] [--no-short-broll] [--no-sheet] [--plan-only] [-v]"
+    "shorts;check;;py shorts.qc;[<project>] [--only <id,...>]"
     "shorts;status;;py shorts.status;[<project>] [--approve <ids|all>] [--reject <ids>] [--dry-run] [--sheet-id <id>]"
     "shorts;sync;;py shorts.sheet;[<project>...] [--dry-run] [--sheet-id <id>]"
-    "shorts post;yt,youtube;k;py shorts.post;[<project>...] [--start <YYYY-MM-DD>] [--time <HH:MM[-HH:MM]>] [--every <days>] [--long-video <id|url>] [--limit <int>] [--dry-run] [--test] [--sheet-id <id>]"
+    "shorts post;yt,youtube;k;py shorts.post;[<project>...] [--start <YYYY-MM-DD>] [--time <HH:MM[-HH:MM][,...]>] [--every <days>] [--long-video <id|url>] [--limit <int>] [--dry-run] [--test] [--reschedule] [--sheet-id <id>]"
 
     "docs;open;;docs_open;"
 )
