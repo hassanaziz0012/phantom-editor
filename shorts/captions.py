@@ -283,7 +283,10 @@ def _split_by_pieces(t0: float, t1: float, pieces: list[Piece]) -> list[tuple[fl
     return out
 
 
-def build_ass(words: list[CaptionWord], pieces: list[Piece], path: Path, style_name: str = DEFAULT_STYLE) -> None:
+def build_ass(words: list[CaptionWord], pieces: list[Piece], path: Path, style_name: str = DEFAULT_STYLE,
+              cuts: list[float] = ()) -> None:
+    """Writes the captions. ``cuts`` are the output times where the Short jumps in source time: a line
+    held through a gap never crosses one (the old words would hang over the next take)."""
     style = STYLES[style_name]
     groups = group_words(words, pieces, style)
     events: list[str] = []
@@ -297,6 +300,7 @@ def build_ass(words: list[CaptionWord], pieces: list[Piece], path: Path, style_n
         g_end = group[-1].end
         if gi + 1 < len(groups) and groups[gi + 1][0].start - g_end < HOLD:
             g_end = groups[gi + 1][0].start
+        g_end = min([g_end] + [c for c in cuts if c > g_start])
         layouts: dict[int, _LineLayout] = {}
 
         for k, w in enumerate(group):

@@ -3,7 +3,7 @@
 Cut vertical Shorts out of a finished long-form project.
 
     phantom shorts make [<project>] [--count N] [--replan] [--only 1,b45_48h46] [--selected] [--face-x F]
-                        [--no-short-broll] [--no-sheet] [--dry-run]
+                        [--no-short-broll] [--no-sheet] [--plan-only]
 
 1. Two LLM passes over the project's sentences (from trimmed-1word.srt). Pass 1 finds every
    candidate clip (no fixed count; --count is only a hint). Pass 2 tightens, scores (hook,
@@ -11,12 +11,12 @@ Cut vertical Shorts out of a finished long-form project.
    is a body (a run of sentences, in order) plus an optional hook sentence moved to the front.
    The ranked plan is cached in <project>/shorts/plan.json (the old one is kept as plan.prev.json);
    --replan asks again. Clip numbers are ranks; every clip also has a stable ID (shorts/plan.py).
-   Without --only / --selected, the clips ranked keep are rendered; --dry-run prints the ranking
+   Without --only / --selected, the clips ranked keep are rendered; --plan-only prints the ranking
    and every clip without rendering. Every clip is synced to the 'Short Videos' sheet tab
    (shorts/sheet.py); --selected renders the rows marked Selected there.
 2. Each clip is cut at word boundaries, each cut snapped to the real pause in final.mp4's audio
    (the transcript's word times can run into the next word), and composed at 1080x1920:
-   - talking-head parts: a 9:16 crop of final-face.mp4 around the face
+   - talking-head parts: a 9:16 crop of final-face.mp4 (or final.mp4 without B-roll) around the face
    - B-roll parts, from one of two sources:
      * per-Short B-roll (built by the shorts-broll skill, .claude/skills/shorts-broll): if
        <clip>/broll/renders/broll.mp4 and broll/research/render-plan.json exist and the plan was
@@ -38,6 +38,7 @@ Writes <project>/shorts/<id>-<slug>/short.mp4 and meta.json, then updates the sh
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import re
 import shutil
@@ -51,6 +52,7 @@ from PIL import Image
 
 import metadata.utils as utils
 from shorts import plan as plans
+from shorts import qc
 from shared.paths import YT_PROJECTS_DIR
 from shared.srt import parse_srt
 from shorts.captions import DEFAULT_STYLE, STYLES, CaptionWord, Piece, build_ass, subtitles_filter
@@ -76,6 +78,10 @@ LEAD_IN, TAIL_OUT = 0.06, 0.15
 # The transcript's word times are off by up to a few hundred ms (a word's end often runs into the next
 # word), so each cut is snapped to the real pause in final.mp4's audio, looked for this far either side.
 SNAP_REACH = 0.4
+# final-face.mp4 has a jump cut wherever the long-form edit trimmed a pause, i.e. right where Shorts cut too.
+# A Short cut a few frames off one plays a sliver of the other take: a flash of a different face. A jump
+# this close inside a segment's edge is where its picture starts or stops; the frames in between are held.
+JUMP_REACH = 0.3
 MIN_PIECE = 0.5  # layout switches shorter than this are merged into the previous piece
 # final.mp4 slides between face and B-roll over the B-roll scene's edge; skip this much of it.
 TRANSITION = 0.45
@@ -254,6 +260,9 @@ def print_ranking(plan: dict) -> None:
 def _range(value, n: int) -> tuple[int, int] | None:
     if not value:
         return None
+    if (not isinstance(value, (list, tuple)) or len(value) not in (1, 2)
+            or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and v == int(v) for v in value)):
+        raise ValueError(f"expected a list of 1-2 sentence numbers, got {value!r}")
     a, b = int(value[0]), int(value[-1])
     a, b = max(0, min(a, b)), min(n - 1, max(a, b))
     return (a, b)
@@ -304,6 +313,70 @@ class Loudness:
         while z < ceil_z and self.rms[z] < self.quiet:
             z += 1
         return (a * self.STEP, z * self.STEP)
+
+
+def find_jumps(video: Path, lo: float, hi: float) -> list[float]:
+    """Times of the frames in video, between lo and hi, that follow a hard cut (a jump cut in the long-form edit).
+
+    A hard cut is a frame that differs from the one before it far more than the talking-head motion around it.
+    Times are exact: on the video's frame grid (constant FPS, starting at 0).
+    """
+    import numpy as np
+    w, h, pad = 160, 90, 0.5   # pad: context on both sides, for the typical motion
+    k0 = max(int((lo - pad) * FPS), 0)   # first frame decoded
+    n = int((hi + pad) * FPS) - k0 + 1
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{(k0 - 0.5) / FPS if k0 else 0:.4f}", "-i", str(video),
+                          "-frames:v", str(n), "-vf", f"scale={w}:{h},format=gray",
+                          # passthrough: the seek lands half a frame before k0, and the default would
+                          # duplicate frame k0 to fill that gap, putting every jump a frame late.
+                          "-fps_mode", "passthrough", "-f", "rawvideo", "-"],
+                         capture_output=True, check=True).stdout
+    frames = np.frombuffer(raw, np.uint8)[:len(raw) // (w * h) * w * h].reshape(-1, h, w).astype(np.float32)
+    if len(frames) < 3:
+        return []
+    diff = np.abs(np.diff(frames, axis=0)).mean((1, 2))
+    limit = max(5 * float(np.median(diff)), 4.0)
+    return [t for i, d in enumerate(diff) if d > limit and lo < (t := (k0 + i + 1) / FPS) < hi]
+
+
+def align_to_jumps(pieces: list[tuple[float, float, str, float]], face: Path,
+                   ) -> list[tuple[float, float, str, float, float, float]]:
+    """Lines a segment's face edges up with the long-form jump cuts next to them.
+
+    final-face.mp4 has a jump cut wherever the long-form edit trimmed a pause. An edge of the face a few
+    frames off one plays a sliver of the other take: a flash of a different face. So:
+    - a layout switch inside the segment moves onto a jump less than qc.MIN_SHOT frames away (the B-roll
+      side gives or takes the frames; a jump further off leaves a face shot long enough to read as a shot,
+      and moving the switch that far would show B-roll from outside its beat, e.g. a blank canvas);
+    - at the segment's own edges (the audio cut, which can't move) the face starts or stops on the jump
+      and the frames between are held (they sit in the pause).
+    Returns (source a, source z, kind, short-time start, face from, face to) per piece.
+    """
+    ps = [list(p) for p in pieces]
+    shows = [p[2] != "broll" for p in ps]
+    min_len = 3 / FPS
+    for i in range(len(ps) - 1):
+        if not (shows[i] or shows[i + 1]):
+            continue
+        b = ps[i][1]
+        reach = (qc.MIN_SHOT - 0.5) / FPS
+        lo = max(b - reach if shows[i] else b - 0.5 / FPS, ps[i][0] + min_len)
+        hi = min(b + reach if shows[i + 1] else b + 0.5 / FPS, ps[i + 1][1] - min_len)
+        jumps = find_jumps(face, lo, hi) if hi > lo else []
+        if jumps:
+            j = min(jumps, key=lambda t: abs(t - b))
+            ps[i][1] = ps[i + 1][0] = j
+            ps[i + 1][3] += j - b
+    out = []
+    for i, (a, z, kind, short_a) in enumerate(ps):
+        f_a, f_z = a, z
+        if kind != "broll":
+            if i == 0 and (jumps := find_jumps(face, a, min(a + JUMP_REACH, z - min_len))):
+                f_a = jumps[0]
+            if i == len(ps) - 1 and (jumps := find_jumps(face, max(z - JUMP_REACH, f_a + min_len), z)):
+                f_z = jumps[-1]
+        out.append((a, z, kind, short_a, f_a, f_z))
+    return out
 
 
 def _gap(before: Word, after: Word, loud: Loudness | None) -> tuple[float, float]:
@@ -540,6 +613,8 @@ def render_clip(project: Path, segments: list[Segment], scenes, out: Path, face_
                 short_broll: ShortBroll | None = None) -> list[dict]:
     """Renders the Short. Returns the layout pieces it used, for meta.json."""
     final, face = project / "final.mp4", project / "final-face.mp4"
+    if not face.is_file():   # no long-form B-roll: final.mp4 is already all face
+        face = final
     layout: list[dict] = []
     last_x = 0.5
     pieces: list[Piece] = []
@@ -560,6 +635,12 @@ def render_clip(project: Path, segments: list[Segment], scenes, out: Path, face_
             idx += 1
             return idx - 1
 
+        def grid(short_a: float, dur: float) -> tuple[float, float]:
+            """Seek into the per-Short B-roll (on the Short's own frame grid) so that the piece's output frame k
+            is B-roll frame k. Seeking between frames lets fps pick the neighbour: a blank frame from the next beat."""
+            k0 = round(short_a * FPS)
+            return max((k0 - 0.5) / FPS, 0.0), dur + 1.0 / FPS
+
         px, py, pw, ph = PIP_BOX
         for si, seg in enumerate(segments):
             if short_broll:
@@ -567,15 +648,22 @@ def render_clip(project: Path, segments: list[Segment], scenes, out: Path, face_
             else:
                 seg_pieces = [(a, z, "stacked" if b else "face", out_t + a - seg.start)
                               for a, z, b in split_by_layout(seg, scenes)]
-            for pi, (a, z, kind, short_a) in enumerate(seg_pieces):
+            for pi, (a, z, kind, short_a, f_a, f_z) in enumerate(align_to_jumps(seg_pieces, face)):
                 dur = z - a
                 tag = f"s{si}p{pi}"
+                # Exactly as many frames as this piece spans on the Short's frame grid. Letting each piece
+                # round on its own adds up to a frame per piece, so the picture drifts behind the voice and
+                # captions (0.15 s by the end of a 9-piece Short) and every cut lands after its audio cut.
+                n_frames = max(round((short_a + dur) * FPS) - round(short_a * FPS), 1)
+                fit = (f"setpts=PTS-STARTPTS,fps={FPS},tpad=stop_mode=clone:stop_duration=0.5,"
+                       f"trim=end_frame={n_frames},setpts=PTS-STARTPTS")
                 if kind == "broll":
                     box = None
                     pieces.append(Piece(short_a, short_a + dur, kind, None))
-                    layout.append({"start": round(a, 3), "end": round(z, 3), "layout": kind})
-                    b_in = add_input(short_broll.video, short_a, dur)
-                    filters.append(f"[{b_in}:v]scale={W}:{H},setsar=1,fps={FPS},setpts=PTS-STARTPTS[{tag}]")
+                    layout.append({"start": round(a, 3), "end": round(z, 3), "layout": kind,
+                                   "at": [round(short_a, 3), round(short_a + dur, 3)]})
+                    b_in = add_input(short_broll.video, *grid(short_a, dur))
+                    filters.append(f"[{b_in}:v]scale={W}:{H},setsar=1,{fit}[{tag}]")
                     vlabels.append(f"[{tag}]")
                     continue
                 box = detect_face(face, a, z, fallback_x=last_x)
@@ -583,11 +671,20 @@ def render_clip(project: Path, segments: list[Segment], scenes, out: Path, face_
                     box.cx = face_x
                 fx = last_x = box.cx
                 pieces.append(Piece(short_a, short_a + dur, kind, box))
-                layout.append({"start": round(a, 3), "end": round(z, 3), "layout": kind, **box.to_json()})
-                f_in = add_input(face, a, dur)
+                layout.append({"start": round(a, 3), "end": round(z, 3), "layout": kind,
+                               "at": [round(short_a, 3), round(short_a + dur, 3)], **box.to_json()})
+                if (f_a, f_z) != (a, z):
+                    vprint(f"   {a:.2f}-{z:.2f}: face {f_a:.2f}-{f_z:.2f}, on the jump cut in {face.name}")
+                # Half a frame early: a jump time is a frame's exact time, so this starts on that frame and
+                # stops on the one before it. fit's tpad holds the last frame to the end of the piece.
+                face_v = f"[{add_input(face, max(f_a - 0.5 / FPS, 0), f_z - f_a)}:v]"
+                hold = f_a - a
+                if hold > 0:
+                    filters.append(f"{face_v}setpts=PTS-STARTPTS,tpad=start_mode=clone:start_duration={hold:.3f}[{tag}h]")
+                    face_v = f"[{tag}h]"
                 if kind == "stacked":
                     if short_broll:
-                        b_in = add_input(short_broll.video, short_a, dur)
+                        b_in = add_input(short_broll.video, *grid(short_a, dur))
                         filters.append(f"[{b_in}:v]crop={W}:{H // 2}:0:0,setsar=1[{tag}t]")
                     else:
                         src, src_t, mask = broll.locate(a, z)
@@ -596,12 +693,12 @@ def render_clip(project: Path, segments: list[Segment], scenes, out: Path, face_
                         filters.append(
                             f"[{b_in}:v]{pre}scale={W}:-2,pad={W}:{H // 2}:(ow-iw)/2:(oh-ih)/2:color={bg},setsar=1[{tag}t]"
                         )
-                    filters.append(f"[{f_in}:v]{face_crop(round(SRC_H * W / (H // 2)), fx)},scale={W}:{H // 2},setsar=1[{tag}b]")
-                    filters.append(f"[{tag}t][{tag}b]vstack,fps={FPS},setpts=PTS-STARTPTS[{tag}]")
+                    filters.append(f"{face_v}{face_crop(round(SRC_H * W / (H // 2)), fx)},scale={W}:{H // 2},setsar=1[{tag}b]")
+                    filters.append(f"[{tag}t][{tag}b]vstack,{fit}[{tag}]")
                 else:
                     filters.append(
-                        f"[{f_in}:v]{face_crop(round(SRC_H * W / H), fx)},scale={W}:{H}:flags=lanczos,"
-                        f"setsar=1,fps={FPS},setpts=PTS-STARTPTS[{tag}]"
+                        f"{face_v}{face_crop(round(SRC_H * W / H), fx)},scale={W}:{H}:flags=lanczos,"
+                        f"setsar=1,{fit}[{tag}]"
                     )
                 vlabels.append(f"[{tag}]")
             a_in = add_input(final, seg.start, seg.duration)
@@ -618,7 +715,9 @@ def render_clip(project: Path, segments: list[Segment], scenes, out: Path, face_
                 words.append(CaptionWord(out_t + a - seg.start, out_t + z - seg.start, w.text))
             out_t += seg.duration
 
-        build_ass(words, pieces, tmpd / "c.ass", caption_style)
+        # On the frame grid, rounded down: the old line is gone by the new take's first frame.
+        cuts = [int(c * FPS + 1e-6) / FPS for c in itertools.accumulate(s.duration for s in segments)][:-1]
+        build_ass(words, pieces, tmpd / "c.ass", caption_style, cuts=cuts)
 
         filters.append(f"{''.join(vlabels)}concat=n={len(vlabels)}:v=1:a=0[vc]")
         if short_broll and short_broll.fx:
@@ -652,15 +751,11 @@ def probe_duration(path: Path) -> float:
     return float(out.stdout.strip())
 
 
-def sync_sheet(project: Path, plan: dict, dry_run: bool = False) -> None:
+def sync_sheet(project: Path, plan: dict) -> None:
     """Best effort: a sheet problem never stops a render."""
     from shorts.sheet import print_summary, sync_project
     try:
-        s = sync_project(project, plan, dry_run=dry_run)
-        if dry_run and not VERBOSE:   # print_summary lists every row in a dry run: one line is enough
-            print(f"📊 {project.name}: would add {s['added']}, update {s['updated']}, unchanged {s['unchanged']} (sheet)")
-        else:
-            print_summary(project, s, dry_run=dry_run)
+        print_summary(project, sync_project(project, plan), dry_run=False)
     except Exception as e:  # noqa: BLE001 - network, credentials, quota
         print(f"⚠️  Sheet not updated ({type(e).__name__}: {e}). Run `phantom shorts sync \"{project}\"` later.")
 
@@ -671,9 +766,8 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
     ``titles`` ({clip ID: title}, from the sheet) replace the plan's titles: a title edited in the
     sheet, or typed in for a dropped clip (the ranker writes none for those), is the one rendered.
     """
-    for name in ("final.mp4", "final-face.mp4"):
-        if not (project / name).is_file():
-            sys.exit(f"❌ {project / name} not found.")
+    if not (project / "final.mp4").is_file():
+        sys.exit(f"❌ {project / 'final.mp4'} not found.")
 
     words = load_words(project)
     sentences = split_sentences(words)
@@ -696,10 +790,10 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
             changed = True
     if changed or planned:
         plans.save_plan(project, plan)
-    if args.dry_run or planned or not only or VERBOSE:   # --only/--selected already know what they render
+    if args.plan_only or planned or not only or VERBOSE:   # --only/--selected already know what they render
         print_ranking(plan)
-    if (planned or args.dry_run) and not args.no_sheet:
-        sync_sheet(project, plan, dry_run=args.dry_run)
+    if (planned or args.plan_only) and not args.no_sheet:
+        sync_sheet(project, plan)
 
     if only and args.selected:   # a Selected row whose clip left the plan (after --replan)
         known = {c.get("id") for _, c in plans.all_clips(plan)}
@@ -714,7 +808,7 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
             chosen = plans.pick(plan, only)
         except ValueError as e:
             sys.exit(f"❌ {e}")
-    elif args.dry_run:
+    elif args.plan_only:
         chosen = plans.all_clips(plan)[:len(plan["clips"])]
     else:
         chosen = [(n, c) for n, c in plans.all_clips(plan) if n and c.get("verdict", "keep") == "keep"]
@@ -734,6 +828,7 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
 
     loud = Loudness(final)
     rendered = 0
+    flashed: list[str] = []
     for n, clip in chosen:
         try:
             segments = build_segments(clip, sentences, words, loud)
@@ -752,7 +847,7 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
             vprint(f"   {s.start:7.2f}-{s.end:7.2f}  {' '.join(w.text for w in s.words)[:90]}")
         if not MIN_LEN <= length <= MAX_LEN:
             print(f"⚠️  {clip['id']}: {length:.1f}s is outside {MIN_LEN:.0f}-{MAX_LEN:.0f}s")
-        if args.dry_run:
+        if args.plan_only:
             continue
 
         clip_dir = plans.clip_dir(project, clip)
@@ -788,12 +883,22 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
             "source_video_id": video_id,
             "status": "pending_review",
         }
+        # Independent check of the rendered file: a face shot a few frames long (shorts/qc.py).
+        flashes = qc.find_flashes(clip_dir / "short.mp4", qc._layout_times(meta))
+        meta["qc"] = {"flashes": flashes}
         (clip_dir / "meta.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False))
         plans.save_plan(project, plan)
         rendered += 1
-        print(f"✅ {clip['id']}  {clip_dir}  ({length:.0f}s)", flush=True)
+        if flashes:
+            flashed.append(clip["id"])
+            print(f"⚠️  {clip['id']}: FLASH in short.mp4 at {qc.describe(flashes)}. Check it before approving.",
+                  flush=True)
+        else:
+            print(f"✅ {clip['id']}  {clip_dir}  ({length:.0f}s)", flush=True)
     if rendered and not args.no_sheet:
         sync_sheet(project, plan)
+    if flashed:
+        print(f"⚠️  {len(flashed)} Short(s) with a flash: {', '.join(flashed)}. Re-check: phantom shorts check")
 
 
 def main() -> None:
@@ -814,7 +919,8 @@ def main() -> None:
     p.add_argument("--captions", choices=sorted(STYLES), default=DEFAULT_STYLE,
                    help=f"Caption look (default {DEFAULT_STYLE})")
     p.add_argument("--no-sheet", action="store_true", help="Don't read or update the 'Short Videos' sheet tab")
-    p.add_argument("--dry-run", action="store_true", help="Print the plan without rendering")
+    p.add_argument("--plan-only", action="store_true",
+                   help="Plan and rank the clips and sync them to the sheet, without rendering")
     p.add_argument("-v", "--verbose", action="store_true",
                    help="Show every step: LLM passes, hook and segments per clip, full ranking scores, sheet changes")
     p.add_argument("--profile", help="BrowserLLM profile")
