@@ -126,22 +126,6 @@ def get_sheets_service(
     return build("sheets", "v4", credentials=credentials)
 
 
-def get_sheet_tab_info(service, spreadsheet_id: str, sheet_name: str = DEFAULT_SHEET_NAME) -> Dict[str, Any]:
-    """Retrieve metadata about the spreadsheet and specific tab."""
-    metadata = service.spreadsheets().get(spreadsheetId=spreadsheet_id).execute()
-    sheets = metadata.get("sheets", [])
-    if not sheets:
-        raise ValueError(f"Spreadsheet {spreadsheet_id} contains no sheets.")
-
-    for s in sheets:
-        props = s.get("properties", {})
-        if props.get("title", "").lower() == sheet_name.lower():
-            return props
-
-    # Default to first sheet if specified sheet_name is not found
-    return sheets[0].get("properties", {})
-
-
 def parse_header_mapping(headers: List[str]) -> Dict[str, int]:
     """Maps standard field names to their column index in the sheet."""
     mapping = {

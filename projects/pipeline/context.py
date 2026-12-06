@@ -50,7 +50,6 @@ class Scripts:
 
     transcribe_cloud: str
     process_audio: Path
-    add_bgm: Path
     auto_create_metadata: str
     audio_review: str
     video_inspector: str
@@ -61,7 +60,6 @@ class Scripts:
         scripts = cls(
             transcribe_cloud="video_editing.transcribe_cloud",
             process_audio=REPO_ROOT / "audio_processing" / "process_audio.sh",
-            add_bgm=REPO_ROOT / "video_editing" / "add_bgm_to_video.sh",
             auto_create_metadata="metadata.auto_create_metadata",
             audio_review="review.audio_review",
             video_inspector="review.video_inspector",

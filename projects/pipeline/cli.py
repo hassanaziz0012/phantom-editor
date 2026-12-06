@@ -26,6 +26,16 @@ def get_main_input(args: argparse.Namespace) -> str | None:
     return args.video
 
 
+def _volume_percent(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"--volume must be a whole number from 0 to 100, got {text!r}") from None
+    if not 0 <= value <= 100:
+        raise argparse.ArgumentTypeError(f"--volume must be between 0 and 100 (a percentage of the music's level), got {value}")
+    return value
+
+
 def parse_cli_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Full video processing pipeline for a pre-composed recording (e.g. OBS): "
@@ -40,7 +50,7 @@ def parse_cli_args() -> argparse.Namespace:
                         help="BGM track file path or track name in BGM directory.")
     parser.add_argument("--title", "-t", default=None,
                         help="Optional custom title for the video project (default: project folder name).")
-    parser.add_argument("--volume", type=int, default=10, help="Volume percentage for BGM (1-100, default: 10).")
+    parser.add_argument("--volume", type=_volume_percent, default=10, help="Volume percentage for BGM (0-100, default: 10).")
     parser.add_argument("-y", "--yes", action="store_true", help="Skip confirmation prompt and proceed automatically.")
     parser.add_argument("-f", "--force", action="store_true",
                         help="Force re-execution of all pipeline steps, ignoring existing step files.")
@@ -149,13 +159,15 @@ def print_completion(ctx: PipelineContext, total: float) -> None:
     print_success(RULE)
 
 
-def finish_summary(ctx: PipelineContext, total: float) -> None:
-    """Fill in the end-of-run fields and write summary.md (also after a failure)."""
+def finish_summary(ctx: PipelineContext, total: float, ok: bool = False) -> None:
+    """Fill in the end-of-run fields and write summary.md (also after a failure).
+
+    ``ok`` is True only for a run that completed; intermediates are cleaned only then."""
     summary = ctx.summary
     summary.total_execution_time = total
     final = ctx.outputs.final
     summary.final_duration = get_video_info(final).duration if final.exists() else 0.0
-    if ctx.args.clean_intermediates and final.exists():
+    if ctx.args.clean_intermediates and ok and final.exists() and summary.encode_integrity_ok:
         clean_intermediates(ctx)
     summary.output_files = existing_output_names(ctx)
     path = write_summary(summary, REVIEW_STEP, REPETITION_STEP, ctx.video_dir)
@@ -183,8 +195,10 @@ def main() -> None:
     print_info("Starting video processing pipeline...")
     start = time.perf_counter()
     exit_code = 0
+    completed = False
     try:
         PipelineRunner(steps, ctx).run()
+        completed = True
         print_completion(ctx, time.perf_counter() - start)
     except PipelineError as e:
         print_error(f"[ERROR] {e}")
@@ -196,6 +210,6 @@ def main() -> None:
     finally:
         if ctx.colab is not None:
             ctx.colab.stop()
-        finish_summary(ctx, time.perf_counter() - start)
+        finish_summary(ctx, time.perf_counter() - start, ok=completed)
     if exit_code:
         sys.exit(exit_code)

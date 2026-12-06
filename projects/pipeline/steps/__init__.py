@@ -30,7 +30,7 @@ def build_steps(ctx: PipelineContext) -> list[Step]:
             1, "Transcription", "Transcribe Video (Groq Cloud)",
             "Transcribe via Groq cloud -> captions .srt",
             transcribe, outputs=lambda o: (o.srt_1word, o.srt),
-            background=True,
+            background=True, invalidates_downstream=False,
         ),
         Step(
             2, "Speech Extraction", "Speech Extraction (Silero VAD + Audio-Only Trim)",

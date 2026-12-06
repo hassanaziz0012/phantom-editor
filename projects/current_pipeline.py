@@ -11,16 +11,15 @@ Stages:
                          An .excalidraw presentation is optional (B-roll is generated).
   3. Added Thumbnail   - Thumbnail(s) designed, needs raw video recordings. The packaging comes before
                          the recording so the recording can be shaped to deliver on the thumbnail.
-  4. Recorded          - Raw footage present, needs Phantom processing (to-review.mp4).
-  5. Processed         - Phantom processing complete (to-review.mp4), needs manual review (final.mp4).
-  6. Reviewed          - Manual review complete (final.mp4), needs a complete metadata.json (every key in
+  4. Recorded          - Raw footage present, needs Phantom processing (final.mp4).
+  5. Reviewed          - Processing complete (final.mp4), needs a complete metadata.json (every key in
                          REQUIRED_METADATA_KEYS and a URL for every entry in "resources").
-  7. Ready to Schedule - final.mp4 + complete metadata.json + thumbnail(s), ready for release/upload.
-  8. Scheduled         - Ready to Schedule with a publishDate in metadata.json, needs YouTube upload
+  6. Ready to Schedule - final.mp4 + complete metadata.json + thumbnail(s), ready for release/upload.
+  7. Scheduled         - Ready to Schedule with a publishDate in metadata.json, needs YouTube upload
                          (`phantom publish yt` uploads it privately, set to go public on that date).
                          An unfinished project with a publishDate stays at its real stage.
-  9. Uploaded          - Video uploaded to YouTube (metadata.json has valid YT URL). Complete!
- 10. Needs Repackaging - 48h after publish, its first days' CTR was below the channel's 28-day CTR.
+  8. Uploaded          - Video uploaded to YouTube (metadata.json has valid YT URL). Complete!
+  9. Needs Repackaging - 48h after publish, its first days' CTR was below the channel's 28-day CTR.
                          Needs a new title & thumbnail; goes back to Uploaded once the title or
                          thumbnail on YouTube no longer matches metadata.json / the local thumbnails,
                          or once repackaging is skipped with `phantom meta skip-repackage`.
@@ -55,7 +54,19 @@ REPACKAGING_SKIPPED_KEY = "repackagingSkipped"
 
 VIDEO_EXTENSIONS = {".mp4", ".webm", ".mov", ".mkv", ".avi", ".m4v"}
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".svg"}
-GENERATED_PREFIXES = ("to-review", "final", "after-", "temp", "preview", "processed-audio")
+# File stems (lowercase) of the videos the pipeline and its tools write into a project folder, so
+# they aren't mistaken for raw recordings. Exact names only: a recording called "finale" or
+# "preview-take" is still raw.
+GENERATED_VIDEO_STEMS = frozenset({
+    "final",                 # projects/pipeline Step 4
+    "final-face",            # kept by broll_kit/render.sh: the face-only cut
+    "final.tmp",             # broll_kit/render.sh while it swaps final.mp4
+    "final.corrupt",         # a final.mp4 set aside by hand
+    "after-trim-silences",   # older pipelines' intermediates
+    "after-audio-processing",
+})
+# Post-upload flag, outside the 1-8 pipeline
+REPACKAGE_STAGE = 9
 OUTLINE_FILENAME = "outline.md"
 OUTLINE_SECTIONS = ("Hook", "Outline")
 # Marks where in the video to ask viewers to like & subscribe; must appear somewhere in outline.md.
@@ -76,7 +87,6 @@ class VideoProject:
     outline_missing_sections: List[str] = field(default_factory=list)
     outline_has_cta: bool = False
     raw_files: List[Path] = field(default_factory=list)
-    to_review_file: Optional[Path] = None
     final_file: Optional[Path] = None
     metadata_file: Optional[Path] = None
     metadata_missing_keys: List[str] = field(default_factory=list)
@@ -128,7 +138,6 @@ class VideoProject:
             "outline_missing_sections": self.outline_missing_sections,
             "outline_has_cta": self.outline_has_cta,
             "raw_files": [f.name for f in self.raw_files],
-            "to_review_file": self.to_review_file.name if self.to_review_file else None,
             "final_file": self.final_file.name if self.final_file else None,
             "has_metadata": self.has_metadata,
             "metadata_missing_keys": self.metadata_missing_keys,
@@ -214,11 +223,7 @@ def is_raw_video_file(file_path: Path) -> bool:
     """Check if a file is a raw recording video rather than an edited/generated file."""
     if file_path.suffix.lower() not in VIDEO_EXTENSIONS:
         return False
-    name_lower = file_path.stem.lower()
-    for prefix in GENERATED_PREFIXES:
-        if name_lower.startswith(prefix):
-            return False
-    return True
+    return file_path.stem.lower() not in GENERATED_VIDEO_STEMS
 
 
 def is_thumbnail_file(file_path: Path) -> bool:
@@ -330,7 +335,7 @@ def run_repackaging_checks(projects: List[VideoProject], quiet: bool = False) ->
     has changed from the metadata.json title and local thumbnails. Once one has, it's
     recorded under performanceCheck.repackaged and the project goes back to Uploaded.
     """
-    flagged = [p for p in projects if p.stage_num == 10]
+    flagged = [p for p in projects if p.stage_num == REPACKAGE_STAGE]
     if not flagged:
         return projects
 
@@ -389,8 +394,8 @@ def describe_repackaging(repackaged: dict) -> str:
 
 
 def stage_label(stage_num: int) -> str:
-    # Stage 10 is a post-upload flag, so it isn't shown as part of the 9-step pipeline.
-    return f"Stage {stage_num}/9" if stage_num <= 9 else f"Stage {stage_num}"
+    # Needs Repackaging is a post-upload flag, so it isn't shown as part of the 8-step pipeline.
+    return f"Stage {stage_num}/8" if stage_num <= 8 else f"Stage {stage_num}"
 
 
 def with_thumbnail_todo(project: VideoProject, next_step: str) -> str:
@@ -422,9 +427,7 @@ def analyze_project(project_dir: Path) -> VideoProject:
         ext_lower = item.suffix.lower()
 
         # Check output / milestone files
-        if stem_lower == "to-review" and ext_lower in VIDEO_EXTENSIONS:
-            project.to_review_file = item
-        elif stem_lower == "final" and ext_lower in VIDEO_EXTENSIONS:
+        if stem_lower == "final" and ext_lower in VIDEO_EXTENSIONS:
             project.final_file = item
         elif item.name.lower() == "metadata.json":
             project.metadata_file = item
@@ -470,7 +473,7 @@ def analyze_project(project_dir: Path) -> VideoProject:
     # Determine stage
     check = project.performance_check or {}
 
-    # Stage 10: Needs Repackaging (uploaded, the 48h performance check found its CTR below the
+    # Stage 9: Needs Repackaging (uploaded, the 48h performance check found its CTR below the
     # channel's 28-day CTR, its YouTube title & thumbnail still match the originals, and
     # repackaging wasn't skipped with `phantom meta skip-repackage`)
     if (
@@ -479,7 +482,7 @@ def analyze_project(project_dir: Path) -> VideoProject:
         and not check.get("repackaged")
         and not check.get(REPACKAGING_SKIPPED_KEY)
     ):
-        project.stage_num = 10
+        project.stage_num = REPACKAGE_STAGE
         project.stage_name = "Needs Repackaging"
         project.next_step = (
             f"Rework the title & thumbnail (or `phantom meta skip-repackage`): "
@@ -487,9 +490,9 @@ def analyze_project(project_dir: Path) -> VideoProject:
         )
         project.status_color = colors.RED
 
-    # Stage 9: Uploaded (metadata.json contains a valid YouTube URL)
+    # Stage 8: Uploaded (metadata.json contains a valid YouTube URL)
     elif project.yt_url:
-        project.stage_num = 9
+        project.stage_num = 8
         project.stage_name = "Uploaded"
         date_str = project.scheduled_date or project.uploaded_date
         if not date_str:
@@ -512,28 +515,28 @@ def analyze_project(project_dir: Path) -> VideoProject:
         project.next_step = f"Video uploaded to YouTube{date_info}! All pipeline stages complete! 🚀{check_info}"
         project.status_color = colors.GREEN
 
-    # Stage 8: Scheduled (ready to upload, with a publish date in metadata.json). An unfinished
+    # Stage 7: Scheduled (ready to upload, with a publish date in metadata.json). An unfinished
     # project with a publish date stays at its real stage, with the date added to its next step.
     elif is_ready and has_scheduled_date:
-        project.stage_num = 8
+        project.stage_num = 7
         project.stage_name = "Scheduled"
         project.next_step = with_title_todo(
             project, f"Upload video to YouTube (`phantom publish yt`); it goes public on {project.scheduled_date} 🚀"
         )
         project.status_color = colors.YELLOW
 
-    # Stage 7: Ready to Schedule (final.mp4 + metadata.json + thumbnail(s))
+    # Stage 6: Ready to Schedule (final.mp4 + metadata.json + thumbnail(s))
     elif is_ready:
-        project.stage_num = 7
+        project.stage_num = 6
         project.stage_name = "Ready to Schedule"
         project.next_step = with_title_todo(
             project, "Upload video to YouTube (`phantom publish yt`) or set publishDate in metadata.json"
         )
         project.status_color = colors.CYAN
 
-    # Stage 6: Reviewed (final.mp4 exists, missing a complete metadata.json or a thumbnail)
+    # Stage 5: Reviewed (final.mp4 exists, missing a complete metadata.json or a thumbnail)
     elif project.final_file:
-        project.stage_num = 6
+        project.stage_num = 5
         project.stage_name = "Reviewed"
         if project.has_metadata:
             project.next_step = with_title_todo(project, "Design and add thumbnail (e.g. thumbnail.png)")
@@ -541,19 +544,12 @@ def analyze_project(project_dir: Path) -> VideoProject:
             project.next_step = with_thumbnail_todo(project, metadata_todo(project))
         project.status_color = colors.PURPLE
 
-    # Stage 5: Processed (to-review.mp4 exists, final.mp4 does not)
-    elif project.to_review_file:
-        project.stage_num = 5
-        project.stage_name = "Processed"
-        project.next_step = with_thumbnail_todo(project, "Manually review to-review.mp4 and create final.mp4")
-        project.status_color = colors.YELLOW
-
-    # Stage 4: Recorded (raw video files present, no to-review.mp4)
+    # Stage 4: Recorded (raw video files present, no final.mp4)
     elif len(project.raw_files) > 0:
         project.stage_num = 4
         project.stage_name = "Recorded"
         project.next_step = with_thumbnail_todo(
-            project, "Process video using Phantom (`phantom process` or `process_video.py`)"
+            project, "Process video using Phantom (`phantom projects process`)"
         )
         project.status_color = colors.MAGENTA
 
@@ -590,7 +586,7 @@ def analyze_project(project_dir: Path) -> VideoProject:
         project.next_step = f"Script the video ({'; '.join(todo)})"
         project.status_color = colors.GRAY
 
-    if has_scheduled_date and project.stage_num <= 6:
+    if has_scheduled_date and project.stage_num <= 5:
         project.next_step += f" (scheduled to go public on {project.scheduled_date})"
 
     return project
@@ -609,9 +605,9 @@ def get_all_projects(projects_dir: Path) -> List[VideoProject]:
     return projects
 
 
-# Display order, most actionable first: in-progress stages (1-6), then videos to repackage,
+# Display order, most actionable first: in-progress stages (1-5), then videos to repackage,
 # then ready to schedule, scheduled, and finally uploaded videos that need nothing more.
-DISPLAY_ORDER = (1, 2, 3, 4, 5, 6, 10, 7, 8, 9)
+DISPLAY_ORDER = (1, 2, 3, 4, 5, 9, 6, 7, 8)
 
 
 def sort_by_actionability(projects: List[VideoProject]) -> List[VideoProject]:
@@ -621,7 +617,7 @@ def sort_by_actionability(projects: List[VideoProject]) -> List[VideoProject]:
 
 def render_stage_bar(proj: VideoProject) -> str:
     """Render a visual step pipeline indicator checking actual completion of each step."""
-    steps = ["New", "Script", "Thumb", "Rec", "Proc", "Rev", "Ready", "Sched", "Upload"]
+    steps = ["New", "Script", "Thumb", "Rec", "Rev", "Ready", "Sched", "Upload"]
     parts = []
     for idx, name in enumerate(steps, 1):
         if idx == proj.stage_num:
@@ -634,7 +630,6 @@ def render_stage_bar(proj: VideoProject) -> str:
                     or len(proj.script_files) > 0
                     or proj.outline_file is not None
                     or len(proj.raw_files) > 0
-                    or proj.to_review_file is not None
                     or proj.final_file is not None
                 )
             elif idx == 2:
@@ -646,30 +641,27 @@ def render_stage_bar(proj: VideoProject) -> str:
                 is_complete = (
                     proj.stage_num > 4
                     or len(proj.raw_files) > 0
-                    or proj.to_review_file is not None
                     or proj.final_file is not None
                 )
             elif idx == 5:
-                is_complete = proj.stage_num > 5 or proj.to_review_file is not None or proj.final_file is not None
+                is_complete = proj.stage_num > 5 or (proj.final_file is not None and proj.has_metadata)
             elif idx == 6:
-                is_complete = proj.stage_num > 6 or (proj.final_file is not None and proj.has_metadata)
-            elif idx == 7:
-                is_complete = proj.stage_num > 7 or (
+                is_complete = proj.stage_num > 6 or (
                     proj.final_file is not None
                     and proj.has_metadata
                     and bool(proj.thumbnail_files)
                 )
+            elif idx == 7:
+                is_complete = proj.stage_num > 7 or bool(proj.yt_url) or bool(proj.uploaded_date)
             elif idx == 8:
-                is_complete = proj.stage_num > 8 or bool(proj.yt_url) or bool(proj.uploaded_date)
-            elif idx == 9:
-                is_complete = proj.stage_num == 9 or bool(proj.yt_url)
+                is_complete = proj.stage_num == 8 or bool(proj.yt_url)
 
             if is_complete:
                 parts.append(f"{colors.GREEN}✓{idx}{colors.RESET}")
             else:
                 parts.append(f"{colors.GRAY}{idx}:{name}{colors.RESET}")
-    if proj.stage_num == 10:
-        parts.append(f"{colors.BOLD}{colors.RED}[10:Repack]{colors.RESET}")
+    if proj.stage_num == REPACKAGE_STAGE:
+        parts.append(f"{colors.BOLD}{colors.RED}[{REPACKAGE_STAGE}:Repack]{colors.RESET}")
     return " ➔ ".join(parts)
 
 
@@ -685,7 +677,7 @@ def print_terminal_summary(projects: List[VideoProject], projects_dir: Path, ver
         print(f"{colors.YELLOW}No project folders found in {projects_dir}{colors.RESET}\n")
         return
 
-    stage_counts = {i: 0 for i in range(1, 11)}
+    stage_counts = {i: 0 for i in range(1, 10)}
 
     for idx, proj in enumerate(projects, 1):
         stage_counts[proj.stage_num] += 1
@@ -712,7 +704,6 @@ def print_terminal_summary(projects: List[VideoProject], projects_dir: Path, ver
             outline_status = f"{colors.GRAY}✗ {OUTLINE_FILENAME}{colors.RESET}"
 
         raw_info = f"{len(proj.raw_files)} raw file(s)" if proj.raw_files else "No raw files"
-        to_rev_status = f"{colors.GREEN}✓ {proj.to_review_file.name}{colors.RESET}" if proj.to_review_file else f"{colors.GRAY}✗ to-review.mp4{colors.RESET}"
         final_status = f"{colors.GREEN}✓ {proj.final_file.name}{colors.RESET}" if proj.final_file else f"{colors.GRAY}✗ final.mp4{colors.RESET}"
         
         if proj.metadata_error:
@@ -742,7 +733,7 @@ def print_terminal_summary(projects: List[VideoProject], projects_dir: Path, ver
         else:
             thumb_status = f"{colors.GRAY}✗ thumbnail{colors.RESET}"
 
-        file_statuses += [outline_status, raw_info, to_rev_status, final_status, meta_status, thumb_status]
+        file_statuses += [outline_status, raw_info, final_status, meta_status, thumb_status]
         print(f"   Files: {' | '.join(f'[{s}]' for s in file_statuses)}")
 
         if verbose and (proj.script_files or proj.raw_files or proj.thumbnail_files or proj.title):
@@ -767,21 +758,20 @@ def print_terminal_summary(projects: List[VideoProject], projects_dir: Path, ver
         f"{colors.BLUE}Scripted: {stage_counts[2]}{colors.RESET} | "
         f"{colors.ORANGE}Thumbnail: {stage_counts[3]}{colors.RESET} | "
         f"{colors.MAGENTA}Recorded: {stage_counts[4]}{colors.RESET} | "
-        f"{colors.YELLOW}Processed: {stage_counts[5]}{colors.RESET} | "
-        f"{colors.PURPLE}Reviewed: {stage_counts[6]}{colors.RESET} | "
-        f"{colors.CYAN}Ready: {stage_counts[7]}{colors.RESET} | "
-        f"{colors.YELLOW}Scheduled: {stage_counts[8]}{colors.RESET} | "
-        f"{colors.GREEN}Uploaded: {stage_counts[9]}{colors.RESET} | "
-        f"{colors.RED}Repackage: {stage_counts[10]}{colors.RESET}"
+        f"{colors.PURPLE}Reviewed: {stage_counts[5]}{colors.RESET} | "
+        f"{colors.CYAN}Ready: {stage_counts[6]}{colors.RESET} | "
+        f"{colors.YELLOW}Scheduled: {stage_counts[7]}{colors.RESET} | "
+        f"{colors.GREEN}Uploaded: {stage_counts[8]}{colors.RESET} | "
+        f"{colors.RED}Repackage: {stage_counts[9]}{colors.RESET}"
     )
     print(stat_line)
 
-    # Everything but Uploaded (9) still needs something from you
-    action_needed = len(projects) - stage_counts[9]
-    ready_to_sched = stage_counts[7]
-    scheduled_cnt = stage_counts[8]
-    uploaded_cnt = stage_counts[9]
-    repackage_cnt = stage_counts[10]
+    # Everything but Uploaded (8) still needs something from you
+    action_needed = len(projects) - stage_counts[8]
+    ready_to_sched = stage_counts[6]
+    scheduled_cnt = stage_counts[7]
+    uploaded_cnt = stage_counts[8]
+    repackage_cnt = stage_counts[9]
     
     if action_needed > 0:
         print(f"\n {colors.YELLOW}⚡ Action Required: {action_needed} video(s) in progress / awaiting next steps{colors.RESET}")
@@ -829,17 +819,17 @@ def main():
     parser.add_argument(
         "--pending",
         action="store_true",
-        help="Display in-progress stages (Stages 3-6: Added Thumbnail through Reviewed).",
+        help="Display in-progress stages (Stages 3-5: Added Thumbnail through Reviewed).",
     )
     parser.add_argument(
         "--finished",
         action="store_true",
-        help="Display ready to schedule, scheduled, uploaded, or needs-repackaging projects (Stages 7-10).",
+        help="Display ready to schedule, scheduled, uploaded, or needs-repackaging projects (Stages 6-9).",
     )
     parser.add_argument(
         "--repackage",
         action="store_true",
-        help="Display only projects that need repackaging (Stage 10).",
+        help="Display only projects that need repackaging (Stage 9).",
     )
     parser.add_argument(
         "--json",
@@ -881,11 +871,11 @@ def main():
     if args.scripted:
         filter_stages.add(2)
     if args.pending:
-        filter_stages.update([3, 4, 5, 6])
+        filter_stages.update([3, 4, 5])
     if args.finished:
-        filter_stages.update([7, 8, 9, 10])
+        filter_stages.update([6, 7, 8, 9])
     if args.repackage:
-        filter_stages.add(10)
+        filter_stages.add(REPACKAGE_STAGE)
 
     if filter_stages:
         projects = [p for p in all_projects if p.stage_num in filter_stages]

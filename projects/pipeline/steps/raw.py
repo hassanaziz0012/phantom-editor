@@ -20,6 +20,7 @@ the VM (see colab.py and remote/relight.py); the cut, audio mix, BGM and inline
 QC are the same.
 """
 
+import hashlib
 from pathlib import Path
 
 from video_editing.utils import VideoQCCollector, print_info, print_warning, run_ffmpeg_with_progress
@@ -75,13 +76,37 @@ def _select_expr(intervals: list[tuple[float, float]]) -> str:
     return get_silence_trim_expressions([(s - half, e - half) for s, e in intervals])[0]
 
 
+def _cuts_hash(cuts: list[tuple[float, float]]) -> str:
+    """Hash of the merged cut ranges; no cuts.txt hashes the same as an empty one."""
+    return hashlib.sha1(repr([(round(s, 3), round(e, 3)) for s, e in cuts]).encode()).hexdigest()
+
+
+def _cuts_hash_file(ctx: PipelineContext) -> Path:
+    return ctx.outputs.step2.with_name(f"{ctx.outputs.step2.stem}.cuts-hash")
+
+
 def extract_speech_skip_reason(ctx: PipelineContext, force: bool) -> str | None:
-    """Skip Step 2 when raw-audio.wav exists and cuts.txt has not changed since."""
+    """Skip Step 2 when raw-audio.wav exists and the cuts it was made with are unchanged.
+
+    The applied cuts are hashed next to raw-audio.wav, so editing or deleting
+    cuts.txt re-runs the step. A raw-audio.wav from before the hash existed
+    falls back to the cuts.txt mtime check, then is adopted with today's hash.
+    """
     output = ctx.outputs.step2
     if force or not is_valid_file(output):
         return None
-    if ctx.cuts_file is not None and ctx.cuts_file.stat().st_mtime > output.stat().st_mtime:
-        return None
+    hash_file = _cuts_hash_file(ctx)
+    current = _cuts_hash(ctx.cuts)
+    if hash_file.is_file():
+        if hash_file.read_text().strip() != current:
+            return None
+    else:
+        if ctx.cuts_file is not None and ctx.cuts_file.stat().st_mtime > output.stat().st_mtime:
+            return None
+        try:
+            hash_file.write_text(current)
+        except OSError:
+            pass
     return f"already complete -> {output.name}"
 
 
@@ -119,6 +144,7 @@ def extract_speech(ctx: PipelineContext) -> None:
 
     run_ffmpeg_with_progress(cmd, duration, "Speech Audio Extraction")
     require_output(output)
+    _cuts_hash_file(ctx).write_text(_cuts_hash(ctx.cuts))
 
 
 def _drop_stale_face_copy(ctx: PipelineContext) -> None:
@@ -196,12 +222,14 @@ def encode_final(ctx: PipelineContext) -> None:
 
     if bgm_file is not None:
         # Loop the BGM for the whole video; amix duration=first stops it at the
-        # end of the speech. Both tracks go stereo first so the mono voice
+        # end of the speech (normalize=0 keeps the voice at its level; the limiter
+        # guards the sum). Both tracks go stereo first so the mono voice
         # does not collapse the music's stereo image.
         audio_filter = (
             ";[1:a]aresample=48000,aformat=channel_layouts=stereo[main_a];"
             f"[2:a]aresample=48000,volume={ctx.args.volume}/100,aformat=channel_layouts=stereo[music];"
-            "[main_a][music]amix=inputs=2:duration=first:dropout_transition=0[out_a]"
+            "[main_a][music]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
+            "alimiter=limit=0.95[out_a]"
         )
         audio_map = "[out_a]"
         channels = "2"
