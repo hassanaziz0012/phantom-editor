@@ -107,7 +107,10 @@ def get_authenticated_service():
             )
             creds = flow.run_local_server(port=0)
 
-        with open(TOKEN_FILE, "w") as f:
+        # The token grants upload access to the channel, so keep it owner-only (0600)
+        fd = os.open(TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.chmod(TOKEN_FILE, 0o600)
+        with os.fdopen(fd, "w") as f:
             f.write(creds.to_json())
 
     return build(YOUTUBE_API_SERVICE, YOUTUBE_API_VERSION, credentials=creds)
@@ -456,7 +459,8 @@ def upload_video(
 
     print(f"\n📤 Uploading: {video_path.name}")
     with tqdm(total=file_size, unit="B", unit_scale=True, unit_divisor=1024,
-              desc="Progress", ncols=80) as pbar:
+              desc="Progress", ncols=80,
+              disable=not sys.stderr.isatty()) as pbar:
         while response is None:
             status, response = next_chunk_with_retry(request)
             if status:

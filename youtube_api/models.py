@@ -42,27 +42,6 @@ class Video:
         )
 
 
-@dataclass
-class VideoSeed:
-    """Represents a target seed video used for calculating recommendations."""
-
-    title:            str
-    description:      str
-    tags:             list[str]
-    category_id:      Optional[str] = None
-    duration_seconds: Optional[int] = None
-    video_id:         Optional[str] = None
-
-
-@dataclass
-class RankedVideo:
-    """Represents a candidate video and its calculated similarity score details."""
-
-    video:   Video
-    score:   float
-    reasons: dict[str, float]
-
-
 # Re-export VideoMetadata for convenience
-from metadata.read_metadata import VideoMetadata  # noqa: E402
+from metadata.read_metadata import VideoMetadata  # noqa: E402, F401
 

@@ -322,7 +322,8 @@ def fetch_channel_videos(
         except ValueError:
             rel_path = cache_file.name
         _log(f"      Saved {len(all_videos)} videos to cache: {rel_path}")
-        if new_videos or refreshed_videos or fresh or not fetched_at_file.exists():
+        # Only stamp it when every video's stats are current: new uploads alone don't refresh the cached ones
+        if refreshed_videos or fresh or not cached_videos or not fetched_at_file.exists():
             fetched_at_file.write_text(datetime.now(timezone.utc).isoformat(), encoding="utf-8")
     except Exception as e:
         _log(f"      Warning: Failed to save cache to {cache_file.name} ({e})")

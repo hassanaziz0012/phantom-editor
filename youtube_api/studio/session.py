@@ -14,6 +14,7 @@ automatically (starting it headless if it isn't running) and the call is retried
 
 import asyncio
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -161,6 +162,8 @@ class Studio:
     def __init__(self, auto_login: bool = True):
         self.auto_login = auto_login
         self._lock = threading.Lock()   # call() is safe from several threads at once
+        self._login_lock = threading.Lock()   # one re-login at a time; the rest reuse its session
+        self._login_count = 0
         self.session = _load()
         if not self.session.get("cookies"):
             if not auto_login:
@@ -202,13 +205,18 @@ class Studio:
         }
 
     def _with_relogin(self, fn):
+        logins_before = self._login_count
         try:
             return fn()
         except StudioAuthError:
             if not self.auto_login:
                 raise
-            with self._lock:
-                self.session = login()
+            with self._login_lock:
+                if self._login_count == logins_before:   # nobody re-logged in while this call was failing
+                    session = login()
+                    with self._lock:
+                        self.session = session
+                    self._login_count += 1
             return fn()
 
     def _post(self, path: str, body: dict) -> dict:
@@ -234,7 +242,7 @@ class Studio:
                 except (ValueError, KeyError, TypeError):
                     message = text[:300]
                 raise StudioError(f"{path}: HTTP {e.code}: {message}") from e
-            except urllib.error.URLError as e:
+            except (OSError, http.client.HTTPException) as e:   # URLError, RemoteDisconnected, TimeoutError, ...
                 if attempt < 2:
                     time.sleep(2 * (attempt + 1))
                     continue

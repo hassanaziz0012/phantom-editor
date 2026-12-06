@@ -11,6 +11,7 @@ into seconds and get a _sec suffix. Percentages are 0-100 (CTR 4.2 means 4.2%).
 """
 
 import re
+import sys
 from datetime import date, datetime, timedelta
 from typing import Optional
 
@@ -237,7 +238,10 @@ def query(
         table = response["results"][0]["value"]["resultTable"]
     except (KeyError, IndexError) as e:
         raise StudioError(f"unexpected join response: {str(response)[:300]}") from e
-    return parse_table(table)
+    rows = parse_table(table)
+    if dimensions and len(rows) >= MAX_ROWS and (limit is None or limit >= MAX_ROWS):
+        print(f"warning: Studio returned {MAX_ROWS} rows, its cap, so this {'/'.join(dimensions)} query is probably truncated.", file=sys.stderr)
+    return rows
 
 
 def report(studio: Studio, name: str, *, period: Optional[str] = None, **kwargs) -> list[dict]:

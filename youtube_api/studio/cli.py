@@ -259,7 +259,7 @@ def cmd_dump(args):
     def save(name, fn):
         try:
             data = fn()
-        except StudioError as e:
+        except Exception as e:   # one failed request must not abort the whole dump
             errors[name] = str(e)
             print(f"  {name}: FAILED ({e})", file=sys.stderr)
             return None

@@ -7,11 +7,9 @@ terminal color validation, text tokenization/similarity, and algorithm scoring.
 
 import http.client
 import json
-import math
 import os
 import re
 import sys
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Optional
 
@@ -210,32 +208,3 @@ def ask_youtube_is_short(video_id: str) -> Optional[bool]:
     if 300 <= status < 400:
         return False
     return None
-
-
-def duration_similarity(left_seconds: Optional[int], right_seconds: Optional[int]) -> float:
-    """Compute the ratio between the shorter and longer duration (0.0 to 1.0)."""
-    if not left_seconds or not right_seconds:
-        return 0.0
-
-    ratio = min(left_seconds, right_seconds) / max(left_seconds, right_seconds)
-    return max(0.0, min(1.0, ratio))
-
-
-def recency_score(published_at: datetime) -> float:
-    """
-    Calculate a recency score boost between 0.0 and 1.0.
-    Favors recent videos using a logarithmic decay curve.
-    """
-    now = datetime.now(UTC)
-    age_days = max(0.0, (now - published_at.astimezone(UTC)).days)
-    return 1.0 / (1.0 + math.log10(age_days + 10.0))
-
-
-def popularity_score(view_count: Optional[int]) -> float:
-    """
-    Calculate a popularity score boost between 0.0 and 1.0.
-    Uses a logarithmic scale that approaches 1.0 at 10 million views.
-    """
-    if not view_count or view_count <= 0:
-        return 0.0
-    return min(1.0, math.log10(view_count + 1) / 7.0)
