@@ -34,6 +34,9 @@ phantom meta resources [<project_path>] [arguments]
 
 # Interactively create metadata manually
 phantom meta manual <video_path>
+
+# Pick 2-3 related videos from your channel for metadata.json "recommendations"
+phantom meta recommend [<project_path>] [--top-n <int>] [--dry-run] [--json]
 ```
 
 ---
@@ -112,6 +115,15 @@ Interactively prompts for and creates a `metadata.json` file used when uploading
 Parses, discovers, and reads `metadata.json` files for YouTube projects into typed `VideoMetadata` objects with dictionary fallback compatibility and auto-saving support.
 
 * **CLI Command**: `phantom meta read [<project_or_video_path>] [--json]`
+
+---
+
+### [recommend.py](../metadata/recommendations/recommend.py)
+Recommends 2-3 videos from your channel (topically related, prerequisites or follow-ups) to link in the video's metadata. It embeds the video's title and description with Google's `gemini-embedding-2`, shortlists the most similar channel videos by cosine similarity against the embeddings built by `prepare-recommendations`, then has Claude (via BrowserLLM, prompt `agentic/prompts/recommend_videos.md`) pick and rank the best with a short reason each. The result (rank, video ID, title, URL, reason) is saved under `recommendations` in `metadata.json`.
+
+* **CLI Command**: `phantom meta recommend [<target>] [--metadata <path>] [--top-n <int>] [--dry-run] [--json] [--profile <name>]`
+* **Options**: `target` is a project folder, video file or `metadata.json` (default: the current folder). `--metadata`, `-m` points at a `metadata.json` directly. `--top-n` is the number of candidates shortlisted for Claude (default: 15). `--dry-run` shows the recommendations without writing `metadata.json`. `--json` prints only the recommendations as JSON. `--profile` picks the BrowserLLM browser profile.
+* **Needs**: run `phantom meta prepare-recommendations` first so the channel's embeddings exist.
 
 ---
 

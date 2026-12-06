@@ -6,7 +6,7 @@ This directory contains automation scripts to publish notes with text, images, a
 
 Follows the persistent Chrome CDP standard:
 - Attaches to Google Chrome via CDP on port `9222`.
-- Shares the central browser profile (`~/Desktop/browser-profiles/cdp`), keeping sessions and cookies intact.
+- Shares the central browser profile (`~/Desktop/browser-profiles/p9222`), keeping sessions and cookies intact.
 - Uses role and accessibility-based selectors for reliability.
 - Injects stealth scripts to mask automation flags and grants clipboard permissions to retrieve direct post URLs.
 

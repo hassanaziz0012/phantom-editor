@@ -44,8 +44,8 @@ nav:
   - Audio Processing: audio-processing.md
   - Video Editing: video-editing.md
   - Shorts: shorts.md
-  - Filmora Automation: filmora-automation.md
   - Video Quality Review: review.md
+  - Video Ideas: ideas.md
   - Platform Integrations:
     - YouTube API: youtube-api.md
     - YouTube Studio: studio.md
@@ -54,3 +54,4 @@ nav:
     - Substack: substack.md
     - DEV Community: devto.md
     - Reddit: reddit.md
+    - Skool: skool.md

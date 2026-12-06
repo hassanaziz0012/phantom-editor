@@ -27,7 +27,7 @@ Transcribes audio from a video with Groq Cloud's Whisper API (via `transcribe_cl
   - `-c CAPTIONS`, `--captions CAPTIONS`: Path to an existing SRT captions file to use instead of generating them. Cannot be specified in directory mode.
   - `--uppercase` / `--no-uppercase`: Convert captions to uppercase (default: `False`, but `True` in `shorts` preset).
   - `-f FONT_SIZE`, `--font-size FONT_SIZE`: Font size for the burned captions (default: `16`).
-  - `--preview`: Only process the first 5 seconds of the video for a fast preview test.
+  - `--preview`: Only process the first 5 seconds of the video for a fast preview test. The output is `<stem>_preview_captioned.mp4`, and a throwaway `<stem>_preview.srt` is removed afterwards, so a real `<stem>.srt` is never touched.
   - `-b BOTTOM_MARGIN`, `--bottom-margin BOTTOM_MARGIN`: Bottom margin for the burned captions in pixels (default: `10`).
   - `--width WIDTH`: Maximum line width in characters for text wrapping (default: `20`).
   - `--font`, `--font-name FONT_NAME`: Font family name to use for the captions (default: `Google Sans`).
@@ -42,8 +42,10 @@ Downscales a video to 1080p resolution using FFmpeg with bicubic scaling.
 * **Usage/Arguments**:
   - `video_path`: Path to the input video file.
   - `-o`, `--output`: Path to save the downscaled output video (default: `<input_basename>-1080.<ext>` in the input file's directory).
+  - `--crf`: Constant Rate Factor for video quality; lower means higher quality (default: `20`).
+  - `--preset`: FFmpeg H.264 encoding preset, e.g. `slower`, `slow`, `medium`, `fast`, `veryfast` (default: `veryfast`).
 * **Key Features**:
-  - Uses FFmpeg's `scale=1920:1080:flags=bicubic` filter along with `libx264` (`-preset veryfast`, `-crf 20`) and copies audio without re-encoding (`-c:a copy`).
+  - Uses FFmpeg's `scale=1920:1080:flags=bicubic` filter along with `libx264` (by default `-preset veryfast`, `-crf 20`) and copies audio without re-encoding (`-c:a copy`).
 
 ### [transcribe_cloud.py](../video_editing/transcribe_cloud.py)
 Transcribes audio from a video using Groq Cloud's Whisper API and outputs a standardized subtitle `.srt` file.
@@ -55,8 +57,9 @@ Transcribes audio from a video using Groq Cloud's Whisper API and outputs a stan
   - `--uppercase` / `--no-uppercase`: Convert captions to uppercase (default: `False`).
   - `--preview`: Only process the first 5 seconds of the video for a fast preview test.
   - `--output`, `-o`: Path to save the generated subtitles `.srt` file (default: same folder and basename as input video file with `.srt` extension).
+  - `--threads`, `-t`: Number of parallel transcription requests to Groq (default: `4`).
 * **Key Features**:
-  - Automatically handles the 25 MB file size limit of Groq Cloud by compressing audio or segmenting/chunking it into 10-minute blocks using `ffmpeg`.
+  - Automatically handles the 25 MB file size limit of Groq Cloud by compressing audio, or splitting it into chunks of about 300 s (5 minutes) using `ffmpeg`. Cuts are placed at silences, so no word is split at a seam.
   - Runs transcription in the cloud for near-instant speeds compared to local execution.
   - Processes word-level timestamps returned from Groq's top-level `"words"` response array and always saves a companion 1-word-per-timestamp subtitle file named `{output_file}-1word.srt` in the same directory.
 
@@ -90,12 +93,14 @@ Generates YouTube chapters and video topics with start timestamps from a phrase-
   - Updates the `"timestamps"` array directly in the project's existing `metadata.json`.
 
 ### [utils.py](../video_editing/utils.py)
-A shared utility module containing helper functions for subtitle/SRT parsing, timestamp formatting, slug generation, and Google Docs retrieval:
+A shared utility module with helpers used by the other video scripts:
 
-- `parse_srt(srt_path)`: Parses an SRT subtitle file into a list of `(start_seconds, end_seconds, text)` tuples.
-- `parse_srt_to_text(srt_path)`: Parses an SRT subtitle file into clean continuous plain text.
-- `parse_srt_to_timestamped_transcript(srt_path)`: Parses an SRT subtitle file into a formatted transcript with `[MM:SS]` or `[HH:MM:SS]` cues.
-- `format_srt_time(seconds)`: Converts float seconds to `HH:MM:SS,mmm` string format.
-- `parse_timestamp(val)`: Parses float seconds or `HH:MM:SS,mmm` strings into float seconds.
+- `get_video_info(video_path)`: Probes a video with `ffprobe` and returns a `VideoInfo` (path, duration, width, height, fps, whether it has audio).
+- `resolve_output_path(input_path, output_arg, default_suffix)`: Picks the output path (`<stem><suffix>.mp4` by default) and swaps a `.webm` output for `.mp4`.
+- `create_preview_clip(video_path, duration)`: Cuts the first few seconds into a temporary MP4 for `--preview` runs.
+- `format_srt_time(seconds)`: Converts float seconds to an `HH:MM:SS,mmm` string.
+- `run_ffmpeg_with_progress(cmd, total_duration, ...)`: Runs `ffmpeg` with a progress bar.
+- `VideoQCCollector`: Collects black-screen and freeze-frame glitches from `ffmpeg` output while an encode runs.
+- `print_info`, `print_success`, `print_warning`, `print_error`: Coloured console output.
 
-
+SRT parsing (`parse_srt` and friends) lives in `shared/srt.py`.

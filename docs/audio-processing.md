@@ -1,11 +1,11 @@
 # Audio Processing Scripts
 
-This directory contains utility scripts for extracting, cleaning, and normalizing audio streams from video projects.
+This directory contains utility scripts for extracting and cleaning audio streams from video projects.
 
 ## Scripts
 
 ### [extract_wav_from_mp4.sh](../audio_processing/extract_wav_from_mp4.sh)
-Extracts audio from an MP4 video file to a 16-bit, 48 kHz stereo WAV file using FFmpeg.
+Extracts audio from an MP4 video file to a 16-bit, 48 kHz mono WAV file using FFmpeg.
 
 * **Usage**: `./extract_wav_from_mp4.sh <input.mp4> [--output-file <output.wav>]`
 * **Default Output**: `<input_name>.wav`
@@ -16,26 +16,21 @@ Applies noise reduction to a WAV file using `deep-filter`.
 * **Usage**: `./noise_reduction.sh <input.wav> [--output-file <output.wav> | -o <output.wav>] [-h | --help]`
 * **Default Output**: `<input_name>_filtered.wav`
 
-### [normalize_audio.sh](../audio_processing/normalize_audio.sh)
-Normalizes audio loudness to standard targets using FFmpeg's `loudnorm` filter (integrated: -16 LUFS, true peak: -1.5 dBTP, LRA: 11).
-
-* **Usage**: `./normalize_audio.sh <input.wav> [--output-file <output.wav> | -o <output.wav>] [-h | --help]`
-* **Default Output**: `<input_name>_normalized.wav`
-
 ### [process_audio.sh](../audio_processing/process_audio.sh)
-Runs the entire audio processing pipeline (extraction, noise filtering, normalization, and track replacement) for video projects.
+Runs the entire audio processing pipeline (extraction, noise filtering, loudness normalization, and track replacement) for video projects.
 
 * **CLI Command**: `phantom edit process-audio [-R|--recursive] <path>`
 * **Usage**: 
   - **Single file mode**: `./process_audio.sh <path_to_mp4>`
-    - *Workflow*: Creates a `temp/` folder inside the input file's directory, extracts/processes audio, saves final WAV to `processed-audio.wav`, and saves the combined MP4 to `after-audio-processing.mp4` within that directory.
+    - *Workflow*: Creates a hidden, uniquely named `.process-audio.*` folder next to the input file for intermediates (removed when done), saves the final WAV to `processed-audio.wav`, and saves the combined MP4 to `after-audio-processing.mp4` in the input file's directory.
+    - **Pipeline mode**: `./process_audio.sh --pipeline-mode --output-file <out.wav> <path_to_mp4>` writes only the processed WAV to `<out.wav>`, with no video remux. `--output-file` is required with `--pipeline-mode`. `phantom projects process` always calls it this way.
   - **Recursive mode**: `./process_audio.sh -R|--recursive <folder_path>`
     - Processes all video files inside the specified folder.
-    - Uses system temp directory (`mktemp -d`) for intermediate files.
-    - Saves final video results into a sibling directory named `audio-processed/` relative to the input folder, preserving original subdirectory structures. Does not require the `yt-projects/` folder structure.
+    - Uses a hidden `.process-audio.*` folder next to each input file for intermediates (removed afterwards).
+    - Saves final video results into a sibling directory named `audio-processed/` relative to the input folder, preserving original subdirectory structures. With `--pipeline-mode` it saves only the processed audio, as `<name>.wav`. Does not require the `yt-projects/` folder structure.
 * **Pipeline steps**:
   1. Extracts raw WAV audio.
   2. Runs noise reduction via `deep-filter`.
-  3. Runs normalization via FFmpeg.
+  3. Runs loudness normalization via FFmpeg's `loudnorm` filter (integrated -16 LUFS, true peak -1.5 dBTP, LRA 11).
   4. Combines the processed audio track back into the video using `ffmpeg` with copy on the video stream.
 

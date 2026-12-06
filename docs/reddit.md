@@ -8,7 +8,7 @@ Automation tools for scraping Reddit posts and subreddit feeds via Playwright an
 
 All Reddit scraping workflows attach to a persistent native Google Chrome instance via CDP:
 * **CDP Port**: `9222` (default).
-* **Browser Profile**: `~/Desktop/browser-profiles/cdp` (preserves active sessions, logins, and cookies).
+* **Browser Profile**: `~/Desktop/browser-profiles/p9222`, or `PHANTOM_CDP_PROFILE` if set (preserves active sessions, logins, and cookies).
 * **Anti-Bot Stealth**: Injects stealth scripts to mask `navigator.webdriver`, authenticates `window.chrome`, and strips automation signatures.
 * **CLI Wrapper**: Main subcommands are integrated directly into the `phantom research reddit` CLI.
 
@@ -177,3 +177,26 @@ Scrapes a Reddit post via `scrape_reddit_post.py` and runs sentiment and communi
   - **Verdict & Summary**: Synthesized analysis of upvotes, views, and comment sentiment.
   - **Key Comment Themes**: Recurring talking points, feedback, and humor.
   - **Positive & Critical Points**: Specific arguments, praise, counterarguments, and skepticism.
+
+---
+
+### 6. [serve.py](../reddit/serve.py)
+
+A long-running scrape server for callers that make many requests. `post` and `sub` each start a new uv -> Python -> Playwright chain and a new Chrome tab per call, and that startup costs more CPU than the scrape. The server starts once, keeps one tab open on reddit.com, and reads each post's or feed's `.json` with `fetch()` inside that tab, so requests share the browser's login and run side by side. If Reddit blocks `.json`, it reads old.reddit.com pages instead.
+
+* **CLI Usage**:
+  ```bash
+  phantom research reddit serve [--port <int>] [--headless]
+  ```
+
+* **Key Options**:
+  - `--port`: Chrome CDP port (default: `9222`).
+  - `--headless`: Start Chrome headless if it isn't running yet.
+
+* **Protocol**: one JSON object per line on stdin, one reply per line on stdout, matched by `id`. Requests can run concurrently, so replies may come back in a different order. Logs go to stderr, and the server exits once stdin closes and the requests in flight are answered.
+  ```json
+  {"id": 1, "cmd": "post", "url": "https://www.reddit.com/r/.../comments/...", "max_comments": 10}
+  {"id": 2, "cmd": "feed", "subreddit": "forhire", "feed": "new", "limit": 25}
+  {"id": 3, "cmd": "info", "ids": ["1x6dqiz", "t3_1x5j7dl"]}
+  ```
+  Replies are `{"id": 1, "result": {...}}` (the same JSON as `phantom research reddit post --json`) or `{"id": 2, "error": "..."}`. Post URLs must be full `/comments/` permalinks. `info` looks up posts by ID (100 per request) to check whether they are still up; posts Reddit no longer knows are left out.

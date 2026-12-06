@@ -18,7 +18,7 @@ Core retrieval module that handles fetching all videos for a channel and caching
 * **Usage**: `uv run python -m shared.launch youtube_api.fetch_videos [<channel_id_or_handle>] [--fresh]`
 
 ### [models.py](../youtube_api/models.py)
-Defines shared dataclasses (`Video`, `VideoSeed`, `RankedVideo`, `VideoMetadata`) for storing video metadata, stats, and recommendation rankings.
+Defines the shared `Video` dataclass for storing a video's metadata and stats.
 
 ### [upload_video.py](../youtube_api/upload_video.py)
 Uploads a video, attaches metadata from a local `metadata.json`, uploads a custom thumbnail, shares the link on Twitter (X) and Substack Notes, and sends an email broadcast to subscribers via Resend.
@@ -30,7 +30,9 @@ Uploads a video, attaches metadata from a local `metadata.json`, uploads a custo
 
 The description is built from `DESCRIPTION_TEMPLATE` in [`config.py`](../config.py). Its RESOURCES section lists `metadata.json`'s `resources` (from `phantom meta resources`) as `key: url` lines, and is left out when there are none. The upload stops before starting if any resource still has a blank `url`.
 
-* **Usage**: `phantom publish yt <video_path> [--playlist <playlist_id_or_name>] [--title <rank_or_title> | --keep-title]`
+* **Usage**: `phantom publish yt <video_path> [--playlist <playlist_id_or_name>] [--title <rank_or_title> | --keep-title] [--skip-socials] [--skip-email] [--set-thumbnail-for <video_id>]`
+* **Skipping the announcements**: `--skip-socials` skips the tweet and Substack note, and `--skip-email` skips the email broadcast.
+* **Thumbnail retry**: `--set-thumbnail-for <video_id>` only sets the project's thumbnail on an already-uploaded video (for retrying after a failed thumbnail), then exits.
 * **Title check**: if `metadata.json` has `"titleReviewed": false` (the pipeline's auto-picked title), the upload lists the generated titles and asks which to use (Enter keeps the current one). Without a terminal it stops before uploading; pass `--title <rank or text>` or `--keep-title`.
 * **Playlist**: `--playlist` adds the uploaded video to a playlist (see [addtoplaylist.py](#addtoplaylistpy)). The playlist is looked up before the upload starts, so an unknown ID or an ambiguous title stops the upload. If adding fails after the upload, it only warns and prints the `phantom yt add-to-playlist` command to retry.
 * **Auth**: The OAuth token needs both the `youtube.upload` and `youtube` scopes. A saved `tokens/token.json` missing either one triggers the browser sign-in again.
@@ -65,3 +67,28 @@ Your channel's long-form performance over the last 28 days, read live from YouTu
 
 ### [utils.py](../youtube_api/utils.py)
 Utility functions containing API authentication, channel ID resolution, Jaccard text similarity helpers, and logarithmic scoring algorithms.
+
+### [print_titles.py](../youtube_api/print_titles.py)
+Prints every video title of a channel (yours by default, from `YOUTUBE_CHANNEL_ID`), newest first.
+
+* **Usage**: `phantom yt titles [<channel_id_or_handle>] [--fresh] [--limit <int>] [--numbered] [--reverse] [--with-id] [--json] [-v]`
+* **Options**: `--fresh` refetches from the API instead of the local cache. `--limit` caps the number of titles. `--reverse` prints oldest first. `--numbered` prefixes line numbers. `--with-id` adds each video ID (`<title> (<video_id>)`). `--json` prints a JSON array. `-v` prints progress to stderr.
+
+### [summarize_video.py](../ideas/summarize_video.py)
+Summarizes any YouTube video: downloads its audio with yt-dlp, transcribes it with Groq Cloud, and summarizes the transcript with an OpenRouter model.
+
+* **Usage**: `phantom yt summarize <video_url_or_id> [--model <model>] [--json]`
+* **Options**: `--model`, `-m` picks the OpenRouter model (default: the free `nvidia/nemotron-3-super-120b-a12b:free`). `--json` prints raw JSON instead of formatted text.
+
+### [scrape_comments.py](../ideas/comments/scrape_comments.py)
+Scrapes a video's top comments with the YouTube Data API.
+
+* **Usage**: `phantom yt comments <video_url_or_id> [--limit <int>] [--order <relevance|time>] [--include-replies] [--json] [--api-key <key>]`
+* **Options**: `--limit`, `-l` is the number of comments (default: `100`). `--order`, `-o` is `relevance` (default) or `time`. `--include-replies` adds each comment's inline top replies. `--api-key` overrides `YOUTUBE_API_KEY`. For comments on your own channel, including unanswered ones, see `phantom studio comments`.
+
+### [resend_broadcast.py](../emails/resend_broadcast.py)
+Sends a "new video" promotion email to a Resend segment, rendered from the HTML template `emails/templates/youtube_promotion.html`. `phantom publish yt` calls it after an upload (unless `--skip-email`); run it by hand to send or retry one.
+
+* **Usage**: `phantom publish email --title <title> --description <text> --url <url> [--name <name>] [--template <file>] [--segment-id <id>] [--test] [--dry-run]`
+* **Options**: `--title`, `-t`, `--description`, `-d` and `--url`, `-u` are required. `--name`, `-n` is the internal broadcast name (default: the title cut to 70 characters). `--template` points at another HTML template. `--segment-id`, `-s` (alias `--audience-id`, `-a`) picks the Resend segment, defaulting to `RESEND_GENERAL_AUDIENCE_ID`; sending is refused if neither is set. `--test` sends to the tester segment (`RESEND_TESTER_SEGMENT_ID`) instead. `--dry-run` prints the rendered email without sending.
+* **Config**: needs `RESEND_API_KEY` and `RESEND_FROM_EMAIL` in `.env`.

@@ -15,3 +15,15 @@ Reads your X home feed for `phantom ideas from-x`. It attaches to the logged-in 
 ## Video ideas from the feed
 
 `phantom ideas from-x [--no-export] [--profile p9223]` ([ideas/from_x.py](../ideas/from_x.py)) reads about 250 feed posts, sends the 90 fastest-rising from the last 72 hours to Claude via BrowserLLM with your best home-feed videos and latest uploads from Studio, and gets back 3–5 ideas. The prompt is [generate_ideas_from_x_feed.md](../agentic/prompts/generate_ideas_from_x_feed.md). Each idea is the story, when to film, one take, one title and the key post. They're printed, saved to `data/x/<timestamp>.md` and added to the Ideas sheet with Source Type "X Feed".
+
+## Growth spy
+
+[growth_spy.py](../twitter/growth_spy.py) studies how fast-growing accounts in your niche posted while they were small and checks your own posts against the rules that came out of it. It reads X through the logged-in Chrome (port 9222) and the GraphQL responses the pages fetch. If X rate limits it (429), it waits for the reset and retries.
+
+* `phantom research x spy profile <handle>...`: followers, following, post count, join date and bio.
+* `phantom research x spy posts <handle> [--since <date>] [--until <date>] [--max <int>] [--replies]`: an account's posts from a date window (the Latest search walks backwards from `--until`, so keep windows short for prolific accounts).
+* `phantom research x spy search "<query>" [--latest]`: search results with each author's followers and join date, used to find accounts in a niche.
+* `phantom research x spy mine [--days 7]`: your own recent posts.
+* `phantom research x spy check`: scores your last 7 days against the measured rules in `data/x/growth-spy/rules.md`, saves `weekly/<date>.json/.md` and logs followers to `followers.csv`. A Monday 9am scheduled task (`x-growth-spy-monday`) runs it, judges the remaining rules and files a Todoist task in "business".
+
+The research (accounts studied, findings) is in `data/x/growth-spy/report.md`, and their early posts are in `data/x/growth-spy/early-posts/`.

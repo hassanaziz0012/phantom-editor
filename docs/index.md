@@ -15,7 +15,7 @@ Every top-level directory is a Python package, and the repo is installed into it
 The YT Projects folder defaults to `~/Videos/YT Projects`; set `PHANTOM_PROJECTS_DIR` (in `.env` or the shell) to move it. `phantom projects cleanup` archives finished projects to `~/Videos/YT Archive` by default; set `PHANTOM_ARCHIVE_DIR` to move that. The Chrome profile the browser automations share defaults to `~/Desktop/browser-profiles/p9222`; set `PHANTOM_CDP_PROFILE` to move it.
 
 ### 🎬 [Content Pipelines](pipelines.md)
-End-to-end orchestration for the 10-stage YouTube content lifecycle and single-pass video masking/trimming.
+End-to-end orchestration for the 8-stage YouTube content lifecycle and single-pass video masking/trimming.
 
 * **Main Scripts**: [current_pipeline.py](../projects/current_pipeline.py), [process_video.py](../projects/process_video.py) (with the `pipeline/` package), and [newvideo.py](../projects/newvideo.py)
 
@@ -30,13 +30,20 @@ Automation scripts to handle video rendering, splitting, and effects.
 
 * **Main Scripts**: automated subtitle generation, rendering workflows, and timeline parsing.
 
-### 🤖 [Filmora Automation](filmora-automation.md)
-Automating timeline composition and video editing workflows in Wondershare Filmora.
+### 📱 [Shorts](shorts.md)
+Cut a long video into vertical Shorts, review them in a sheet, and post them to YouTube.
+
+* **Main Scripts**: [make.py](../shorts/make.py), [status.py](../shorts/status.py), [post.py](../shorts/post.py)
 
 ### 🔍 [Video Quality Review](review.md)
-Inspect final videos for aspect ratio, resolution, and glitchy frames (black screen and freeze frames) prior to distribution.
+Inspect final videos for aspect ratio, resolution, and glitchy frames (black screen and freeze frames), noise events such as coughs, and repeated passages before distribution.
 
-* **Main Script**: [video_inspector.py](../review/video_inspector.py)
+* **Main Scripts**: [video_inspector.py](../review/video_inspector.py), [audio_review.py](../review/audio_review.py), [repetition_review.py](../review/repetition_review.py)
+
+### 💡 [Video Ideas](ideas.md)
+Generate video ideas from comments, outlier videos and your X feed, and keep them in a Google Sheet.
+
+* **Main Scripts**: [generate_ideas.py](../ideas/comments/generate_ideas.py), [generate_from_outlier.py](../ideas/generate_from_outlier.py), [from_x.py](../ideas/from_x.py)
 
 ---
 
@@ -45,11 +52,13 @@ Inspect final videos for aspect ratio, resolution, and glitchy frames (black scr
 Automatic publishing and uploading scripts to distribute finalized content across platforms:
 
 * 🎥 **[YouTube API](youtube-api.md)**: Upload videos, configure metadata, and manage YouTube uploads.
+* 📊 **[YouTube Studio](studio.md)**: Live channel and video analytics, reports, comments and retention from YouTube Studio.
 * 🐦 **[Twitter / X](twitter.md)**: Post scheduling and media tweeting workflows.
 * 💼 **[LinkedIn](linkedin.md)**: Share posts and updates automatically.
 * 📝 **[Substack](substack.md)**: Post Substack Notes with optional images and video.
 * 👩‍💻 **[DEV Community](devto.md)**: Publish, schedule or draft dev.to posts from Markdown files.
 * 🤖 **[Reddit](reddit.md)**: Scrape posts/feeds and analyze community sentiment with Groq.
+* 🏫 **[Skool](skool.md)**: Scrape community posts and comments.
 
 ---
 
