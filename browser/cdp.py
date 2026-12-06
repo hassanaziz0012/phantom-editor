@@ -6,12 +6,16 @@ launching their own browser, starting it detached if it isn't running yet.
 Chrome is left running afterwards; each scraper only closes its own tab.
 """
 
+import fcntl
+import hashlib
 import json
 import os
 import shutil
 import subprocess
+import tempfile
 import time
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -121,8 +125,21 @@ def is_cdp_ready(port: int = CDP_PORT) -> bool:
     return cdp_version_info(port) is not None
 
 
+def profile_lock_pid(profile_path: Path) -> Optional[int]:
+    """The PID in the profile's SingletonLock (a symlink to "hostname-PID") if that process is alive, else None."""
+    try:
+        pid = int(os.readlink(profile_path / "SingletonLock").rsplit("-", 1)[1])
+        os.kill(pid, 0)
+    except (OSError, ValueError, IndexError):
+        # No lock, an unreadable one, or its process is gone
+        return None
+    return pid
+
+
 def cleanup_stale_locks(profile_path: Path) -> None:
-    """Removes dangling singleton locks if Chrome crashed or was killed."""
+    """Removes dangling singleton locks if Chrome crashed or was killed. Leaves them if their Chrome is alive."""
+    if profile_lock_pid(profile_path) is not None:
+        return
     for lock in ("SingletonLock", "SingletonSocket", "SingletonCookie"):
         target = profile_path / lock
         try:
@@ -132,6 +149,27 @@ def cleanup_stale_locks(profile_path: Path) -> None:
                 shutil.rmtree(target, ignore_errors=True)
         except OSError:
             pass
+
+
+@contextmanager
+def _launch_lock(profile_path: Path):
+    """An exclusive flock per profile, so scrapers starting together launch one Chrome between them."""
+    name = hashlib.sha1(str(profile_path).encode()).hexdigest()[:12]
+    with open(Path(tempfile.gettempdir()) / f"phantom-chrome-{name}.lock", "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def _wait_for_cdp(port: int, attempts: int) -> Optional[Dict[str, Any]]:
+    for _ in range(attempts):
+        time.sleep(0.25)
+        info = cdp_version_info(port)
+        if info is not None:
+            return info
+    return None
 
 
 def ensure_chrome_cdp(
@@ -147,33 +185,48 @@ def ensure_chrome_cdp(
     if info is None:
         profile_path = profile_path.resolve()
         profile_path.mkdir(parents=True, exist_ok=True)
-        cleanup_stale_locks(profile_path)
-
-        cmd = [
-            find_chrome_executable(),
-            f"--remote-debugging-port={port}",
-            f"--user-data-dir={profile_path}",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--disable-blink-features=AutomationControlled",
-            "--password-store=basic",
-        ]
-        if headless:
-            cmd.extend(["--headless=new", "--disable-gpu"])
-
-        # Launch Chrome as an independent detached background process
-        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-
-        # Wait for the CDP endpoint to become ready
-        for _ in range(40):
-            time.sleep(0.25)
+        with _launch_lock(profile_path):
+            # Another scraper may have launched Chrome while this one waited for the lock
             info = cdp_version_info(port)
-            if info is not None:
-                break
-        else:
-            raise RuntimeError(f"Failed to start Chrome with remote debugging on port {port}")
+            if info is None:
+                info = _launch_chrome(profile_path, port, headless)
 
     return info.get("webSocketDebuggerUrl") or f"http://127.0.0.1:{port}"
+
+
+def _launch_chrome(profile_path: Path, port: int, headless: bool) -> Dict[str, Any]:
+    pid = profile_lock_pid(profile_path)
+    if pid is not None:
+        # A live Chrome owns this profile but isn't answering yet (still starting). Never start a second one on it.
+        info = _wait_for_cdp(port, 40)
+        if info is None:
+            raise RuntimeError(
+                f"Chrome (pid {pid}) already has {profile_path} open but isn't serving CDP on port {port}. "
+                "Close it, or start it with --remote-debugging-port."
+            )
+        return info
+    cleanup_stale_locks(profile_path)
+
+    cmd = [
+        find_chrome_executable(),
+        f"--remote-debugging-port={port}",
+        f"--user-data-dir={profile_path}",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-blink-features=AutomationControlled",
+        "--password-store=basic",
+    ]
+    if headless:
+        cmd.extend(["--headless=new", "--disable-gpu"])
+
+    # Launch Chrome as an independent detached background process
+    subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+    # Wait for the CDP endpoint to become ready
+    info = _wait_for_cdp(port, 40)
+    if info is None:
+        raise RuntimeError(f"Failed to start Chrome with remote debugging on port {port}")
+    return info
 
 
 async def get_cdp_browser_context(
