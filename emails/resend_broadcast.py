@@ -108,11 +108,13 @@ def send_broadcast(
     broadcast = resend.Broadcasts.create(params)
     broadcast_id = resend_field(broadcast, "id")
 
-    if broadcast_id:
-        send_params: resend.Broadcasts.SendParams = {
-            "broadcast_id": broadcast_id,
-        }
-        resend.Broadcasts.send(send_params)
+    if not broadcast_id:
+        raise RuntimeError(f"Resend did not return a broadcast id, so nothing was sent. Response: {broadcast}")
+
+    send_params: resend.Broadcasts.SendParams = {
+        "broadcast_id": broadcast_id,
+    }
+    resend.Broadcasts.send(send_params)
 
     return broadcast
 

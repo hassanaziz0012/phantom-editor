@@ -1,6 +1,9 @@
 import os
 import json
+import secrets
 import time
+from urllib.parse import parse_qs, urlparse
+
 import requests
 
 # --- Configuration ---
@@ -14,6 +17,23 @@ REQUEST_TIMEOUT = 30  # seconds
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 TOKEN_FILE = os.path.join(SCRIPT_DIR, "linkedin_tokens.json")
 
+def parse_redirect(value, expected_state):
+    """
+    The authorization code from the pasted redirect URL, after checking its `state` matches ours
+    (guards against a forged redirect). A bare code is accepted too but can't be checked.
+    """
+    value = value.strip()
+    if "code=" not in value:
+        print("Warning: only a bare code was given, so the OAuth state could not be verified.")
+        return value
+    query = parse_qs(urlparse(value).query)
+    if query.get("state", [None])[0] != expected_state:
+        raise RuntimeError("LinkedIn redirect has a missing or wrong `state`; refusing to use its code. Start the setup again.")
+    if "code" not in query:
+        raise RuntimeError("LinkedIn redirect has no `code`. Start the setup again.")
+    return query["code"][0]
+
+
 def initialize_tokens():
     """
     Step 1 & 2: Handles the initial 3-legged OAuth flow using the OpenID
@@ -21,14 +41,15 @@ def initialize_tokens():
     """
     print("--- LinkedIn API Authorization Setup ---")
     
+    state = secrets.token_urlsafe(16)
     auth_url = (
         f"https://www.linkedin.com/oauth/v2/authorization?"
         f"response_type=code&client_id={CLIENT_ID}&"
-        f"redirect_uri={REDIRECT_URI}&scope=openid%20profile%20w_member_social%20email"
+        f"redirect_uri={REDIRECT_URI}&state={state}&scope=openid%20profile%20w_member_social%20email"
     )
     
     print(f"\n1. Open this URL in your browser and authorize the app:\n{auth_url}\n")
-    auth_code = input("2. Enter the 'code' parameter from the redirected URL: ").strip()
+    auth_code = parse_redirect(input("2. Paste the full redirected URL (or just its 'code' parameter): "), state)
     
     payload = {
         "grant_type": "authorization_code",
@@ -51,7 +72,10 @@ def initialize_tokens():
             "access_token_expires_at": current_time + data["expires_in"]
         }
         
-        with open(TOKEN_FILE, "w") as f:
+        # An access token for your account: keep it owner-only (0600)
+        fd = os.open(TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.chmod(TOKEN_FILE, 0o600)
+        with os.fdopen(fd, "w") as f:
             json.dump(token_data, f, indent=4)
         print(f"Success! Access token securely saved to {TOKEN_FILE}.")
         return token_data

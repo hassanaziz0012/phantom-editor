@@ -196,7 +196,7 @@ async def post_substack_note(
                     await img_input.set_input_files([str(img) for img in resolved_images])
                     print("Image file(s) selected.")
                 else:
-                    print("Warning: Image input element not found in modal.")
+                    raise RuntimeError("Image upload input not found in the composer; not posting a note without its image(s).")
 
             if resolved_video:
                 print(f"Attaching video: {resolved_video.name}...")
@@ -208,7 +208,7 @@ async def post_substack_note(
                     await vid_input.set_input_files(str(resolved_video))
                     print("Video file selected.")
                 else:
-                    print("Warning: Video input element not found in modal.")
+                    raise RuntimeError("Video upload input not found in the composer; not posting a note without its video.")
 
             # ----------------------------------------------------------------------
             # Step 4: Enter Note Text
