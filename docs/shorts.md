@@ -5,7 +5,7 @@ Cuts vertical Shorts / TikToks / Reels out of a finished long-form project.
 ## Scripts
 
 ### [make.py](../shorts/make.py)
-Picks clips with an LLM, cuts them at word boundaries, composes them at 1080x1920 and burns in captions.
+Picks clips with an LLM, cuts them at word boundaries (each cut snapped to the real pause in final.mp4's audio, since the transcript's word times can run into the next word), composes them at 1080x1920 and burns in captions.
 
 * **CLI Command**: `phantom shorts make [<project>] [arguments]`
 * **Needs**: `final.mp4`, `final-face.mp4` and `trimmed-1word.srt` in the project. `broll/scene-list.txt` is optional: when present, its B-roll scenes get the stacked layout. Per Short, an optional B-roll build in `shorts/<id>-<slug>/broll/` (made by the `shorts-broll` skill, `.claude/skills/shorts-broll`): `renders/broll.mp4` (1080x1920, silent, in Short time), `renders/fx.m4a` (SFX and background music, no voice) and `research/render-plan.json`.

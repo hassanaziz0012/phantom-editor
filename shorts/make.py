@@ -14,7 +14,8 @@ Cut vertical Shorts out of a finished long-form project.
    Without --only / --selected, the clips ranked keep are rendered; --dry-run prints the ranking
    and every clip without rendering. Every clip is synced to the 'Short Videos' sheet tab
    (shorts/sheet.py); --selected renders the rows marked Selected there.
-2. Each clip is cut at word boundaries and composed at 1080x1920:
+2. Each clip is cut at word boundaries, each cut snapped to the real pause in final.mp4's audio
+   (the transcript's word times can run into the next word), and composed at 1080x1920:
    - talking-head parts: a 9:16 crop of final-face.mp4 around the face
    - B-roll parts, from one of two sources:
      * per-Short B-roll (built by the shorts-broll skill, .claude/skills/shorts-broll): if
@@ -72,6 +73,9 @@ MIN_LEN, MAX_LEN = 15.0, 60.0
 PIP_BOX = (1480, 640, 440, 440)  # x, y, w, h
 # Gaps around each cut, clamped so a cut never reaches into the neighbouring word.
 LEAD_IN, TAIL_OUT = 0.06, 0.15
+# The transcript's word times are off by up to a few hundred ms (a word's end often runs into the next
+# word), so each cut is snapped to the real pause in final.mp4's audio, looked for this far either side.
+SNAP_REACH = 0.4
 MIN_PIECE = 0.5  # layout switches shorter than this are merged into the previous piece
 # final.mp4 slides between face and B-roll over the B-roll scene's edge; skip this much of it.
 TRANSITION = 0.45
@@ -255,8 +259,70 @@ def _range(value, n: int) -> tuple[int, int] | None:
     return (a, b)
 
 
-def build_segments(clip: dict, sentences: list[Sentence], all_words: list[Word]) -> list[Segment]:
-    """Turns a clip's hook/body sentence ranges into cut segments, hook first."""
+class Loudness:
+    """10 ms RMS frames of a video's audio, to find the real pause between two words."""
+    STEP = 0.01
+    EXTEND = 1.0   # how far a pause found near a cut is followed outward
+
+    def __init__(self, path: Path):
+        import numpy as np
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-vn", "-ac", "1", "-ar", "16000",
+                              "-f", "s16le", "-"], capture_output=True, check=True).stdout
+        x = np.frombuffer(raw, np.int16).astype(np.float32)
+        n = len(x) // 160
+        self.rms = np.sqrt((x[:n * 160].reshape(n, 160) ** 2).mean(1)) if n else np.zeros(1)
+        # Silence: a little above the room's noise floor, and well under speech.
+        self.quiet = max(2 * np.percentile(self.rms, 5), 0.05 * np.percentile(self.rms, 90))
+
+    def pause(self, lo: float, hi: float) -> tuple[float, float] | None:
+        """(start, end) of the longest silence in [lo, hi]; the quietest instant if none. None if the window is empty."""
+        import numpy as np
+        i, j = max(int(round(lo / self.STEP)), 0), min(int(round(hi / self.STEP)), len(self.rms))
+        if j - i < 1:
+            return None
+        quiet = self.rms[i:j] < self.quiet
+        best, run_start = None, None
+        for k, q in enumerate(list(quiet) + [False]):
+            if q and run_start is None:
+                run_start = k
+            elif not q and run_start is not None:
+                if best is None or k - run_start > best[1] - best[0]:
+                    best = (run_start, k)
+                run_start = None
+        if best is None or best[1] - best[0] < 2:
+            smooth = np.convolve(self.rms[i:j], np.ones(3) / 3, mode="same")
+            k = int(smooth.argmin())
+            t = (i + k + 0.5) * self.STEP
+            return (t, t)
+        # The transcript can stretch a word over the pause next to it, so the pause may run past the
+        # window: follow it to the real speech on both sides (a cut left inside it plays dead air).
+        a, z = i + best[0], i + best[1]
+        reach = int(self.EXTEND / self.STEP)
+        floor_a, ceil_z = max(a - reach, 0), min(z + reach, len(self.rms))
+        while a > floor_a and self.rms[a - 1] < self.quiet:
+            a -= 1
+        while z < ceil_z and self.rms[z] < self.quiet:
+            z += 1
+        return (a * self.STEP, z * self.STEP)
+
+
+def _gap(before: Word, after: Word, loud: Loudness | None) -> tuple[float, float]:
+    """The pause between two adjacent words: from the audio if given, else from the transcript."""
+    a, b = sorted((before.end, after.start))
+    if loud:
+        found = loud.pause(max(a - SNAP_REACH, before.start + 0.05), min(b + SNAP_REACH, after.end - 0.05))
+        if found:
+            return found
+    return (before.end, max(before.end, after.start))
+
+
+def build_segments(clip: dict, sentences: list[Sentence], all_words: list[Word],
+                   loud: Loudness | None = None) -> list[Segment]:
+    """Turns a clip's hook/body sentence ranges into cut segments, hook first.
+
+    With ``loud`` (final.mp4's audio), each cut lands in the real pause next to its word; without it
+    (planning, the sheet) the transcript's word times are used, which can put a cut inside a neighbouring word.
+    """
     n = len(sentences)
     body = _range(clip.get("body"), n)
     if body is None:
@@ -286,10 +352,16 @@ def build_segments(clip: dict, sentences: list[Sentence], all_words: list[Word])
     for g in groups:
         words = [w for sid in g for w in sentences[sid].words]
         first, last = word_index[id(words[0])], word_index[id(words[-1])]
-        prev_end = all_words[first - 1].end if first > 0 else 0.0
-        next_start = all_words[last + 1].start if last + 1 < len(all_words) else words[-1].end + TAIL_OUT
-        start = max(words[0].start - LEAD_IN, (prev_end + words[0].start) / 2, 0.0)
-        end = min(words[-1].end + TAIL_OUT, (words[-1].end + next_start) / 2)
+        if first > 0:
+            g0, g1 = _gap(all_words[first - 1], words[0], loud)
+            start = max(g1 - LEAD_IN, (g0 + g1) / 2)
+        else:
+            start = max(words[0].start - LEAD_IN, 0.0)
+        if last + 1 < len(all_words):
+            g0, g1 = _gap(words[-1], all_words[last + 1], loud)
+            end = min(g0 + TAIL_OUT, (g0 + g1) / 2)
+        else:
+            end = words[-1].end + TAIL_OUT
         segments.append(Segment(start, end, words))
     return segments
 
@@ -539,7 +611,11 @@ def render_clip(project: Path, segments: list[Segment], scenes, out: Path, face_
                 f"afade=t=out:st={fade_out:.3f}:d={AUDIO_FADE}[a{si}]"
             )
             alabels.append(f"[a{si}]")
-            words += [CaptionWord(out_t + w.start - seg.start, out_t + w.end - seg.start, w.text) for w in seg.words]
+            # A word's transcript times can reach past the cut (the cut sits in the real pause): clamp them.
+            for w in seg.words:
+                a = min(max(w.start, seg.start), seg.end - 0.01)
+                z = max(min(w.end, seg.end), a + 0.01)
+                words.append(CaptionWord(out_t + a - seg.start, out_t + z - seg.start, w.text))
             out_t += seg.duration
 
         build_ass(words, pieces, tmpd / "c.ass", caption_style)
@@ -656,10 +732,11 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
     if meta_path.is_file():
         video_id = json.loads(meta_path.read_text()).get("videoId")
 
+    loud = Loudness(final)
     rendered = 0
     for n, clip in chosen:
         try:
-            segments = build_segments(clip, sentences, words)
+            segments = build_segments(clip, sentences, words, loud)
         except (ValueError, IndexError) as e:
             print(f"⚠️  Clip {clip['id']}: skipped ({e})")
             continue
@@ -700,6 +777,9 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
             "hook": hook_text,
             "duration": round(length, 2),
             "segments": [[round(s.start, 3), round(s.end, 3)] for s in segments],
+            # Per segment, the transcript start of its first and last word: which words it plays, even
+            # where a word's transcript times reach past the cut (broll_kit/shorts/setup.py reads this).
+            "word_starts": [[round(s.words[0].start, 3), round(s.words[-1].start, 3)] for s in segments],
             "transcript": " ".join(w.text for s in segments for w in s.words),
             "layout": layout,
             "broll_source": "short" if short_broll else "long",

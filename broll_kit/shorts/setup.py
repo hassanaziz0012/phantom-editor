@@ -44,13 +44,22 @@ def load_words(project, parent):
     return out
 
 
-def retime(words, segments):
-    """Words inside the segments, shifted to Short time (segments play back to back, hook first)."""
+def retime(words, segments, word_starts=None):
+    """Words inside the segments, shifted to Short time (segments play back to back, hook first).
+
+    word_starts (meta.json, per segment: the source start of its first and last word) says which words
+    a segment plays: cuts sit in the real pause, so a word's transcript times can reach past them. Without
+    it (an older meta.json), a word belongs to the segment its midpoint falls in."""
     out, o = [], 0.0
-    for a, z in segments:
+    for i, (a, z) in enumerate(segments):
         for s, e, w in words:
-            if a <= (s + e) / 2 <= z:
-                out.append((round(o + max(s, a) - a, 3), round(o + min(e, z) - a, 3), w))
+            if word_starts:
+                inside = word_starts[i][0] - 0.005 <= s <= word_starts[i][1] + 0.005
+            else:
+                inside = a <= (s + e) / 2 <= z
+            if inside:
+                s2 = min(max(s, a), z - 0.01)
+                out.append((round(o + s2 - a, 3), round(o + max(min(e, z), s2 + 0.01) - a, 3), w))
         o += z - a
     return out, round(o, 3)
 
@@ -171,7 +180,7 @@ def setup(project, clip_dir):
     os.symlink(os.path.join(KIT, 'node'), link)
 
     # transcript in Short time
-    words, total = retime(load_words(project, parent), segments)
+    words, total = retime(load_words(project, parent), segments, meta.get('word_starts'))
     with open(os.path.join(B, 'research/words.txt'), 'w') as f:
         f.write(''.join('%.3f %.3f %s\n' % w for w in words))
     json.dump(dict(title=meta.get('title'), hook=meta.get('hook'), segments=segments, total=total,
