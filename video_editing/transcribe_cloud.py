@@ -14,7 +14,6 @@ from video_editing.utils import format_srt_time, get_video_info
 from shared.media import extract_audio
 
 # Limit for Groq API in bytes (25MB hard limit, using 20MB threshold for safety)
-GROQ_LIMIT_BYTES = 25 * 1024 * 1024
 SAFE_CHUNK_BYTES = 20 * 1024 * 1024
 
 AUDIO_EXTENSIONS = {
@@ -84,7 +83,7 @@ def choose_cut(silences, start_time, total_duration, max_duration):
     return best if best is not None else target
 
 
-def prepare_audio_chunks(input_path, base_audio, scratch_dir, temp_files=None):
+def prepare_audio_chunks(input_path, base_audio, scratch_dir):
     """Checks audio file size and splits into chunks (guaranteeing <= 20 MB each) if exceeding Groq limit.
 
     Chunk files are written to scratch_dir. Cuts are placed at silences near the

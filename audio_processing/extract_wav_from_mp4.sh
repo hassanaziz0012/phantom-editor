@@ -43,4 +43,5 @@ if [ $? -eq 0 ]; then
     echo "Extraction complete: $OUTPUT_FILE"
 else
     echo "Extraction failed."
+    exit 1
 fi

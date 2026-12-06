@@ -116,7 +116,7 @@ process_video() {
         # Guarantee cleanup on success or error: the calling subshell's
         # 'set -e' would otherwise exit before the explicit 'rm -rf' below
         # if any processing step fails.
-        trap "rm -rf '$TEMP_DIR'" EXIT
+        trap "rm -rf $(printf '%q' "$TEMP_DIR")" EXIT
         
         echo "--- Step 2: Extracting RAW audio ---"
         use_existing_raw_wav "$RAW_WAV" || "$SCRIPT_DIR/extract_wav_from_mp4.sh" "$INPUT_MP4" --output-file "$RAW_WAV"
@@ -159,7 +159,7 @@ process_video() {
         echo "--- Step 1: Creating temp directory ---"
         # Guarantee cleanup if any processing step fails later (set -e would
         # otherwise exit before the 'rm -rf' at the end of this branch).
-        trap "rm -rf '$TEMP_DIR'" EXIT
+        trap "rm -rf $(printf '%q' "$TEMP_DIR")" EXIT
         
         echo "--- Step 2: Extracting RAW audio ---"
         use_existing_raw_wav "$RAW_WAV" || "$SCRIPT_DIR/extract_wav_from_mp4.sh" "$INPUT_MP4" --output-file "$RAW_WAV"
@@ -240,6 +240,10 @@ if [ "$RECURSIVE" = true ]; then
         ABS_VIDEO_FILE=$(realpath "$VIDEO_FILE")
         REL_PATH=$(realpath --relative-to="$ABS_INPUT_PATH" "$ABS_VIDEO_FILE")
         OUTPUT_FILE="$OUTPUT_DIR/$REL_PATH"
+        # Pipeline mode writes only the processed WAV, so name it .wav
+        if [ "$PIPELINE_MODE" = true ]; then
+            OUTPUT_FILE="${OUTPUT_FILE%.*}.wav"
+        fi
         mkdir -p "$(dirname "$OUTPUT_FILE")"
 
         # Run in a subshell with explicit errexit so any failed processing step

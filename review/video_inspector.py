@@ -26,18 +26,21 @@ def probe_video_stream(video_path: str) -> dict:
         '-of', 'json',
         video_path
     ]
+    meta_fallback = {}
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, check=True)
         data = json.loads(result.stdout)
         if 'streams' in data and len(data['streams']) > 0:
             stream = data['streams'][0]
             # Ensure duration is converted to float if present
-            if 'duration' in stream:
-                try:
-                    stream['duration'] = float(stream['duration'])
-                except ValueError:
-                    pass
-            return stream
+            try:
+                stream['duration'] = float(stream['duration'])
+            except (KeyError, ValueError):
+                # MKV/WebM carry no stream-level duration; use the format-level one below
+                stream.pop('duration', None)
+                meta_fallback = stream
+            else:
+                return stream
     except (subprocess.CalledProcessError, ValueError):
         # Fall back to the format-level duration below
         pass
@@ -53,11 +56,11 @@ def probe_video_stream(video_path: str) -> dict:
         result = subprocess.run(cmd, capture_output=True, text=True, check=True)
         data = json.loads(result.stdout)
         if 'format' in data and 'duration' in data['format']:
-            return {'duration': float(data['format']['duration'])}
+            return {**meta_fallback, 'duration': float(data['format']['duration'])}
     except (subprocess.CalledProcessError, ValueError):
         pass
 
-    return {}
+    return meta_fallback
 
 def run_inspection(video_path: str, args) -> tuple:
     """Runs ffmpeg blackdetect and freezedetect filters and parses outputs in real time."""
@@ -97,6 +100,7 @@ def run_inspection(video_path: str, args) -> tuple:
     )
 
     buffer = ""
+    stderr_tail = []
     total_duration = args.total_duration
 
     def report_glitch(glitch: Glitch) -> None:
@@ -114,6 +118,8 @@ def run_inspection(video_path: str, args) -> tuple:
         line_clean = line_text.strip()
         if not line_clean:
             return
+        stderr_tail.append(line_clean)
+        del stderr_tail[:-10]
 
         for glitch in parser.handle_line(line_clean):
             report_glitch(glitch)
@@ -160,6 +166,11 @@ def run_inspection(video_path: str, args) -> tuple:
     # Clean the last progress line
     sys.stdout.write("\r" + " " * 80 + "\r")
     sys.stdout.flush()
+
+    if process.returncode != 0:
+        print(colorize(f"Error: ffmpeg failed with exit code {process.returncode}; the file may be corrupt.", Colors.FAIL), file=sys.stderr)
+        print("\n".join(stderr_tail), file=sys.stderr)
+        sys.exit(1)
 
     # Check for a freeze frame that was in progress when the video ended
     for glitch in parser.finish(total_duration, args.tail_freeze_duration):
@@ -214,8 +225,8 @@ def print_report(video_path: str, meta: dict, black_glitches: list, freeze_glitc
     print(f"Pixel Aspect:    {sar}")
     
     # Duration display
-    dur = meta.get('duration', 0.0)
-    print(f"Duration:        {format_time(dur)} ({dur:.3f} seconds)")
+    duration = meta.get('duration', 0.0)
+    print(f"Duration:        {format_time(duration)} ({duration:.3f} seconds)")
     
     # Frame rate
     fps_raw = meta.get('r_frame_rate', 'N/A')
@@ -276,7 +287,7 @@ def print_report(video_path: str, meta: dict, black_glitches: list, freeze_glitc
             "video_path": os.path.abspath(video_path),
             "width": width,
             "height": height,
-            "duration": dur,
+            "duration": duration,
             "fps": fps_display,
             "black_glitches": [
                 {"start": start, "end": end, "duration": dur, "type": "black"}

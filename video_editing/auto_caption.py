@@ -1,6 +1,5 @@
 import os
 import re
-import shutil
 import subprocess
 import sys
 import textwrap
@@ -73,7 +72,7 @@ def verify_font(font_name):
 def srt_time_to_ass(srt_time_str):
     h_m_s, ms = srt_time_str.split(',')
     h, m, s = h_m_s.split(':')
-    return f"{int(h)}:{m}:{s}.{round(int(ms)/10):02d}"
+    return f"{int(h)}:{m}:{s}.{min(99, int(ms) // 10):02d}"
 
 
 def convert_srt_to_ass(srt_path, ass_path, video_width, video_height, font_size, bottom_margin, uppercase=False, width=20, font_name="Google Sans", animated=False):
@@ -198,12 +197,15 @@ def generate_captions(video_path, model_name="whisper-large-v3", max_words=None,
         # Determine the directory of the input video first to save SRT file in the same folder
         video_dir = os.path.dirname(os.path.abspath(video_path))
         video_name_without_ext, _ = os.path.splitext(os.path.basename(video_path))
-        output_srt_path = os.path.join(video_dir, f"{video_name_without_ext}.srt")
+        # A preview transcribes only 5 s, so it must not touch the real caption cache
+        srt_stem = f"{video_name_without_ext}_preview" if preview else video_name_without_ext
+        output_srt_path = os.path.join(video_dir, f"{srt_stem}.srt")
 
     # Determine output video path
-    output_video_path = str(resolve_output_path(video_path, output_video_path, "_captioned"))
+    output_video_path = str(resolve_output_path(video_path, output_video_path, "_preview_captioned" if preview else "_captioned"))
 
     preview_video_path = None
+    preview_srt_created = preview and not captions_path and not os.path.exists(output_srt_path)
     if preview:
         preview_video_path = str(create_preview_clip(video_path, 5.0))
         video_path = preview_video_path
@@ -272,6 +274,8 @@ def generate_captions(video_path, model_name="whisper-large-v3", max_words=None,
     finally:
         if preview_video_path and os.path.exists(preview_video_path):
             os.remove(preview_video_path)
+        if preview_srt_created and os.path.exists(output_srt_path):
+            os.remove(output_srt_path)
 
 if __name__ == "__main__":
     import argparse

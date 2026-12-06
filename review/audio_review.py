@@ -110,7 +110,7 @@ def make_windows(audio: np.ndarray, sr: int, win_sec: float, hop_sec: float):
 
     windows = []
     start_times = []
-    for start in range(0, max(1, len(audio) - win_size), hop_size):
+    for start in range(0, max(1, len(audio) - win_size + hop_size), hop_size):
         chunk = audio[start:start + win_size]
         if len(chunk) < win_size:
             chunk = np.pad(chunk, (0, win_size - len(chunk)))

@@ -1,5 +1,4 @@
 import sys
-import shutil
 import subprocess
 import json
 import uuid
@@ -37,8 +36,6 @@ class VideoInfo:
     width: int = 0
     height: int = 0
     fps: float = 30.0
-    codec: str = ""
-    pix_fmt: str = ""
     has_audio: bool = False
 
 
@@ -52,7 +49,7 @@ def get_video_info(video_path: str | Path) -> VideoInfo:
     try:
         cmd = [
             "ffprobe", "-v", "error",
-            "-show_entries", "format=duration:stream=codec_type,width,height,codec_name,pix_fmt,r_frame_rate,avg_frame_rate",
+            "-show_entries", "format=duration:stream=codec_type,width,height,r_frame_rate,avg_frame_rate",
             "-of", "json",
             str(path)
         ]
@@ -71,8 +68,6 @@ def get_video_info(video_path: str | Path) -> VideoInfo:
             if codec_type == "video" and info.width == 0:
                 info.width = int(stream.get("width", 0))
                 info.height = int(stream.get("height", 0))
-                info.codec = stream.get("codec_name", "")
-                info.pix_fmt = stream.get("pix_fmt", "")
                 
                 # FPS calculation
                 for fps_key in ["r_frame_rate", "avg_frame_rate"]:

@@ -4,8 +4,9 @@ import sys
 import argparse
 import subprocess
 import tempfile
-import gc
 import numpy as np
+
+from video_editing.utils import get_video_info
 
 
 def load_audio_with_ffmpeg(file_path, sampling_rate=16000):
@@ -126,6 +127,9 @@ def cut_video_with_ffmpeg(input_video, output_video, intervals, fps=30):
         return
 
     abs_input = os.path.abspath(input_video)
+    source_fps = get_video_info(abs_input).fps
+    if abs(source_fps - fps) > 0.01:
+        print(f"WARNING: source is {source_fps:g} fps; output will be {fps} fps.")
     output_dir = os.path.dirname(os.path.abspath(output_video))
     ffmpeg = ['ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin', '-y']
 
@@ -170,7 +174,7 @@ def cut_video_with_ffmpeg(input_video, output_video, intervals, fps=30):
             output_video
         ], check=True)
 
-def process_video(video_path, output_path, padding, min_silence, threshold, is_recursive=False):
+def process_video(video_path, output_path, padding, min_silence, threshold):
     print(f"\nDecoding audio from {video_path}...")
     print(f"Running voice activity detection on decoded audio...")
     intervals = get_speech_intervals(video_path, padding=padding, min_silence=min_silence, threshold=threshold)
@@ -236,19 +240,14 @@ if __name__ == "__main__":
         for root, dirs, files in os.walk(args.video_path):
             for file in files:
                 if file.lower().endswith(VIDEO_EXTENSIONS):
-                    filename_without_ext, ext = os.path.splitext(file)
-                    # Skip files already processed to avoid duplicate/infinite trimming
-                    if filename_without_ext.lower().endswith("-trim-silenced"):
-                        continue
-                    full_path = os.path.join(root, file)
-                    videos_to_process.append((full_path, filename_without_ext, ext))
+                    videos_to_process.append(os.path.join(root, file))
 
         if not videos_to_process:
             print(f"No video files found in '{args.video_path}'.")
             sys.exit(0)
 
         print(f"Found {len(videos_to_process)} video(s) to process recursively.")
-        for idx, (video_file, name_no_ext, ext) in enumerate(videos_to_process, start=1):
+        for idx, video_file in enumerate(videos_to_process, start=1):
             abs_video_file = os.path.abspath(video_file)
             rel_path = os.path.relpath(abs_video_file, start=input_dir)
             output_video = os.path.join(output_dir, rel_path)
@@ -261,8 +260,7 @@ if __name__ == "__main__":
                     output_path=output_video,
                     padding=args.padding,
                     min_silence=args.min_silence,
-                    threshold=args.threshold,
-                    is_recursive=True
+                    threshold=args.threshold
                 )
             except Exception as e:
                 print(f"❌ Error processing '{video_file}': {e}", file=sys.stderr)
@@ -284,7 +282,6 @@ if __name__ == "__main__":
             output_path=output_video,
             padding=args.padding,
             min_silence=args.min_silence,
-            threshold=args.threshold,
-            is_recursive=False
+            threshold=args.threshold
         )
         print("\n🎉 Trim silences complete!")
