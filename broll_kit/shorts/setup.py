@@ -44,6 +44,15 @@ def load_words(project, parent):
     return out
 
 
+def _word_run(words, first_last):
+    """(first, last) index of the words starting at first_last's two source times, or None if not found."""
+    first = next((k for k, (s, _, _) in enumerate(words) if abs(s - first_last[0]) < 0.005), None)
+    if first is None:
+        return None
+    last = next((k for k in range(first, len(words)) if abs(words[k][0] - first_last[1]) < 0.005), None)
+    return (first, last) if last is not None else None
+
+
 def retime(words, segments, word_starts=None):
     """Words inside the segments, shifted to Short time (segments play back to back, hook first).
 
@@ -52,9 +61,10 @@ def retime(words, segments, word_starts=None):
     it (an older meta.json), a word belongs to the segment its midpoint falls in."""
     out, o = [], 0.0
     for i, (a, z) in enumerate(segments):
-        for s, e, w in words:
-            if word_starts:
-                inside = word_starts[i][0] - 0.005 <= s <= word_starts[i][1] + 0.005
+        run = _word_run(words, word_starts[i]) if word_starts else None
+        for k, (s, e, w) in enumerate(words):
+            if run:   # by position: transcript start times aren't always in order
+                inside = run[0] <= k <= run[1]
             else:
                 inside = a <= (s + e) / 2 <= z
             if inside:
