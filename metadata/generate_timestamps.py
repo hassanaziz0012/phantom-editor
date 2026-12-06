@@ -54,14 +54,17 @@ def generate_timestamps_for_project(
     metadata_path: Path | None = None,
     profile: str | None = None,
     save: bool = True,
+    captions_path: Path | None = None,
 ) -> list[dict[str, str]]:
     """Generates timestamps and saves them to metadata.json for the targeted project."""
     target_path = Path(target).expanduser().resolve() if target else Path.cwd()
     project_dir = target_path if target_path.is_dir() else target_path.parent
     save_meta_path = metadata_path or (project_dir / "metadata.json")
 
-    # If target is explicitly an existing .srt captions file, use it
-    if target_path.is_file() and target_path.suffix.lower() == ".srt":
+    # An explicit captions file (e.g. the one the orchestrator found) wins; so does an .srt target
+    if captions_path is not None and Path(captions_path).is_file():
+        captions_path = Path(captions_path)
+    elif target_path.is_file() and target_path.suffix.lower() == ".srt":
         captions_path = target_path
     else:
         captions_path = project_dir / "trimmed.srt"

@@ -200,7 +200,7 @@ def auto_create_metadata(
 
             def run_timestamps() -> list[dict[str, str]] | None:
                 return retry_with_backoff(
-                    lambda: generate_timestamps_for_project(target=project_dir, metadata_path=metadata_path, profile=profile, save=False),
+                    lambda: generate_timestamps_for_project(target=project_dir, metadata_path=metadata_path, profile=profile, save=False, captions_path=captions_path),
                     max_retries=3,
                     base_delay=2.0,
                     step_name="Timestamps generation",

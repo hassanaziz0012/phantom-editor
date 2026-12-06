@@ -31,7 +31,6 @@ from metadata.recommendations.embed_my_videos import (
     generate_video_embeddings,
 )
 from metadata.recommendations.summarize_my_channel import (
-    DEFAULT_OUTPUT_PATH as DEFAULT_SUMMARY_OUTPUT_PATH,
     load_existing_videos,
     summarize_channel,
 )

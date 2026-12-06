@@ -14,13 +14,12 @@ import argparse
 import json
 import logging
 import os
-import re
 import sys
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 
@@ -67,17 +66,6 @@ def resolve_api_key(api_key: Optional[str] = None) -> str:
             "GEMINI_API_KEY_1 is not set in environment or .env file."
         )
     return key.strip()
-
-
-def resolve_api_keys(
-    api_keys: Optional[Union[str, List[str]]] = None,
-    api_key: Optional[Union[str, List[str]]] = None,
-) -> List[str]:
-    """Compatibility wrapper returning the single resolved Gemini API key in a list."""
-    val = api_key or api_keys
-    if isinstance(val, (list, tuple)) and val:
-        val = val[0]
-    return [resolve_api_key(val if isinstance(val, str) else None)]
 
 
 def build_embedding_text(video: Dict[str, Any]) -> str:

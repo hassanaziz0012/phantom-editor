@@ -258,6 +258,7 @@ def select_recommendations_with_claude(
     candidate_map = {c["video_id"]: c for c in candidates}
 
     recommendations: List[Dict[str, Any]] = []
+    seen_ids: set = set()
     for item in parsed:
         if not isinstance(item, dict):
             continue
@@ -266,12 +267,12 @@ def select_recommendations_with_claude(
             continue
 
         candidate_info = candidate_map.get(vid)
-        video_title = candidate_info.get("title", "") if candidate_info else ""
-        video_url = (
-            candidate_info.get("url")
-            if candidate_info
-            else f"https://www.youtube.com/watch?v={vid}"
-        )
+        if candidate_info is None or vid in seen_ids:
+            logger.warning("Skipping recommendation %r (not in shortlist or duplicate).", vid)
+            continue
+        seen_ids.add(vid)
+        video_title = candidate_info.get("title", "")
+        video_url = candidate_info.get("url")
 
         rank_val = item.get("rank")
         try:
@@ -290,7 +291,7 @@ def select_recommendations_with_claude(
 
     # Sort by rank
     recommendations.sort(key=lambda r: r["rank"])
-    return recommendations
+    return recommendations[:3]
 
 
 def recommend_videos_for_project(

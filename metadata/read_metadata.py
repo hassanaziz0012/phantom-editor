@@ -31,10 +31,7 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Optional, Union
-
-if TYPE_CHECKING:
-    from youtube_api.models import VideoSeed
+from typing import Any, Callable, Optional, Union
 
 
 # ---------------------------------------------------------------------------
@@ -262,17 +259,6 @@ class VideoMetadata:
     def to_json(self, indent: int = 4) -> str:
         """Format metadata as a JSON string."""
         return json.dumps(self.to_dict(), indent=indent, ensure_ascii=False)
-
-    def to_seed(self) -> VideoSeed:
-        """Convert into a VideoSeed instance for recommendation calculations."""
-        # Import lazily to prevent circular dependencies
-        from youtube_api.models import VideoSeed
-        return VideoSeed(
-            title=self.title,
-            description=self.description,
-            tags=list(self.tags),
-            category_id=self.category_id,
-        )
 
     def save(self, destination: Optional[Union[str, Path]] = None) -> Path:
         """

@@ -3,7 +3,7 @@
 Skip Repackaging a Video
 ========================
 A video whose 48h performance check found its CTR below the channel's 28-day CTR sits at
-Needs Repackaging (Stage 10) in `phantom projects status`. This command keeps its title and
+Needs Repackaging (Stage 9) in `phantom projects status`. This command keeps its title and
 thumbnail as they are and moves it back to Uploaded:
 
     phantom meta skip-repackage <project>          # skip repackaging

@@ -15,11 +15,12 @@ import sys
 from pathlib import Path
 
 from metadata.read_metadata import write_metadata_json
+from metadata.utils import load_metadata_json
 from shared.terminal import edit_text, highlight_json
 
 # Enable GNU readline for interactive terminal editing (fixes arrow key escape sequences like ^[[D)
 try:
-    import readline
+    import readline  # noqa: F401 (enables line editing in input())
 except ImportError:
     pass
 
@@ -232,7 +233,9 @@ def main():
 
     confirm = input(f"Write to {metadata_path}? [Y/n]: ").strip().lower()
     if confirm in ['', 'y', 'yes']:
-        write_metadata_json(metadata_path, metadata)
+        # Keep any other keys already in the file (titles, timestamps, url, ...)
+        existing = load_metadata_json(metadata_path) if metadata_path.is_file() else {}
+        write_metadata_json(metadata_path, {**existing, **metadata})
         print(f"\n✅ Created {metadata_path} successfully!")
     else:
         print("\n❌ Aborted. No file was written.")
