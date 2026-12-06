@@ -178,7 +178,10 @@ def plan_rows(project: Path, plan: dict) -> list[dict]:
             segments = build_segments(clip, sentences, words)
         except (ValueError, IndexError):
             segments = []
-        hook = _range(clip.get("hook"), len(sentences))
+        try:
+            hook = _range(clip.get("hook"), len(sentences))
+        except ValueError:   # bad ranges from the LLM: the row still shows, without a hook
+            hook = None
         scores = clip.get("scores") or {}
         folder = plans.find_clip_dir(project, clip)
         short = folder / "short.mp4" if folder else None
@@ -227,7 +230,7 @@ def sync_project(project: Path, plan: dict | None = None, service=None, spreadsh
     if plan is None:
         plan = plans.load_plan(project)
         if plan is None:
-            raise FileNotFoundError(f"{plans.plan_path(project)} not found: run `phantom shorts make --dry-run` first")
+            raise FileNotFoundError(f"{plans.plan_path(project)} not found: run `phantom shorts make --plan-only` first")
     if plans.assign_ids(plan, project, write_meta=not dry_run) and not dry_run:
         plans.save_plan(project, plan)
 
