@@ -198,7 +198,7 @@ def main():
         add(f"Retention: avg {fmt(rt.get('avg_pct_watched'))}% watched, avg view {fmt(mins(rt.get('avg_view_duration_sec')))} min, "
             f"at 0:30 {fmt(rt.get('retention_at_30s'))}% (typical {rt.get('typical_retention_at_30s')}), "
             f"curve points vs typical {rt.get('points_vs_typical')}.\n")
-        moments = [f"{m['type']} {m['start_sec']:.0f}–{m['end_sec']:.0f}s"
+        moments = [f"{m['type']} {m['start_sec']:.0f}–{'?' if m.get('end_sec') is None else format(m['end_sec'], '.0f')}s"
                    + (f" ({m['vs_your_average']})" if m.get("vs_your_average") else "")
                    for m in rt.get("key_moments") or []]
         if moments:

@@ -7,7 +7,7 @@ import math, random
 from plumbing.core import S, T, sfx
 import doodles as D
 import blocks
-from sketch import (Sk, esc, est_w, INK, GREY, LGREY, FAINT, RED, RED_BG, GREEN, GREEN_BG, BLUE, BLUE_BG, ORANGE,
+from sketch import (Sk, INK, GREY, LGREY, FAINT, RED, RED_BG, GREEN, GREEN_BG, BLUE, BLUE_BG, ORANGE,
                     YEL_BG, VIOLET, VIO_BG, CLAUDE, CLAUDE_BG)
 
 blocks.LIST.update(

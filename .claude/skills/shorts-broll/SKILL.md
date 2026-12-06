@@ -52,7 +52,8 @@ to finalize them:
 1. **Setup + read**: `python3 $KIT/shorts/setup.py "<project>" <id> && cat "$B/research/brief.md"` (one
    call). setup writes the transcript in Short time (`T('phrase')` works as in long-form, hook first),
    links the assets, copies the scenes template, and writes `brief.md`: title, hook, plan, the long-form
-   storyboard lines and scene code over these spans, the assets table and the word timings.
+   storyboard lines and scene code over these spans, the assets table and the word timings. The Short takes
+   the long-form build's theme (`research/theme.txt`, light or dark); write scenes the same way for both.
 2. **Beat board**: write `$B/research/storyboard.md`, one line per beat in order: scene id, time window,
    FACE / stacked / full, the one thing on screen (exact text, what a ring or push targets), the word it
    lands on, the asset. Follow *Pacing* below. build.py stops without it, and it is what the user edits later.
@@ -73,7 +74,8 @@ to finalize them:
 6. **Render + compose**: `bash $KIT/shorts/finish.sh "$B"`. It renders (at most 3 renders run at once across
    Shorts), recomposes with `phantom shorts make --only <id> --no-sheet` and writes the switch sheet. It
    returns within ~4 minutes: on `RUNNING` (exit 3) run the same command again; on exit 1 read the log tail
-   it prints. make.py warns when the B-roll is stale (re-run setup and check).
+   it prints; after a failed render, fix the cause and re-run with `--force` to retry even if no input changed.
+   make.py warns when the B-roll is stale (re-run setup and check).
 7. **Check the cut**: Read `$B/research/switch-sheet.jpg` once (frames of `short.mp4` just before and after
    every layout switch). Fix a broken switch, then re-run `finish.sh`.
 8. **Report**: per Short the path, the face / stacked / full split, new assets fetched, and anything for
@@ -100,7 +102,7 @@ to finalize them:
   beat ends: items × step ≤ beat length − 1 s. 40 nodes in a 2 s beat need a step of 0.025 s, or fewer nodes.
 - **Words**: pictures over text. At most ~6 words per beat, except where the text is the subject (a quote,
   a prompt). Captions already show every spoken word.
-- Same style as long-form (Excalidraw light, Excalifont, rough strokes, hatched pastels), recomposed for
+- Same style and theme as long-form (Excalidraw, Excalifont, rough strokes, hatched pastels), recomposed for
   vertical: never copy long-form coordinates.
 - Facts: as excalidraw-broll (only numbers the user said or a real screenshot shows). A beat never puts a
   claim next to a screenshot that says otherwise (a "FREE" slam over a page showing a price): show what the

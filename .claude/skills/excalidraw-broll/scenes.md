@@ -37,6 +37,9 @@ than 28 px. Times are **absolute seconds**: `T('phrase')` is the first match in 
 never before 0.5 s into the scene (use `at` for element times inside scenes). `t=None` means the
 element is already there when the scene opens. Every `sid` is unique within its scene.
 
+The template `scenes.py` imports only what it uses. Add the rest as needed: `import doodles as D`,
+`from plumbing.core import sfx`, and `esc`, `est_w` and the colours below `from sketch import ...`.
+
 ```python
 k = K(c, kw, 'scene_name', n)          # n = list item for the corner tag, or omit
 # shapes (stroke=, fill=, fs='hachure'|'solid'|'cross-hatch'|'zigzag', sw=, rough_=, dash=[14,12])
@@ -66,7 +69,9 @@ return k.done()
   entry: `(t, blocks.s_listcard, {'n': 3, 'check_x': 860, 'item_at': T('phrase')})`. `item_at` must land at least
   1 s before the card ends, or the label is still being written when the card exits.
 - Colours: `INK GREY LGREY FAINT`, then `RED/RED_BG GREEN/GREEN_BG BLUE/BLUE_BG ORANGE/YEL_BG VIOLET/VIO_BG
-  CLAUDE/CLAUDE_BG`. Excalidraw's palette; one accent per idea.
+  CLAUDE/CLAUDE_BG`. Excalidraw's palette; one accent per idea. Always the light palette, even for a dark
+  project: with `research/theme.txt` = dark, the build remaps every colour like Excalidraw's dark mode
+  (`plumbing/theme.py`), and screenshots, videos and logos keep their own colours.
 - SFX: `sfx(name, hit_abs, vol)`. Volume 0.15-0.3, and the peak lands on `hit`. Names: whoosh,
   whoosh-short, whoosh-high, whoosh-low, pop, pop-low, click, click-soft, key-press, typing, chime, sparkle,
   impact-bass-1, riser. Transitions add their own whooshes. Add effects only for visible hits: a number

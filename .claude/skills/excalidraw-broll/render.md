@@ -18,7 +18,7 @@ SKILL.md: one place per rule, no dates or stories.
    `research/qc.txt`, and exits 1. Report it to the user and find the cause; `QC_FORCE=1` delivers anyway
    (only when the user says so). Run it by hand on any cut: `cd <broll> && python3 $KIT/scripts/plumbing/qc.py ../final.mp4`.
    Typical: a 7 min video at 86% B-roll takes ~14.5 min (chrome ~43 s of video per minute, assemble ~1.5x
-   realtime). Time scales with B-roll seconds + film length. `--test FROM TO` renders just that span to `renders/test.mp4` (not delivered) with its own
+   realtime). Time scales with B-roll seconds + film length. `--test FROM TO` renders just that span to `renders/test.mp4` (not delivered; its plan goes to `research/render-plan.test.json`, so the real plan is untouched) with its own
    `research/test-sheet.jpg`. After changing the render path, render the full film with `--test 0 <end>` and
    run `tools.py compare renders/test.mp4 ../final.mp4` against a known-good cut (in sync: mean SSIM ~0.99+).
    A short test can pass while the full film drifts.
@@ -38,6 +38,15 @@ background re-encode if its keyframes are over 1 s apart) and `pip.mp4` (the fac
 - The constants live in `sketch.py` (`PIP`, `PIP_CLEAR`). Previews (index.html: snap.sh, layout.py) show
   it as `<video>` clips from build.py; the final render draws it with ffmpeg in `plumbing/assemble.py`
   (same box, rounded border + shadow, same pop in/out). Change both if you change its look.
+
+## Theme (light / dark) in the kit
+
+- `research/theme.txt` (`dark`; missing = light) is read by `plumbing/theme.py`. `Sk.done()` runs every
+  emitted part, k.css and k.js through `theme.recolor()` (Excalidraw's `invert(93%) hue-rotate(180deg)`
+  on each colour value), so scenes and doodles keep using the light palette. Not recoloured: images,
+  videos, `k.logo` brand colours (near-black ones fall back to ink), `k.fill('#000')`. Also themed: the
+  Shorts page bg (make.py samples it for padding), `fileshot.py`'s editor look, X embeds in `shoot.py`.
+  The face square border stays `#1e1e1e` in both. shorts/setup.py copies the long-form theme.txt.
 
 ## When something breaks that SKILL.md and these files don't cover
 

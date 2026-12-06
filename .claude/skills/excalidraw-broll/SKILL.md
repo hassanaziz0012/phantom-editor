@@ -12,7 +12,7 @@ description: Use when the user asks to create Excalidraw-style (hand-drawn, whit
 > in `broll-reviewer.md`, the scene API in `scenes.md`, kit internals in `render.md`.
 
 The user records face-only talking-head videos. This skill turns `final.mp4` into a B-roll cut: about 80%
-of the runtime is full-screen, light, Excalidraw-style B-roll made with HyperFrames, the rest is the face
+of the runtime is full-screen Excalidraw-style B-roll made with HyperFrames, the rest is the face
 full screen. During B-roll the face stays in a rounded square at the bottom right. Audio is the original
 voice plus quiet BGM and SFX. No captions.
 
@@ -60,6 +60,8 @@ Keep `broll/HANDOFF.md` updated after each step so a run can resume after rate l
 1. **Setup**: `bash $KIT/setup.sh "<project>"` with `run_in_background` (about 2 min; safe to re-run).
    It creates `<project>/broll/` and writes the transcript in its first seconds, so go straight on to
    step 2: `BROLL="<project>/broll" python3 $KIT/scripts/tools.py plan` waits for it.
+   Theme: light unless the user asks for dark; then `echo dark > <project>/broll/research/theme.txt` (any
+   time; the next build picks it up). Write scenes exactly the same either way: see Colours in `scenes.md`.
 2. **Storyboard**: decide the face segments and B-roll scenes (rules below). Write
    `broll/research/storyboard.md`, one entry per segment in board order: scene id, time window, FACE or
    concept, what must be visible (exact on-screen text, what each ring/arrow points at), the real assets
@@ -135,7 +137,7 @@ sits above the scene, so anything drawn under it is hidden.
 
 ## Make it unique (not templated)
 
-The style is fixed: Excalidraw light, Excalifont, rough strokes, hatched pastels, dotted grid, paper/pan
+The style is fixed: Excalidraw (light, or dark per `research/theme.txt`), Excalifont, rough strokes, hatched pastels, dotted grid, paper/pan
 transitions. The compositions must come from this video's content.
 
 - Pick the shape of the information first, then draw it: a number that lands, a myth struck through and

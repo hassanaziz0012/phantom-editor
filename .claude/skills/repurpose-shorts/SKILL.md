@@ -22,12 +22,12 @@ Run every command from `/home/hassan/Desktop/programming/phantom-editor`. Projec
 ## Stage A: Plan and rank (no rendering)
 
 ```bash
-phantom shorts make "<project>" --dry-run
+phantom shorts make "<project>" --plan-only
 ```
 
 Don't pipe it through `tail`: the output is already short.
 
-This takes a few minutes. It prints a ranking table and adds one row per clip to the **Short Videos** tab of the content calendar sheet.
+This takes a few minutes. It prints a ranking table and adds one row per clip to the **Short Videos** tab of the content calendar sheet (check the last line says `added N`; if it says "Sheet not updated", run `phantom shorts sync "<project>"`).
 
 Then **stop** and tell the user:
 
@@ -100,7 +100,8 @@ Then stop. Do not post before the user answers.
    phantom shorts post yt "<project>"
    ```
    It schedules one Short per day and writes Status = Scheduled, Publish date and Posted URLs back to the
-   sheet. It never posts to X, Substack or email.
+   sheet. It never posts to X, Substack or email. Never pipe it through `tail`/`head`: it ends with a
+   "Summary:" list (one line per Short with publish time and URL), so read the whole output file.
 4. Report one line per Short: title, publish date, YouTube URL.
 
 ## Useful flags
