@@ -66,7 +66,7 @@ def count(path, state):
 
 def plan_info(broll):
     try:
-        p = json.load(open(os.path.join(broll, 'research', 'render-plan.json')))
+        p = json.load(open(os.path.join(broll, os.environ.get('RENDER_PLAN', 'research/render-plan.json'))))
         return p['packed_total'], p['span'][1] - p['span'][0]
     except (OSError, ValueError, KeyError):
         return None, None
@@ -101,7 +101,7 @@ def main(broll):
     if stage == 'assemble':
         print(assemble_line(broll, film))
         return
-    if stage in ('verify', 'sheet', 'deliver'):
+    if stage in ('verify', 'qc', 'sheet', 'deliver'):
         print('render finishing: %s (under a minute)' % stage)
         return
     if stage in ('wait-face', 'build'):

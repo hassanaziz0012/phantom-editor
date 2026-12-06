@@ -16,7 +16,7 @@ import re
 import subprocess
 import sys
 
-PLAN, FACE = 'research/render-plan.json', 'assets/video/face.mp4'
+PLAN, FACE = os.environ.get('RENDER_PLAN', 'research/render-plan.json'), 'assets/video/face.mp4'
 DARK = 24          # mean luma (16 = video black); the whiteboard and the face sit far above
 W, H = 64, 48      # match size; the crop is the middle-left of the frame (the face, away from the
 CROP = 'crop=800:600:520:120'   # face square and the side the paper slides in from)

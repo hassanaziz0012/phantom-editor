@@ -132,6 +132,6 @@ import json  # noqa: E402
 json.dump(dict(fps=FPS, total=round(TOTAL, 3), span=span, packed_total=round(o, 3), windows=packed,
                pip_runs=[[round(fr(a), 3), round(fr(z), 3)] for a, z in runs if fr(z) - fr(a) >= 1.5],
                pip_box=list(PIP), audio=core.audio_events()),
-          open(os.path.join(ROOT, 'research/render-plan.json'), 'w'), indent=1)
+          open(os.path.join(ROOT, 'research/render-plan.test.json' if os.environ.get('RENDER_SPAN') else 'research/render-plan.json'), 'w'), indent=1)
 print('face clips %d (%.1f s of footage extracted), face squares over B-roll %d' % (len(vids), sum(z - a for a, z in merged), len(pips)))
 print('render windows %d: Chrome renders %.1f s of %.1f s (%d face clips inside)' % (len(packed), o, span[1] - span[0], len(under)))

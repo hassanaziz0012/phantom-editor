@@ -16,7 +16,7 @@ import subprocess
 import sys
 import time
 
-PLAN = 'research/render-plan.json'
+PLAN = os.environ.get('RENDER_PLAN', 'research/render-plan.json')
 FACE, PIP = 'assets/video/face.mp4', 'assets/video/pip.mp4'
 DECO, MASK = 'assets/video/pip-deco.png', 'assets/video/pip-mask.png'
 M = 50          # decor margin around the 360 px square (room for the shadow)

@@ -4,7 +4,7 @@
 #   bash render.sh "<project>/broll" --test FROM TO   a short span only -> renders/test.mp4 (not delivered)
 # Stages (each one timed; the table is printed at the end and appended to research/render-timings.log):
 #   wait-face  setup.sh's background face.mp4 encode
-#   build      build.py -> index.html (previews) + render.html (packed B-roll windows) + research/render-plan.json
+#   build      build.py -> index.html (previews) + render.html (packed B-roll windows) + research/render-plan.json (a --test render writes render-plan.test.json instead)
 #   chrome     HyperFrames renders render.html: only the B-roll windows, no face square, no audio
 #   assemble   assemble.py (ffmpeg): face gaps from face.mp4 + packed B-roll + face square + voice/BGM/SFX
 #   verify     duration + loudness
@@ -21,10 +21,12 @@ set -euo pipefail
 B="$(cd "$1" && pwd)"; cd "$B"
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TEST=""; [ "${2:-}" = "--test" ] && TEST="$3:$4"
+PLAN=research/render-plan.json; [ -n "$TEST" ] && PLAN=research/render-plan.test.json
+export RENDER_PLAN="$PLAN"
 SRC=../final.mp4; [ -f ../final-face.mp4 ] && SRC=../final-face.mp4   # the face-only video
 
 # Kit-owned scripts (never scenes.py): projects set up before the packed render lack assemble.py.
-if [ ! -f scripts/plumbing/assemble.py ]; then
+if [ ! -f scripts/plumbing/assemble.py ] || ! rg -q "render-plan.test" scripts/build.py; then
   rm -rf scripts/plumbing
   cp -r "$KIT/scripts/plumbing" "$KIT"/scripts/{sketch.py,doodles.py,blocks.py,build.py,tools.py} scripts/
   echo "updated kit scripts in $B/scripts (scenes.py untouched)"
@@ -44,15 +46,20 @@ report() {
     printf '%s\n' "${TIMES[@]}"
     printf '%-10s %6ds\n' total "$total"; } | tee -a research/render-timings.log
 }
-trap 'kill ${PROG:-0} 2>/dev/null || true' EXIT
+trap '[ -n "${PROG:-}" ] && kill "$PROG" 2>/dev/null; true' EXIT
 
 stage wait-face
-while [ ! -f assets/video/face.mp4 ]; do sleep 10; done
+w=0
+while [ ! -f assets/video/face.mp4 ]; do
+  [ -s research/face-encode.log ] && { echo "face.mp4 encode failed, see research/face-encode.log"; exit 1; }
+  [ "$w" -ge "${FACE_WAIT:-1800}" ] && { echo "face.mp4 still missing after ${FACE_WAIT:-1800}s: re-run setup.sh"; exit 1; }
+  sleep 10; w=$((w + 10))
+done
 [ -f assets/video/pip.mp4 ] || { echo "no assets/video/pip.mp4 (the face square): re-run setup.sh"; exit 1; }
 
 stage build
 RENDER_SPAN="$TEST" python3 scripts/build.py | tail -1
-read -r FILM PACKED < <(python3 -c "import json;p=json.load(open('research/render-plan.json'));print('%.1f %.1f'%(p['span'][1]-p['span'][0],p['packed_total']))")
+read -r FILM PACKED < <(python3 -c "import json;p=json.load(open('$PLAN'));print('%.1f %.1f'%(p['span'][1]-p['span'][0],p['packed_total']))")
 
 stage chrome
 rm -f renders/.progress.json
