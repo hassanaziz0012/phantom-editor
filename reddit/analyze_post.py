@@ -59,7 +59,7 @@ class RedditPostAnalysis(BaseModel):
 # -----------------------------------------------------------------------------
 # Analysis Logic using Groq
 # -----------------------------------------------------------------------------
-def analyze_scraped_data(data: ScrapedPostData) -> RedditPostAnalysis:
+def analyze_scraped_data(data: ScrapedPostData, quiet: bool = False) -> RedditPostAnalysis:
     """
     Sends scraped Reddit post details to Groq with openai/gpt-oss-120b
     and returns a structured sentiment & rating analysis.
@@ -98,7 +98,8 @@ def analyze_scraped_data(data: ScrapedPostData) -> RedditPostAnalysis:
 Evaluate the sentiment, rate the post out of 10, and determine if it was positively or negatively received by the community.
 """
 
-    print("\n[*] Sending scraped data to Groq (model: openai/gpt-oss-120b)...")
+    if not quiet:
+        print("\n[*] Sending scraped data to Groq (model: openai/gpt-oss-120b)...")
     analysis_result = ask_groq(
         system_prompt=system_prompt,
         user_prompt=user_prompt,
@@ -200,19 +201,20 @@ async def main():
     args = parse_arguments()
     target_url = args.flag_url or args.url
 
-    print("==================================================")
-    print("   Reddit Post Sentiment Analyzer (Playwright + Groq)")
-    print("==================================================")
-    print(f"Target URL:     {target_url}")
-    print(f"Headful Mode:   {not args.headless}")
-    print(f"Groq Model:     openai/gpt-oss-120b")
-    print("==================================================")
+    if not args.json:
+        print("==================================================")
+        print("   Reddit Post Sentiment Analyzer (Playwright + Groq)")
+        print("==================================================")
+        print(f"Target URL:     {target_url}")
+        print(f"Headful Mode:   {not args.headless}")
+        print(f"Groq Model:     openai/gpt-oss-120b")
+        print("==================================================")
 
     # 1. Scrape post data with Playwright
-    scraped_data = await scrape_reddit_post(url=target_url, headless=args.headless)
+    scraped_data = await scrape_reddit_post(url=target_url, headless=args.headless, quiet=args.json)
 
     # 2. Analyze with Groq
-    analysis = analyze_scraped_data(scraped_data)
+    analysis = analyze_scraped_data(scraped_data, quiet=args.json)
 
     # 3. Print report
     if args.json:

@@ -13,7 +13,7 @@ import asyncio
 import math
 import sys
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Optional
 
 from playwright.async_api import async_playwright
 

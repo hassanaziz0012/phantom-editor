@@ -1015,7 +1015,7 @@ async def main():
     except Exception as e:
         if args.json:
             print(json.dumps({"error": f"Failed to scrape profile: {e}", "user": args.user}))
-            sys.exit(0)
+            sys.exit(1)
         else:
             print(f"[!] Error scraping profile: {e}", file=sys.stderr)
             sys.exit(1)

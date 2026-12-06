@@ -71,15 +71,19 @@ def parse_subreddit_input(subreddit_input: str, feed_type: str = "best") -> Tupl
     """
     raw = subreddit_input.strip()
 
-    # Match https://reddit.com/r/<name>, /r/<name>, r/<name>, or <name>
-    match = re.search(r"(?:https?://(?:www\.)?reddit\.com/r/|^/?r/|^)([\w\d_]+)", raw, re.IGNORECASE)
+    # A URL (with or without scheme, any reddit.com host such as www./old.) must name the subreddit as /r/<name>;
+    # anything else is /r/<name>, r/<name> or a plain <name>
+    if "reddit.com" in raw.lower():
+        match = re.match(r"(?:https?://)?(?:[\w-]+\.)*reddit\.com/r/(\w+)(?:[/?#].*)?$", raw, re.IGNORECASE)
+    else:
+        match = re.fullmatch(r"/?(?:r/)?(\w+)", raw, re.IGNORECASE)
     if not match:
         raise ValueError(f"Could not parse valid subreddit name from: {subreddit_input}")
 
     sub_name = match.group(1).lower()
 
     if feed_type not in FEED_URL_MAP:
-        feed_type = "best"
+        raise ValueError(f"Unknown feed '{feed_type}'. Choose one of: {', '.join(FEED_URL_MAP)}")
 
     url = FEED_URL_MAP[feed_type].format(sub=sub_name)
     return sub_name, url
@@ -359,7 +363,7 @@ async def main():
     except Exception as e:
         if args.json:
             print(json.dumps({"error": f"Failed to scrape subreddit feed: {e}", "subreddit": args.subreddit, "posts": []}))
-            sys.exit(0)
+            sys.exit(1)
         else:
             print(f"[!] Error scraping subreddit feed: {e}", file=sys.stderr)
             sys.exit(1)

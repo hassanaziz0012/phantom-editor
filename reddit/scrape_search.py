@@ -358,7 +358,7 @@ async def main():
     except Exception as e:
         if args.json:
             print(json.dumps({"error": f"Failed to scrape search results: {e}", "query": query, "posts": []}))
-            sys.exit(0)
+            sys.exit(1)
         else:
             print(f"[!] Error scraping search results: {e}", file=sys.stderr)
             sys.exit(1)
