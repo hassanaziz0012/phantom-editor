@@ -210,7 +210,7 @@ def main():
         "--sheet-id",
         type=str,
         default=None,
-        help="Google Sheets spreadsheet ID (defaults to GOOGLE_SHEET_ID from .env).",
+        help="Google Sheets spreadsheet ID (defaults to CONTENT_CALENDAR_SHEET_ID from .env).",
     )
     parser.add_argument(
         "--headless",
@@ -223,17 +223,6 @@ def main():
         default=None,
         dest="profile",
         help="Browser profile name for browserllm (e.g., cdp, p9222, p9223).",
-    )
-    parser.add_argument(
-        "--profile-dir",
-        type=str,
-        default=None,
-        help="Custom browser profile directory for browserllm.",
-    )
-    parser.add_argument(
-        "--no-chrome",
-        action="store_true",
-        help="Use bundled Chromium instead of system Google Chrome for browserllm.",
     )
     parser.add_argument(
         "--api-key",
@@ -335,8 +324,6 @@ def main():
             prompt_text,
             headless=args.headless,
             profile=args.profile,
-            profile_dir=args.profile_dir,
-            chrome=not args.no_chrome,
             model="sonnet",
             effort="high",
             output_json=True,

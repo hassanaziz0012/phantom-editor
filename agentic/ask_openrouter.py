@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import time
 from typing import Any, Dict, List, Optional, Tuple, Type, TypeVar, Union
 
 from pydantic import BaseModel
@@ -24,6 +25,9 @@ T = TypeVar("T", bound=BaseModel)
 
 OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
 DEFAULT_OPENROUTER_MODEL = "google/gemma-4-26b-a4b-it:free"
+
+# Attempts per key when OpenRouter answers with a 5xx
+SERVER_ERROR_ATTEMPTS = 3
 
 # Module-level pointer to the current working key index in the discovered pool
 _CURRENT_KEY_INDEX: int = 0
@@ -130,17 +134,22 @@ def ask_openrouter(
             "X-Title": "Phantom Editor",
         }
 
-        try:
-            response = requests.post(
-                OPENROUTER_API_URL,
-                headers=headers,
-                json=payload,
-                timeout=timeout,
-            )
-        except requests.RequestException as exc:
-            raise RuntimeError(
-                f"Network error while communicating with OpenRouter using '{key_name}': {exc}"
-            ) from exc
+        for attempt in range(SERVER_ERROR_ATTEMPTS):
+            try:
+                response = requests.post(
+                    OPENROUTER_API_URL,
+                    headers=headers,
+                    json=payload,
+                    timeout=timeout,
+                )
+            except requests.RequestException as exc:
+                raise RuntimeError(
+                    f"Network error while communicating with OpenRouter using '{key_name}': {exc}"
+                ) from exc
+            if response.status_code < 500 or attempt == SERVER_ERROR_ATTEMPTS - 1:
+                break
+            logger.warning("OpenRouter returned HTTP %d, retrying (%d/%d)...", response.status_code, attempt + 1, SERVER_ERROR_ATTEMPTS - 1)
+            time.sleep(2 ** attempt)
 
         # Handle rate limiting: mark key as exhausted and advance to next
         if response.status_code == 429:
@@ -166,7 +175,10 @@ def ask_openrouter(
         if not choices:
             raise RuntimeError(f"OpenRouter returned empty choices using '{key_name}': {data}")
 
-        raw_content = choices[0].get("message", {}).get("content", "")
+        raw_content = (choices[0].get("message") or {}).get("content")
+        if not raw_content:
+            # Free models sometimes return `content: null`
+            raise RuntimeError(f"OpenRouter returned empty content using '{key_name}': {data}")
 
         if schema is None:
             return raw_content

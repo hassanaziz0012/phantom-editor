@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Tuple
 
 from metadata.utils import ask_browserllm
 from shared.paths import REPO_ROOT

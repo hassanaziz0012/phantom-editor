@@ -23,14 +23,13 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import os
 import sys
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
 
-from projects.google_sheet_utils import get_sheets_service, get_spreadsheet_id
+from projects.google_sheet_utils import _escape_formula, get_sheets_service, get_spreadsheet_id
 
 logger = logging.getLogger("phantom.ideas.export")
 
@@ -109,13 +108,13 @@ class ContentIdea:
         for h in headers:
             h_norm = h.strip().lower()
             if "idea" in h_norm or "title" in h_norm:
-                row.append(str(self.idea or "").strip())
+                row.append(_escape_formula(str(self.idea or "").strip()))
             elif "source type" in h_norm or "type" in h_norm:
-                row.append(str(self.source_type or "YT Comments").strip())
+                row.append(_escape_formula(str(self.source_type or "YT Comments").strip()))
             elif "source" in h_norm:
-                row.append(str(self.source or "").strip())
+                row.append(_escape_formula(str(self.source or "").strip()))
             elif "confidence" in h_norm or "score" in h_norm:
-                row.append(str(self.confidence_score if self.confidence_score is not None else "").strip())
+                row.append(_escape_formula(str(self.confidence_score if self.confidence_score is not None else "").strip()))
             elif "format" in h_norm:
                 row.append(formats_str)
             else:
@@ -202,34 +201,6 @@ def set_decision_dropdown(service, spreadsheet_id: str, sheet_name: str, col_idx
             }
         }]},
     ).execute()
-
-
-def append_idea(
-    idea: str,
-    source: str = "",
-    source_type: str = "YT Comments",
-    confidence_score: Union[str, int, float] = "",
-    best_formats: Union[List[str], str] = "",
-    spreadsheet_id: Optional[str] = None,
-    sheet_name: str = IDEAS_SHEET_NAME,
-    service=None,
-) -> Dict[str, Any]:
-    """
-    Appends a single content idea to the Google Sheet.
-    """
-    content_idea = ContentIdea(
-        idea=idea,
-        source=source,
-        source_type=source_type,
-        confidence_score=confidence_score,
-        best_formats=best_formats,
-    )
-    return export_ideas_to_sheet(
-        ideas=[content_idea],
-        spreadsheet_id=spreadsheet_id,
-        sheet_name=sheet_name,
-        service=service,
-    )
 
 
 def export_ideas_to_sheet(

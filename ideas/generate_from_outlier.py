@@ -113,9 +113,7 @@ def print_terminal_results(
     video_id: str,
     title: str,
     channel_title: str,
-    outlier_score: Optional[float],
     view_count: Optional[int],
-    is_outlier: bool,
     ideas: List[Dict[str, Any]],
     exported: bool = False,
     summary_preview: str = "",
@@ -133,10 +131,6 @@ def print_terminal_results(
     print(f"  {c.BOLD}Video URL:{c.RESET}      {c.BRIGHT_YELLOW}https://youtu.be/{video_id}{c.RESET}")
 
     status_badges = []
-    if is_outlier:
-        status_badges.append(f"{c.BRIGHT_GREEN}[OUTLIER VIDEO]{c.RESET}")
-    if outlier_score is not None and outlier_score > 0:
-        status_badges.append(f"{c.YELLOW}Outlier Score: {outlier_score:.2f}x{c.RESET}")
     if view_count:
         status_badges.append(f"{c.CYAN}Views: {view_count:,}{c.RESET}")
 
@@ -195,12 +189,6 @@ def main():
         help="Skip saving generated ideas to Google Sheets.",
     )
     parser.add_argument(
-        "--fresh-summary", "--resummarize",
-        action="store_true",
-        dest="fresh_summary",
-        help="Force a fresh video summary (retained for backward compatibility).",
-    )
-    parser.add_argument(
         "--model", "-m",
         type=str,
         default=None,
@@ -212,17 +200,6 @@ def main():
         default=None,
         dest="profile",
         help="Browser profile name for browserllm (e.g. cdp, p9222, p9223).",
-    )
-    parser.add_argument(
-        "--profile-dir",
-        type=str,
-        default=None,
-        help="Custom browser profile directory for browserllm.",
-    )
-    parser.add_argument(
-        "--no-chrome",
-        action="store_true",
-        help="Use bundled Chromium instead of system Google Chrome for browserllm.",
     )
     parser.add_argument(
         "--sheet-id",
@@ -265,8 +242,6 @@ def main():
     channel_name = meta.get("channel_title", "")
     description = meta.get("description", "")
     view_count = meta.get("view_count")
-    outlier_score = None
-    is_outlier = False
 
     if not args.json:
         print(f"  {Colors.GREEN}✓ Title: {title}{Colors.RESET}")
@@ -314,8 +289,6 @@ def main():
         claude_raw_response = ask_browserllm(
             prompt_text,
             profile=args.profile,
-            profile_dir=args.profile_dir,
-            chrome=not args.no_chrome,
             output_json=True,
         )
     except Exception as e:
@@ -348,8 +321,6 @@ def main():
         "video_url": video_url,
         "title": title,
         "channel_name": channel_name,
-        "is_outlier": is_outlier,
-        "outlier_score": outlier_score,
         "summary": summary,
         "takeaways": takeaways,
         "ideas": ideas,
@@ -373,9 +344,7 @@ def main():
             video_id=video_id,
             title=title,
             channel_title=channel_name,
-            outlier_score=outlier_score,
             view_count=view_count,
-            is_outlier=is_outlier,
             ideas=ideas,
             exported=bool(exported_count > 0),
             summary_preview=summary,

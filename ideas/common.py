@@ -137,8 +137,8 @@ def parse_ideas_response(response_text: str) -> List[Dict[str, Any]]:
     if not response_text.strip():
         return []
 
-    logger.warning("Could not parse a JSON list of ideas from the response. Returning raw text as a single entry.")
-    return [{"source": "BrowserLLM Raw Response", "idea": response_text.strip()}]
+    logger.warning("Could not parse a JSON list of ideas from the response; returning no ideas. Raw reply: %s", response_text.strip())
+    return []
 
 
 def extract_json_list(response_text: str) -> Optional[List[Any]]:

@@ -22,7 +22,7 @@ from typing import List
 
 
 from ideas.export_ideas_to_sheet import IDEAS_SHEET_NAME, column_letter, ensure_ideas_sheet_headers
-from projects.google_sheet_utils import get_sheets_service, get_spreadsheet_id
+from projects.google_sheet_utils import _escape_formula, get_sheets_service, get_spreadsheet_id
 
 ARCHIVE_SHEET_NAME = "Ideas Archive"
 
@@ -65,7 +65,7 @@ def archive_reviewed_ideas(spreadsheet_id: str = None, dry_run: bool = False) ->
     if dry_run or not reviewed:
         return summary
 
-    # Archive first: if the rewrite below fails, rows are duplicated rather than lost.
+    # Archive first: if the rewrite below fails, reviewed rows are duplicated rather than lost.
     ensure_archive_sheet(service, sheet_id, headers)
     today = date.today().isoformat()
     service.spreadsheets().values().append(
@@ -73,20 +73,18 @@ def archive_reviewed_ideas(spreadsheet_id: str = None, dry_run: bool = False) ->
         range=f"'{ARCHIVE_SHEET_NAME}'!A:{column_letter(len(headers))}",
         valueInputOption="USER_ENTERED",
         insertDataOption="INSERT_ROWS",
-        body={"values": [r + [today] for r in reviewed]},
+        body={"values": [[_escape_formula(c) for c in r] + [today] for r in reviewed]},
     ).execute()
 
-    service.spreadsheets().values().clear(
+    # One update over the old range: the remaining rows plus blank padding for the
+    # freed rows. Never clear first, so a failed write can't lose unreviewed ideas.
+    padded = remaining + [[""] * len(headers)] * (len(rows) - len(remaining))
+    service.spreadsheets().values().update(
         spreadsheetId=sheet_id,
-        range=f"{IDEAS_SHEET_NAME}!A2:{last_col}",
+        range=f"{IDEAS_SHEET_NAME}!A2:{last_col}{len(rows) + 1}",
+        valueInputOption="USER_ENTERED",
+        body={"values": [[_escape_formula(c) for c in r] for r in padded]},
     ).execute()
-    if remaining:
-        service.spreadsheets().values().update(
-            spreadsheetId=sheet_id,
-            range=f"{IDEAS_SHEET_NAME}!A2",
-            valueInputOption="USER_ENTERED",
-            body={"values": remaining},
-        ).execute()
 
     return summary
 

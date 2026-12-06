@@ -75,11 +75,30 @@ def extract_json_block(text: str) -> str:
     return text
 
 
+_CURLY_QUOTES = str.maketrans({"\u201c": '"', "\u201d": '"', "\u2018": "'", "\u2019": "'"})
+
+
 def parse_json_response(response_text: str) -> Any:
     """Extracts and parses JSON object or array from LLM response."""
     json_text = extract_json_block(response_text)
-    json_text = json_text.replace("\u201c", '"').replace("\u201d", '"').replace("\u2018", "'").replace("\u2019", "'")
-    return json.loads(json_text)
+    # Valid JSON first: curly quotes inside string values are legitimate content.
+    try:
+        return json.loads(json_text)
+    except json.JSONDecodeError as first_error:
+        error = first_error
+    try:
+        return json.loads(json_text.translate(_CURLY_QUOTES))
+    except json.JSONDecodeError:
+        pass
+    # Prose with brackets before the JSON: try each later "{" / "[" as the start.
+    decoder = json.JSONDecoder()
+    for text in (json_text, json_text.translate(_CURLY_QUOTES)):
+        for match in re.finditer(r"[{\[]", text):
+            try:
+                return decoder.raw_decode(text[match.start():])[0]
+            except json.JSONDecodeError:
+                continue
+    raise error
 
 
 def parse_structured_response(response_text: str, schema: Schema) -> Any:

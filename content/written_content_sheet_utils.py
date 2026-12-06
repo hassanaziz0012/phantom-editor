@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 
-from projects.google_sheet_utils import get_sheets_service, get_spreadsheet_id
+from projects.google_sheet_utils import _escape_formula, get_sheets_service, get_spreadsheet_id
 
 WRITTEN_SHEET_NAME = "Written"
 DEFAULT_WRITTEN_HEADERS = ["Post", "Platform", "Status", "URL", "Media"]
@@ -186,15 +186,15 @@ def append_written_post(
     row_data = [""] * row_len
 
     if col_map["post"] >= 0:
-        row_data[col_map["post"]] = post
+        row_data[col_map["post"]] = _escape_formula(post)
     if col_map["platform"] >= 0:
-        row_data[col_map["platform"]] = norm_platform
+        row_data[col_map["platform"]] = _escape_formula(norm_platform)
     if col_map["status"] >= 0:
         row_data[col_map["status"]] = norm_status
     if col_map["url"] >= 0:
-        row_data[col_map["url"]] = url
+        row_data[col_map["url"]] = _escape_formula(url)
     if col_map["media"] >= 0:
-        row_data[col_map["media"]] = media
+        row_data[col_map["media"]] = _escape_formula(media)
 
     # Find the next available empty row (starting from row 2) so we preserve
     # the user's existing pre-formatted dropdown smart chips and styles.
@@ -294,58 +294,6 @@ def list_written_posts(
         )
 
     return records
-
-
-def update_written_post(
-    row_index: int,
-    updates: Dict[str, str],
-    spreadsheet_id: Optional[str] = None,
-    sheet_name: str = WRITTEN_SHEET_NAME,
-    service=None,
-) -> bool:
-    """
-    Updates specific fields for a row in the 'Written' sheet.
-    `updates` dict keys can include: post, platform, status, url, media.
-    """
-    if row_index < 2:
-        raise ValueError(f"Invalid row_index {row_index} for update (row 1 is header).")
-
-    sheet_id = get_spreadsheet_id(spreadsheet_id)
-    if service is None:
-        service = get_sheets_service()
-
-    headers = ensure_written_sheet_headers(service, sheet_id, sheet_name)
-    col_map = parse_written_header_mapping(headers)
-
-    result = service.spreadsheets().values().get(
-        spreadsheetId=sheet_id,
-        range=f"{sheet_name}!A{row_index}:Z{row_index}",
-    ).execute()
-    current_values = result.get("values", [[]])[0]
-    while len(current_values) < len(headers):
-        current_values.append("")
-
-    for k, v in updates.items():
-        k_norm = k.strip().lower()
-        if k_norm == "platform":
-            v = format_platform(v)
-        elif k_norm == "status":
-            v = v.strip().capitalize()
-
-        if k_norm in col_map and col_map[k_norm] >= 0:
-            target_col = col_map[k_norm]
-            while len(current_values) <= target_col:
-                current_values.append("")
-            current_values[target_col] = str(v)
-
-    service.spreadsheets().values().update(
-        spreadsheetId=sheet_id,
-        range=f"{sheet_name}!A{row_index}:{row_index}",
-        valueInputOption="USER_ENTERED",
-        body={"values": [current_values]},
-    ).execute()
-
-    return True
 
 
 def main():
