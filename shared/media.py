@@ -1,8 +1,30 @@
-"""ffmpeg helpers."""
+"""ffmpeg/ffprobe helpers and the media file types the repo recognises."""
 
 import subprocess
 from pathlib import Path
 from typing import Optional
+
+# The one list of what counts as a video / audio file, for every command that scans folders.
+VIDEO_EXTENSIONS = frozenset({
+    ".mp4", ".webm", ".mov", ".mkv", ".avi", ".m4v", ".flv", ".wmv", ".mpg", ".mpeg", ".3gp",
+})
+AUDIO_EXTENSIONS = frozenset({".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus"})
+
+
+def is_video_file(path: str | Path) -> bool:
+    return Path(path).suffix.lower() in VIDEO_EXTENSIONS
+
+
+def probe_duration(path: str | Path) -> float:
+    """Container duration of a media file in seconds. Raises RuntimeError if ffprobe can't read it."""
+    result = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+        capture_output=True, text=True,
+    )
+    try:
+        return float(result.stdout.strip())
+    except ValueError:
+        raise RuntimeError(f"ffprobe could not read the duration of {path}: {result.stderr.strip() or 'no output'}") from None
 
 
 def extract_audio(

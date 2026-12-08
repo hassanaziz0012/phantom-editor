@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 
-from projects.google_sheet_utils import _escape_formula, get_sheets_service, get_spreadsheet_id
+from projects.google_sheet_utils import escape_formula, get_sheets_service, get_spreadsheet_id
 
 WRITTEN_SHEET_NAME = "Written"
 DEFAULT_WRITTEN_HEADERS = ["Post", "Platform", "Status", "URL", "Media"]
@@ -186,15 +186,15 @@ def append_written_post(
     row_data = [""] * row_len
 
     if col_map["post"] >= 0:
-        row_data[col_map["post"]] = _escape_formula(post)
+        row_data[col_map["post"]] = escape_formula(post)
     if col_map["platform"] >= 0:
-        row_data[col_map["platform"]] = _escape_formula(norm_platform)
+        row_data[col_map["platform"]] = escape_formula(norm_platform)
     if col_map["status"] >= 0:
         row_data[col_map["status"]] = norm_status
     if col_map["url"] >= 0:
-        row_data[col_map["url"]] = _escape_formula(url)
+        row_data[col_map["url"]] = escape_formula(url)
     if col_map["media"] >= 0:
-        row_data[col_map["media"]] = _escape_formula(media)
+        row_data[col_map["media"]] = escape_formula(media)
 
     # Find the next available empty row (starting from row 2) so we preserve
     # the user's existing pre-formatted dropdown smart chips and styles.

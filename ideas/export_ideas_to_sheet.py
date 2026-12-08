@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
 
-from projects.google_sheet_utils import _escape_formula, get_sheets_service, get_spreadsheet_id
+from projects.google_sheet_utils import column_letter, escape_formula, get_sheets_service, get_spreadsheet_id
 
 logger = logging.getLogger("phantom.ideas.export")
 
@@ -108,13 +108,13 @@ class ContentIdea:
         for h in headers:
             h_norm = h.strip().lower()
             if "idea" in h_norm or "title" in h_norm:
-                row.append(_escape_formula(str(self.idea or "").strip()))
+                row.append(escape_formula(str(self.idea or "").strip()))
             elif "source type" in h_norm or "type" in h_norm:
-                row.append(_escape_formula(str(self.source_type or "YT Comments").strip()))
+                row.append(escape_formula(str(self.source_type or "YT Comments").strip()))
             elif "source" in h_norm:
-                row.append(_escape_formula(str(self.source or "").strip()))
+                row.append(escape_formula(str(self.source or "").strip()))
             elif "confidence" in h_norm or "score" in h_norm:
-                row.append(_escape_formula(str(self.confidence_score if self.confidence_score is not None else "").strip()))
+                row.append(escape_formula(str(self.confidence_score if self.confidence_score is not None else "").strip()))
             elif "format" in h_norm:
                 row.append(formats_str)
             else:
@@ -173,15 +173,6 @@ def ensure_ideas_sheet_headers(
 
     return headers
 
-
-def column_letter(col_idx: int) -> str:
-    """0-based column index -> A1 column letter (0 -> A, 26 -> AA)."""
-    letters = ""
-    col_idx += 1
-    while col_idx:
-        col_idx, rem = divmod(col_idx - 1, 26)
-        letters = chr(ord("A") + rem) + letters
-    return letters
 
 
 def set_decision_dropdown(service, spreadsheet_id: str, sheet_name: str, col_idx: int) -> None:

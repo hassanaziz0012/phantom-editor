@@ -27,7 +27,7 @@ import json
 import sys
 from pathlib import Path
 
-from projects.google_sheet_utils import get_sheets_service, get_spreadsheet_id
+from projects.google_sheet_utils import column_letter, get_sheets_service, get_spreadsheet_id
 from shared.paths import YT_PROJECTS_DIR
 from shorts import plan as plans
 
@@ -46,13 +46,6 @@ FILL_ONCE = {"title"}
 REPLACED = "replaced"
 
 
-def column_letter(idx: int) -> str:
-    """0-based column index -> A1 letter (0 -> A, 26 -> AA)."""
-    letters, idx = "", idx + 1
-    while idx:
-        idx, rem = divmod(idx - 1, 26)
-        letters = chr(ord("A") + rem) + letters
-    return letters
 
 
 def _key(header: str) -> str:

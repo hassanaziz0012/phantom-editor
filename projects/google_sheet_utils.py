@@ -114,8 +114,15 @@ def get_sheets_service(
     """
     Authenticate and return an authorized Google Sheets API service resource
     using Google Cloud Service Account credentials.
+
+    The default service (no arguments) is built once per process and reused.
     """
+    global _DEFAULT_SERVICE
     from googleapiclient.discovery import build
+
+    default = service_account_email is None and private_key is None and credentials is None
+    if default and _DEFAULT_SERVICE is not None:
+        return _DEFAULT_SERVICE
 
     if credentials is None:
         credentials = get_service_account_credentials(
@@ -123,7 +130,13 @@ def get_sheets_service(
             private_key=private_key,
         )
 
-    return build("sheets", "v4", credentials=credentials)
+    service = build("sheets", "v4", credentials=credentials)
+    if default:
+        _DEFAULT_SERVICE = service
+    return service
+
+
+_DEFAULT_SERVICE = None
 
 
 def parse_header_mapping(headers: List[str]) -> Dict[str, int]:
@@ -194,14 +207,15 @@ def _as_iso_date(value: str) -> str:
     return value
 
 
-def _escape_formula(value: Any) -> Any:
+def escape_formula(value: Any) -> Any:
     """Stop USER_ENTERED from turning text that starts with = + - @ into a formula."""
     if isinstance(value, str) and value[:1] in ("=", "+", "-", "@"):
         return "'" + value
     return value
 
 
-def _column_letter(idx: int) -> str:
+def column_letter(idx: int) -> str:
+    """Spreadsheet column letters for a 0-based column index (0 -> A, 26 -> AA)."""
     letters = ""
     idx += 1
     while idx:
@@ -348,8 +362,8 @@ def sync_projects_to_sheet(
     for row_num, cells in sorted(updates.items()):
         for col, value in sorted(cells.items()):
             if col != date_col:
-                value = _escape_formula(value)
-            data.append({"range": f"{sheet_name}!{_column_letter(col)}{row_num}", "values": [[value]]})
+                value = escape_formula(value)
+            data.append({"range": f"{sheet_name}!{column_letter(col)}{row_num}", "values": [[value]]})
     if data:
         service.spreadsheets().values().batchUpdate(
             spreadsheetId=sheet_id,
