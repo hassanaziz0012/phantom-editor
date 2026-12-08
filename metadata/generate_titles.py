@@ -11,16 +11,17 @@ extract the video's key facts and generate scored title candidates, then saves:
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from pathlib import Path
 from typing import Any
 
 import metadata.utils as utils
 from metadata.read_metadata import write_metadata_json
+from shared.jsonio import write_json_atomic
 
 TRAFFIC_GOALS = ("search", "browse", "both")
 CHANNEL_SIZES = ("small", "mid", "large")
+MAX_TITLE_CHARS = 100  # YouTube rejects longer titles
 
 
 def format_titles(data: Any) -> list[dict[str, Any]]:
@@ -33,11 +34,15 @@ def format_titles(data: Any) -> list[dict[str, Any]]:
         raise ValueError("Response has no 'top' list of titles.")
 
     results: list[dict[str, Any]] = []
+    too_long = 0
     for item in top:
         if not isinstance(item, dict):
             continue
         title = str(item.get("title") or "").strip()
         if not title:
+            continue
+        if len(title) > MAX_TITLE_CHARS:
+            too_long += 1
             continue
         results.append(
             {
@@ -54,6 +59,8 @@ def format_titles(data: Any) -> list[dict[str, Any]]:
             }
         )
 
+    if too_long:
+        print(f"⚠️  Dropped {too_long} generated title(s) longer than {MAX_TITLE_CHARS} characters.")
     if not results:
         raise ValueError("No valid titles could be parsed from response.")
 
@@ -75,40 +82,27 @@ def generate_titles_for_project(
     save: bool = True,
 ) -> list[dict[str, Any]]:
     """Generates title candidates, writes titles.json, and saves the ranked list to metadata.json."""
-    project_dir, default_meta_path, captions_path, title = utils.resolve_project_paths(target)
-    save_meta_path = metadata_path or default_meta_path
-
-    if not captions_path or not captions_path.is_file():
-        raise FileNotFoundError(f"Captions file (.srt) not found for target '{target or project_dir}'")
-
-    print(f"📖 Reading captions from {captions_path.name}...")
-    transcript = utils.parse_srt_to_timestamped_transcript(captions_path)
+    inputs = utils.load_project_inputs(target, metadata_path)
 
     print("🤖 Generating video titles with Claude via BrowserLLM...")
-    # transcript goes last so any braces inside it are never mistaken for other placeholders
-    prompt = utils.load_prompt(
+    parsed_json = utils.ask_claude_json(
         "generate_video_titles.md",
+        profile,
         traffic_goal=traffic_goal,
         channel_size=channel_size,
         thumbnail_concept=thumbnail_concept,
-        title=title,
-        transcript=transcript,
+        title=inputs.title,
+        transcript=inputs.transcript,
     )
-    raw_response = utils.ask_browserllm(prompt, model="sonnet", effort="high", output_json=True, profile=profile)
-
-    parsed_json = utils.parse_json_response(raw_response)
     titles = format_titles(parsed_json)
 
     # The full response (extracted facts, all 25 titles, flags) is long, so it lives in titles.json
-    titles_path = project_dir / "titles.json"
-    titles_path.write_text(json.dumps(parsed_json, indent=4, ensure_ascii=False) + "\n", encoding="utf-8")
-
-    # Load and update metadata.json
-    metadata = utils.load_metadata_json(save_meta_path)
-
+    # (written only when saving, like metadata.json)
+    metadata = utils.load_metadata_json(inputs.metadata_path)
     metadata["titles"] = titles
     if save:
-        write_metadata_json(save_meta_path, metadata)
+        write_json_atomic(inputs.project_dir / "titles.json", parsed_json, indent=4)
+        write_metadata_json(inputs.metadata_path, metadata)
 
     return titles
 

@@ -18,26 +18,19 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from shared.commands import python_module
-from shared.paths import REPO_ROOT
-
-from video_editing.utils import parse_srt_to_text
 from pydantic import BaseModel, Field
 
+from agentic.ask_browserllm import load_prompt
 from agentic.ask_openrouter import ask_openrouter
+from agentic.logging_setup import configure_logging
+from shared.commands import python_module
+from video_editing.utils import parse_srt_to_text
 from youtube_api.utils import extract_video_id
 
 
-# Logging setup
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    datefmt="%H:%M:%S",
-)
 logger = logging.getLogger("phantom.ideas.summarizer")
 
 DEFAULT_MODEL = "nvidia/nemotron-3-super-120b-a12b:free"
-PROMPT_PATH = REPO_ROOT / "agentic" / "prompts" / "summarize_yt_video.md"
 
 
 class VideoSummaryResponse(BaseModel):
@@ -130,16 +123,6 @@ def run_transcription(audio_path: Path, output_srt_path: Path) -> Path:
     return output_srt_path
 
 
-def load_system_prompt() -> str:
-    """Loads system prompt from agentic/prompts/summarize_yt_video.md."""
-    if PROMPT_PATH.exists():
-        return PROMPT_PATH.read_text(encoding="utf-8")
-    return (
-        "You are an expert YouTube content analyst. Provide a concise summary and "
-        "a list of key takeaways from the provided transcript strictly conforming to the JSON schema."
-    )
-
-
 def summarize_transcript(
     transcript: str,
     video_title: str = "",
@@ -149,7 +132,7 @@ def summarize_transcript(
     Sends the video transcript to OpenRouter and receives structured summary & takeaways.
     """
     logger.info("Generating summary via OpenRouter (%s)...", model)
-    system_prompt = load_system_prompt()
+    system_prompt = load_prompt("summarize_yt_video")
 
     user_prompt = f"Video Title: {video_title}\n\nTranscript:\n{transcript}" if video_title else f"Transcript:\n{transcript}"
 
@@ -235,6 +218,7 @@ def main():
     )
 
     args = parser.parse_args()
+    configure_logging()
 
     try:
         summary_obj, v_id = summarize_video(

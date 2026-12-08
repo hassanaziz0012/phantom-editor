@@ -17,7 +17,6 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import json
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -28,7 +27,7 @@ import metadata.utils as utils
 from metadata.auto_gen_desc import generate_description_for_project
 from metadata.auto_gen_tweet import generate_tweet_for_project
 from metadata.recommendations.recommend import recommend_videos_for_project
-from metadata.generate_timestamps import generate_timestamps_for_project
+from metadata.generate_timestamps import InvalidChaptersError, generate_timestamps_for_project
 from metadata.generate_titles import generate_titles_for_project
 from metadata.check_resource_links import blank_resources, check_resource_links_for_project
 from metadata.read_metadata import write_metadata_json
@@ -55,6 +54,10 @@ def retry_with_backoff(
             # The limit won't lift in a few seconds, so retrying only wastes time
             print(f"❌ {step_name} failed: usage limit reached, not retrying. {e}")
             return None
+        except InvalidChaptersError as e:
+            # Already re-asked Claude several times inside the step
+            print(f"❌ {step_name} failed: {e}")
+            return None
         except Exception as e:
             if attempt < max_retries:
                 delay = base_delay * (2 ** (attempt - 1))
@@ -65,28 +68,6 @@ def retry_with_backoff(
                 print(f"❌ {step_name} failed after {max_retries} attempts: {e}")
                 return None
     return None
-
-
-def ensure_browserllm_ready(profile: str | None = None) -> bool:
-    """Run `browserllm blank` to ensure browser window is open, then wait 1s."""
-    print("\n🌐 Ensuring BrowserLLM browser window is open...")
-    cmd = ["browserllm", "blank"]
-    if profile:
-        cmd.extend(["--profile", profile])
-    try:
-        subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=30)
-        print("   BrowserLLM window opened successfully.")
-    except subprocess.CalledProcessError as e:
-        print(f"   ⚠️  browserllm blank failed (exit code {e.returncode}): {e.stderr.strip()}")
-        print("   Continuing anyway - browser may already be open.")
-    except FileNotFoundError:
-        print("   ⚠️  'browserllm' command not found in PATH. Continuing anyway.")
-    except subprocess.TimeoutExpired:
-        print("   ⚠️  browserllm blank timed out after 30s. Continuing anyway.")
-    
-    print("   Waiting 1s for browser to stabilize...")
-    time.sleep(1)
-    return True
 
 
 def save_metadata(metadata_path: Path, metadata: dict[str, Any]) -> str:
@@ -152,9 +133,8 @@ def auto_create_metadata(
     metadata["privacyStatus"] = privacy_status or metadata.get("privacyStatus", "public")
     metadata["madeForKids"] = made_for_kids if made_for_kids is not None else metadata.get("madeForKids", False)
     metadata.setdefault("tweetTemplate", "🎬 New video just dropped! {url}")
-    metadata.setdefault("recommendations", metadata.get("recommendations", []))
-    metadata.setdefault("timestamps", metadata.get("timestamps", []))
-    metadata.setdefault("titles", metadata.get("titles", []))
+    for key in ("recommendations", "timestamps", "titles"):
+        metadata.setdefault(key, [])
 
     # Write the base fields first: the generators below read the title from metadata.json
     save_metadata(metadata_path, metadata)
@@ -164,9 +144,6 @@ def auto_create_metadata(
     if not skip_ai:
         if captions_path and captions_path.is_file():
             print(f"\n📂 Found captions file: {captions_path.name}")
-
-            # Ensure BrowserLLM browser is ready before running parallel workers
-            ensure_browserllm_ready(profile)
 
             # Define the AI generation tasks
             def run_description() -> str | None:
@@ -188,7 +165,10 @@ def auto_create_metadata(
             def run_recommendations() -> list[dict[str, Any]] | None:
                 # Recommendations embed the description. Without waiting for it, a new
                 # project has none yet and recommend.py would generate a second one.
-                description = futures["description"].result() if "description" in futures else None
+                description = futures["description"].result() or str(metadata.get("description") or "").strip()
+                if not description:
+                    print("❌ Recommendations need a description, and the description step failed.")
+                    return None
                 return retry_with_backoff(
                     lambda: recommend_videos_for_project(
                         target=project_dir, metadata_path=metadata_path, description=description, profile=profile, save=False

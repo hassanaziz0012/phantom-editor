@@ -26,11 +26,31 @@ T = TypeVar("T", bound=BaseModel)
 OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
 DEFAULT_OPENROUTER_MODEL = "google/gemma-4-26b-a4b-it:free"
 
-# Attempts per key when OpenRouter answers with a 5xx
-SERVER_ERROR_ATTEMPTS = 3
+# Attempts per key for timeouts, connection errors and 5xx answers
+MAX_ATTEMPTS = 3
+# How long a key rests after a 429 that gave no Retry-After
+DEFAULT_COOLDOWN_SECONDS = 60.0
 
-# Module-level pointer to the current working key index in the discovered pool
-_CURRENT_KEY_INDEX: int = 0
+# key name -> time.monotonic() until which that key is skipped after a 429
+_KEY_COOLDOWN_UNTIL: Dict[str, float] = {}
+
+
+def _retry_after(response: requests.Response) -> Optional[float]:
+    """Seconds from a Retry-After header, or None."""
+    try:
+        return max(0.0, float(response.headers.get("Retry-After", "")))
+    except (TypeError, ValueError):
+        return None
+
+
+def _error_code(data: Any) -> Optional[int]:
+    """The numeric code of an OpenRouter error body such as {"error": {"code": 429}}, or None."""
+    error = data.get("error") if isinstance(data, dict) else None
+    code = error.get("code") if isinstance(error, dict) else None
+    try:
+        return int(code)
+    except (TypeError, ValueError):
+        return None
 
 
 def get_openrouter_api_keys() -> List[Tuple[str, str]]:
@@ -74,9 +94,10 @@ def ask_openrouter(
     or raw response text.
 
     Sequentially attempts keys from OPENROUTER_API_KEY_1, OPENROUTER_API_KEY_2, etc.
-    If a key returns an HTTP 429 rate limit error, it is discarded for future requests
-    and execution automatically advances to the next available key. If all keys return
-    429, execution terminates.
+    If a key returns a 429 (as an HTTP status or in a 200 body), it rests for the Retry-After
+    time (default 60 s) and the next key is used. Timeouts, connection errors and 5xx answers
+    are retried with backoff; other 4xx errors fail at once. If every key is resting, a
+    RuntimeError says how long until the soonest one is usable.
 
     Args:
         system_prompt: The system message defining model behavior and instructions.
@@ -93,12 +114,9 @@ def ask_openrouter(
     Returns:
         Instance of Pydantic model (if BaseModel subclass was passed), parsed Dict, or str.
     """
-    global _CURRENT_KEY_INDEX
-
     # Prepare candidate keys
     if api_key:
         key_pool: List[Tuple[str, str]] = [("EXPLICIT_KEY", api_key)]
-        start_idx = 0
     else:
         key_pool = get_openrouter_api_keys()
         if not key_pool:
@@ -106,12 +124,6 @@ def ask_openrouter(
                 "No OpenRouter API keys found. Please define OPENROUTER_API_KEY_1, "
                 "OPENROUTER_API_KEY_2, etc. in your .env file."
             )
-        if _CURRENT_KEY_INDEX >= len(key_pool):
-            raise RuntimeError(
-                f"All available OpenRouter API keys ({len(key_pool)}) have been exhausted "
-                "due to rate limits (HTTP 429). Execution terminated."
-            )
-        start_idx = _CURRENT_KEY_INDEX
 
     payload: Dict[str, Any] = {
         "model": model,
@@ -123,10 +135,13 @@ def ask_openrouter(
     if schema is not None:
         payload["response_format"] = json_schema_response_format(schema, schema_name, strict)
 
-    # Iterate through keys sequentially, advancing on 429
-    idx = start_idx
-    while idx < len(key_pool):
-        key_name, current_key = key_pool[idx]
+    # Try each key that isn't resting after a 429; a 429 sends us on to the next key
+    soonest_wait: Optional[float] = None
+    for key_name, current_key in key_pool:
+        wait = _KEY_COOLDOWN_UNTIL.get(key_name, 0.0) - time.monotonic()
+        if wait > 0:
+            soonest_wait = wait if soonest_wait is None else min(soonest_wait, wait)
+            continue
         headers = {
             "Authorization": f"Bearer {current_key}",
             "Content-Type": "application/json",
@@ -134,40 +149,48 @@ def ask_openrouter(
             "X-Title": "Phantom Editor",
         }
 
-        for attempt in range(SERVER_ERROR_ATTEMPTS):
+        data: Any = None
+        rate_limited_for: Optional[float] = None
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            delay = float(2 ** (attempt - 1))
             try:
-                response = requests.post(
-                    OPENROUTER_API_URL,
-                    headers=headers,
-                    json=payload,
-                    timeout=timeout,
-                )
+                response = requests.post(OPENROUTER_API_URL, headers=headers, json=payload, timeout=timeout)
+            except (requests.Timeout, requests.ConnectionError) as exc:
+                if attempt == MAX_ATTEMPTS:
+                    raise RuntimeError(f"OpenRouter did not answer after {MAX_ATTEMPTS} attempts using '{key_name}': {exc}") from exc
+                logger.warning("OpenRouter %s, retrying in %.0fs (%d/%d)...", type(exc).__name__, delay, attempt, MAX_ATTEMPTS - 1)
+                time.sleep(delay)
+                continue
             except requests.RequestException as exc:
-                raise RuntimeError(
-                    f"Network error while communicating with OpenRouter using '{key_name}': {exc}"
-                ) from exc
-            if response.status_code < 500 or attempt == SERVER_ERROR_ATTEMPTS - 1:
-                break
-            logger.warning("OpenRouter returned HTTP %d, retrying (%d/%d)...", response.status_code, attempt + 1, SERVER_ERROR_ATTEMPTS - 1)
-            time.sleep(2 ** attempt)
+                raise RuntimeError(f"Network error while communicating with OpenRouter using '{key_name}': {exc}") from exc
 
-        # Handle rate limiting: mark key as exhausted and advance to next
-        if response.status_code == 429:
-            logger.warning(
-                "OpenRouter API key '%s' hit rate limit (HTTP 429). Advancing to next key...",
-                key_name,
-            )
-            idx += 1
-            if not api_key:
-                _CURRENT_KEY_INDEX = idx
+            try:
+                data = response.json()
+            except ValueError:
+                data = None
+            # A 200 can still carry an error body with its own status code
+            status = response.status_code if not response.ok else (_error_code(data) or response.status_code)
+
+            if status == 429:
+                rate_limited_for = _retry_after(response) or DEFAULT_COOLDOWN_SECONDS
+                break
+            if status >= 500 and attempt < MAX_ATTEMPTS:
+                delay = _retry_after(response) or delay
+                logger.warning("OpenRouter returned HTTP %d, retrying in %.0fs (%d/%d)...", status, delay, attempt, MAX_ATTEMPTS - 1)
+                time.sleep(delay)
+                continue
+            break
+
+        if rate_limited_for is not None:
+            _KEY_COOLDOWN_UNTIL[key_name] = time.monotonic() + rate_limited_for
+            soonest_wait = rate_limited_for if soonest_wait is None else min(soonest_wait, rate_limited_for)
+            logger.warning("OpenRouter key '%s' is rate limited (429); resting it for %.0fs and trying the next key...", key_name, rate_limited_for)
             continue
 
         if not response.ok:
-            raise RuntimeError(
-                f"OpenRouter API error (HTTP {response.status_code}) using '{key_name}': {response.text}"
-            )
-
-        data = response.json()
+            raise RuntimeError(f"OpenRouter API error (HTTP {response.status_code}) using '{key_name}': {response.text[:500]}")
+        if not isinstance(data, dict):
+            raise RuntimeError(f"OpenRouter returned a non-JSON answer using '{key_name}': {response.text[:500]}")
         if "error" in data:
             raise RuntimeError(f"OpenRouter error response using '{key_name}': {data['error']}")
 
@@ -185,10 +208,9 @@ def ask_openrouter(
 
         return parse_structured_response(raw_content, schema)
 
-    # All keys were exhausted with 429
     raise RuntimeError(
-        f"All available OpenRouter API keys ({len(key_pool)}) were exhausted "
-        "due to rate limits (HTTP 429). Execution terminated."
+        f"All {len(key_pool)} OpenRouter API key(s) are rate limited (HTTP 429). "
+        f"The soonest one is usable again in about {int(soonest_wait or DEFAULT_COOLDOWN_SECONDS)}s."
     )
 
 

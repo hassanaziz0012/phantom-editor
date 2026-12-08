@@ -7,8 +7,7 @@ import sys
 from pathlib import Path
 from typing import Tuple
 
-from metadata.utils import ask_browserllm
-from shared.paths import REPO_ROOT
+from agentic.ask_browserllm import ask_browserllm, load_prompt
 from shared.terminal import edit_text
 
 from content.written_content_sheet_utils import append_written_post
@@ -16,12 +15,12 @@ from content.written_content_sheet_utils import append_written_post
 PLATFORM_CONFIG = {
     "linkedin": {
         "title": "LINKEDIN POST",
-        "prompt_path": REPO_ROOT / "agentic" / "prompts" / "write_linkedin_post_from_yapping.md",
+        "prompt": "write_linkedin_post_from_yapping",
         "char_info": lambda post: f"Characters: {len(post)} / 3000 | Words: {len(post.split())}",
     },
     "substack": {
         "title": "SUBSTACK NOTE",
-        "prompt_path": REPO_ROOT / "agentic" / "prompts" / "write_substack_note_from_yapping.md",
+        "prompt": "write_substack_note_from_yapping",
         "char_info": lambda post: f"Characters: {len(post)} | Words: {len(post.split())}",
     },
 }
@@ -53,13 +52,7 @@ def copy_clipboard(text: str) -> bool:
 
 
 def generate_post(raw_yap: str, platform: str) -> Tuple[str, str]:
-    config = PLATFORM_CONFIG[platform]
-    prompt_path = config["prompt_path"]
-    if not prompt_path.exists():
-        raise FileNotFoundError(f"Prompt template not found at {prompt_path}")
-
-    prompt_template = prompt_path.read_text(encoding="utf-8")
-    filled_prompt = prompt_template.replace("{textwall}", raw_yap)
+    filled_prompt = load_prompt(PLATFORM_CONFIG[platform]["prompt"], textwall=raw_yap)
 
     print("Generating post with Claude via BrowserLLM...")
     response = ask_browserllm(filled_prompt, provider="claude").strip()

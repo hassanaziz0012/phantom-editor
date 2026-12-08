@@ -16,22 +16,22 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional
 
-from shared.paths import REPO_ROOT
-
-
-from ideas.common import Colors, export_ideas, fetch_recent_channel_titles, fetch_video_metadata, parse_ideas_response
+from agentic.ask_browserllm import ask_browserllm, load_prompt
+from agentic.logging_setup import configure_logging
+from ideas.common import (
+    Colors,
+    export_ideas,
+    fence_untrusted,
+    fetch_recent_channel_titles,
+    fetch_video_metadata,
+    parse_ideas_response,
+    strip_control_chars,
+)
 from youtube_api.utils import extract_video_id
 
-
-# Logging setup
-logging.basicConfig(
-    level=logging.WARNING,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    datefmt="%H:%M:%S",
-)
 logger = logging.getLogger("phantom.ideas.generate")
 
-PROMPT_TEMPLATE_PATH = REPO_ROOT / "agentic" / "prompts" / "generate_ideas_from_comments.md"
+PROMPT_NAME = "generate_ideas_from_comments"
 
 
 # ── Scrape Comments ────────────────────────────────────────────────────────────
@@ -81,34 +81,21 @@ def build_prompt(
     recent_videos: Optional[List[str]] = None,
 ) -> str:
     """
-    Loads prompt template from agentic/prompts/generate_ideas_from_comments.md
-    and fills in the placeholders: {title}, {description}, {recent_videos}, and {comments}.
-    Comments and recent videos are formatted as numbered lists.
+    Fills agentic/prompts/generate_ideas_from_comments.md: {title}, {description}, {recent_videos}
+    and {comments}. Comments and recent videos are numbered lists; the comments and description
+    (written by strangers) are fenced as untrusted data.
     """
-    if not PROMPT_TEMPLATE_PATH.exists():
-        raise FileNotFoundError(f"Prompt template file not found at: {PROMPT_TEMPLATE_PATH}")
-
-    template = PROMPT_TEMPLATE_PATH.read_text(encoding="utf-8")
-
-    # Format comments as numbered list
     numbered_comments = "\n".join(f"{i}. {c}" for i, c in enumerate(comments, 1))
-
-    # Format recent videos as numbered list
-    if recent_videos:
-        formatted_recent = "\n".join(f"{i}. {t}" for i, t in enumerate(recent_videos, 1))
-    else:
-        formatted_recent = "No recent video titles available."
-
-    # Safely replace placeholders (avoids issues with curly braces in descriptions)
-    prompt = template.replace("{title}", title)
-    prompt = prompt.replace("{description}", description or "No description provided.")
-    prompt = prompt.replace("{recent_videos}", formatted_recent)
-    prompt = prompt.replace("{comments}", numbered_comments)
-
-    return prompt
-
-
-from agentic.ask_browserllm import ask_browserllm
+    formatted_recent = (
+        "\n".join(f"{i}. {t}" for i, t in enumerate(recent_videos, 1)) if recent_videos else "No recent video titles available."
+    )
+    return load_prompt(
+        PROMPT_NAME,
+        title=title,
+        description=fence_untrusted(description or "No description provided.", "description"),
+        recent_videos=formatted_recent,
+        comments=fence_untrusted(numbered_comments, "comments"),
+    )
 
 
 # ── Terminal Display ──────────────────────────────────────────────────────────
@@ -139,14 +126,15 @@ def print_terminal_results(
         return
 
     for idx, item in enumerate(ideas, 1):
-        idea = item.get("idea", "").strip()
-        source = item.get("source", "").strip()
+        idea = strip_control_chars(item.get("idea", "")).strip()
+        source = strip_control_chars(item.get("source", "")).strip()
         confidence = str(item.get("confidence_score", "")).strip()
         raw_formats = item.get("best_formats", "")
         if isinstance(raw_formats, list):
             formats_str = ", ".join(raw_formats)
         else:
             formats_str = str(raw_formats).strip()
+        formats_str = strip_control_chars(formats_str)
 
         score_tag = f" {c.GRAY}[Confidence: {c.BRIGHT_GREEN}{confidence}/10{c.GRAY}]{c.RESET}" if confidence else ""
         formats_tag = f" {c.GRAY}[Formats: {c.BRIGHT_BLUE}{formats_str}{c.GRAY}]{c.RESET}" if formats_str else ""
@@ -244,16 +232,21 @@ def main():
     )
 
     args = parser.parse_args()
+    configure_logging(logging.WARNING)
+
+    def fail(message: str) -> None:
+        """Report an error as JSON with --json, else as a red message, and exit 1."""
+        if args.json:
+            print(json.dumps({"error": message}, indent=2))
+        else:
+            print(f"{Colors.RED}Error:{Colors.RESET} {message}", file=sys.stderr)
+        sys.exit(1)
 
     # 1. Extract Video ID
     try:
         video_id = extract_video_id(args.video)
     except ValueError as e:
-        if args.json:
-            print(json.dumps({"error": str(e)}, indent=2))
-        else:
-            print(f"{Colors.RED}Error:{Colors.RESET} {e}", file=sys.stderr)
-        sys.exit(1)
+        fail(str(e))
 
     # 2-4. Fetch the video's title & description, the channel's last 20 titles and
     # the comments. They're independent API calls, so they run side by side.
@@ -261,21 +254,20 @@ def main():
         print(f"{Colors.CYAN}Fetching video details and top {args.limit} comments for {Colors.BOLD}{video_id}{Colors.RESET}...")
     with ThreadPoolExecutor(max_workers=3) as pool:
         metadata_future = pool.submit(fetch_video_metadata, video_id, api_key=args.api_key)
-        titles_future = pool.submit(fetch_recent_channel_titles, limit=20, api_key=args.api_key)
+        titles_future = pool.submit(fetch_recent_channel_titles, limit=20)
         comments_future = pool.submit(
             scrape_comments_json, video=video_id, limit=args.limit, order=args.order, api_key=args.api_key
         )
-        video_meta = metadata_future.result()
+        try:
+            video_meta = metadata_future.result()
+        except Exception as e:
+            fail(f"Could not fetch video details: {e}")
         title, description = video_meta["title"], video_meta["description"]
         recent_video_titles = titles_future.result()
     try:
         raw_comments = comments_future.result()
     except Exception as e:
-        if args.json:
-            print(json.dumps({"error": f"Scraping failed: {e}"}, indent=2))
-        else:
-            print(f"{Colors.RED}Error scraping comments:{Colors.RESET} {e}", file=sys.stderr)
-        sys.exit(1)
+        fail(f"Scraping failed: {e}")
 
     total_scraped = len(raw_comments)
     if total_scraped == 0:
@@ -329,11 +321,7 @@ def main():
             output_json=True,
         )
     except Exception as e:
-        if args.json:
-            print(json.dumps({"error": f"BrowserLLM query failed: {e}"}, indent=2))
-        else:
-            print(f"{Colors.RED}Error querying Claude via BrowserLLM:{Colors.RESET} {e}", file=sys.stderr)
-        sys.exit(1)
+        fail(f"BrowserLLM query failed: {e}")
 
     # 8. Parse Claude's response
     ideas = parse_ideas_response(claude_raw_response)

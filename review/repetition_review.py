@@ -291,8 +291,7 @@ def numbered_transcript(cues: list[Cue]) -> str:
 
 
 def judge(cues: list[Cue], cands: Candidates) -> list[dict]:
-    from agentic.ask_browserllm import load_prompt
-    from metadata.utils import ask_browserllm, parse_json_response
+    from agentic.ask_browserllm import ask_browserllm, load_prompt, parse_json_response
 
     candidates_json = json.dumps(
         {k: v for k, v in asdict(cands).items() if k != "embedding_error"}, indent=1

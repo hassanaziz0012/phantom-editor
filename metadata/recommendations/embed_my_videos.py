@@ -11,6 +11,7 @@ into a NumPy binary file (.npy).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import os
@@ -23,14 +24,10 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
+from agentic.logging_setup import configure_logging
+from shared.jsonio import write_json_atomic
 from shared.paths import REPO_ROOT
 
-
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    datefmt="%H:%M:%S",
-)
 logger = logging.getLogger("phantom.metadata.embed_videos")
 
 DEFAULT_INPUT_PATH = REPO_ROOT / "metadata" / "recommendations" / "my_videos.json"
@@ -63,7 +60,7 @@ def resolve_api_key(api_key: Optional[str] = None) -> str:
     key = api_key or os.getenv("GEMINI_API_KEY_1") or os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
     if not key:
         raise ValueError(
-            "GEMINI_API_KEY_1 is not set in environment or .env file."
+            "No Gemini API key found: set GEMINI_API_KEY_1 (or GEMINI_API_KEY / GOOGLE_API_KEY) in the environment or .env file."
         )
     return key.strip()
 
@@ -118,61 +115,101 @@ def fetch_embeddings_batch(
         try:
             with urllib.request.urlopen(req, timeout=60) as response:
                 res_data = json.loads(response.read().decode("utf-8"))
-                if "embeddings" not in res_data:
-                    raise KeyError(f"API response missing 'embeddings' field: {res_data}")
-
-                embeddings: List[List[float]] = []
-                for item in res_data["embeddings"]:
-                    embeddings.append(item["values"])
-                return embeddings
+            if "embeddings" not in res_data:
+                raise KeyError(f"API response missing 'embeddings' field: {res_data}")
+            return [item["values"] for item in res_data["embeddings"]]
 
         except urllib.error.HTTPError as e:
             error_body = e.read().decode("utf-8", errors="replace") if e.fp else ""
-            logger.warning(
-                "HTTP %d error on attempt %d/%d (API key %s): %s. Response: %s",
-                e.code,
-                attempt,
-                max_retries,
-                masked_key,
-                e.reason,
-                error_body[:200],
-            )
-            if attempt == max_retries:
+            # Only rate limits and server errors can pass on their own; a bad key or request never will
+            retriable = e.code == 429 or e.code >= 500
+            if not retriable or attempt == max_retries:
                 raise RuntimeError(
-                    f"Gemini Embedding API failed with HTTP {e.code} ({e.reason}): {error_body}"
+                    f"Gemini Embedding API failed with HTTP {e.code} ({e.reason}) using key {masked_key}: {error_body[:300]}"
                 ) from e
-            logger.info(
-                "Waiting %.1fs before retry attempt %d/%d...",
-                retry_delay,
-                attempt + 1,
-                max_retries,
-            )
-            time.sleep(retry_delay)
+            wait = _retry_after_seconds(e) or retry_delay
+            logger.warning("HTTP %d on attempt %d/%d (API key %s). Retrying in %.0fs...", e.code, attempt, max_retries, masked_key, wait)
+            time.sleep(wait)
 
-        except Exception as e:
-            logger.warning(
-                "Error on attempt %d/%d (API key %s): %s",
-                attempt,
-                max_retries,
-                masked_key,
-                e,
-            )
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
             if attempt == max_retries:
                 raise
-            logger.info(
-                "Waiting %.1fs before retry attempt %d/%d...",
-                retry_delay,
-                attempt + 1,
-                max_retries,
-            )
+            logger.warning("Network error on attempt %d/%d (API key %s): %s. Retrying in %.0fs...", attempt, max_retries, masked_key, e, retry_delay)
             time.sleep(retry_delay)
 
     raise RuntimeError("Failed to retrieve embeddings after maximum retries.")
 
 
+def _retry_after_seconds(error: urllib.error.HTTPError) -> Optional[float]:
+    """The wait the server asked for in a Retry-After header, in seconds (None if absent or a date)."""
+    try:
+        return max(0.0, float(error.headers.get("Retry-After", "")))
+    except (TypeError, ValueError):
+        return None
+
+
 def video_ids_path_for(embeddings_path: Path) -> Path:
-    """Sidecar JSON listing the video IDs behind each embeddings row."""
+    """Sidecar JSON describing the rows of the embeddings file (video IDs, text hashes, file checksum)."""
     return embeddings_path.with_name(embeddings_path.stem + "_video_ids.json")
+
+
+def text_hash(text: str) -> str:
+    """Identifies an embedding input; it changes when the text or the model does."""
+    return hashlib.sha256(f"{MODEL_NAME}\n{text}".encode("utf-8")).hexdigest()
+
+
+def _file_sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def load_embedding_cache(embeddings_path: Path) -> Optional[Dict[str, Any]]:
+    """The saved embeddings as {"matrix", "video_ids", "hashes"}, or None if missing or not trustworthy.
+
+    Untrustworthy means: no sidecar, an old-format sidecar without text hashes, or a sidecar that
+    doesn't match the .npy file (e.g. a crash between the two writes).
+    """
+    sidecar_path = video_ids_path_for(embeddings_path)
+    if not embeddings_path.is_file() or not sidecar_path.is_file():
+        return None
+    try:
+        sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+        matrix = np.load(embeddings_path)
+        if not isinstance(sidecar, dict) or sidecar.get("npy_sha256") != _file_sha256(embeddings_path):
+            return None
+        ids, hashes = sidecar["video_ids"], sidecar["text_hashes"]
+    except (OSError, ValueError, KeyError):
+        return None
+    if matrix.ndim != 2 or not (len(ids) == len(hashes) == matrix.shape[0]):
+        return None
+    return {"matrix": matrix, "video_ids": ids, "hashes": hashes}
+
+
+def embeddings_are_current(videos: List[Dict[str, Any]], embeddings_path: Path) -> bool:
+    """True when the saved embeddings hold exactly these videos with their current title and summary."""
+    cache = load_embedding_cache(embeddings_path)
+    return (
+        cache is not None
+        and cache["video_ids"] == [v.get("video_id") for v in videos]
+        and cache["hashes"] == [text_hash(build_embedding_text(v)) for v in videos]
+    )
+
+
+def save_embeddings(matrix: np.ndarray, videos: List[Dict[str, Any]], texts: List[str], output_path: Path) -> None:
+    """Writes the .npy and its sidecar atomically (the .npy first; the sidecar vouches for it by checksum)."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = output_path.with_name(f".{output_path.stem}.tmp.npy")
+    np.save(tmp, matrix)
+    os.replace(tmp, output_path)
+    write_json_atomic(
+        video_ids_path_for(output_path),
+        {
+            "model": MODEL_NAME,
+            "video_ids": [v.get("video_id") for v in videos],
+            "text_hashes": [text_hash(t) for t in texts],
+            "npy_sha256": _file_sha256(output_path),
+        },
+        indent=None,
+    )
 
 
 def generate_video_embeddings(
@@ -182,10 +219,10 @@ def generate_video_embeddings(
     delay_seconds: float = DEFAULT_DELAY_SECONDS,
     api_key: Optional[str] = None,
 ) -> np.ndarray:
-    """Loads video records, builds embedding texts, batches API requests with retry logic, and saves to .npy."""
-    resolved_key = resolve_api_key(api_key=api_key)
-    logger.info("Using Gemini API key (%s) for embeddings generation.", mask_api_key(resolved_key))
+    """Embeds the videos' title + summary and saves the matrix, only calling the API for new or changed text.
 
+    Rows already saved with the same text hash are reused, so an unchanged channel costs no API calls.
+    """
     if not input_path.exists():
         raise FileNotFoundError(f"Input file not found: {input_path}")
 
@@ -195,71 +232,41 @@ def generate_video_embeddings(
 
     if not videos:
         logger.warning("No videos found in %s.", input_path)
-        empty_array = np.empty((0, 0), dtype=np.float32)
-        return empty_array
-
-    total_videos = len(videos)
-    logger.info("Preparing embedding texts for %d videos...", total_videos)
+        return np.empty((0, 0), dtype=np.float32)
 
     texts = [build_embedding_text(v) for v in videos]
+    hashes = [text_hash(t) for t in texts]
 
-    all_embeddings: List[List[float]] = []
-    total_batches = (total_videos + batch_size - 1) // batch_size
+    cache = load_embedding_cache(output_path)
+    saved: Dict[str, np.ndarray] = dict(zip(cache["hashes"], cache["matrix"])) if cache else {}
+    missing = list(dict.fromkeys(h for h in hashes if h not in saved))  # unique, in order
+    text_for_hash = dict(zip(hashes, texts))
+    logger.info("%d of %d video(s) need embedding (the rest are unchanged).", len(missing), len(videos))
 
-    logger.info(
-        "Requesting embeddings using '%s' in %d batch(es) of up to %d items...",
-        MODEL_NAME,
-        total_batches,
-        batch_size,
-    )
-
-    for batch_idx in range(total_batches):
-        if batch_idx > 0 and delay_seconds > 0:
-            logger.info(
-                "Waiting %.1fs before next batch to respect Gemini API rate limits...",
-                delay_seconds,
+    if missing:
+        resolved_key = resolve_api_key(api_key=api_key)
+        logger.info("Using Gemini API key (%s) for embeddings generation.", mask_api_key(resolved_key))
+        total_batches = (len(missing) + batch_size - 1) // batch_size
+        logger.info("Requesting embeddings using '%s' in %d batch(es) of up to %d items...", MODEL_NAME, total_batches, batch_size)
+        for batch_idx in range(total_batches):
+            if batch_idx > 0 and delay_seconds > 0:
+                logger.info("Waiting %.1fs before next batch to respect Gemini API rate limits...", delay_seconds)
+                time.sleep(delay_seconds)
+            batch_hashes = missing[batch_idx * batch_size:(batch_idx + 1) * batch_size]
+            logger.info("[%d/%d] Embedding %d item(s)...", batch_idx + 1, total_batches, len(batch_hashes))
+            vectors = fetch_embeddings_batch(
+                texts=[text_for_hash[h] for h in batch_hashes], api_key=resolved_key, model=MODEL_NAME
             )
-            time.sleep(delay_seconds)
+            if len(vectors) != len(batch_hashes):
+                raise RuntimeError(f"Gemini returned {len(vectors)} embeddings for {len(batch_hashes)} texts.")
+            saved.update(zip(batch_hashes, (np.array(v, dtype=np.float32) for v in vectors)))
 
-        start_idx = batch_idx * batch_size
-        end_idx = min(start_idx + batch_size, total_videos)
-        batch_texts = texts[start_idx:end_idx]
-
-        logger.info(
-            "[%d/%d] Processing items %d-%d of %d...",
-            batch_idx + 1,
-            total_batches,
-            start_idx + 1,
-            end_idx,
-            total_videos,
-        )
-
-        batch_results = fetch_embeddings_batch(
-            texts=batch_texts,
-            api_key=resolved_key,
-            model=MODEL_NAME,
-        )
-        all_embeddings.extend(batch_results)
-
-    # Convert to NumPy float32 matrix
-    embeddings_matrix = np.array(all_embeddings, dtype=np.float32)
-
-    # Ensure output directory exists and save
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    np.save(output_path, embeddings_matrix)
-    # Remember which videos each row belongs to, so callers can detect a changed video list
-    video_ids_path_for(output_path).write_text(
-        json.dumps([v.get("video_id") for v in videos]), encoding="utf-8"
-    )
-
-    file_size_kb = output_path.stat().st_size / 1024
+    embeddings_matrix = np.array([saved[h] for h in hashes], dtype=np.float32)
+    save_embeddings(embeddings_matrix, videos, texts, output_path)
     logger.info(
-        "Successfully saved embeddings matrix %s (%.2f KB) to %s",
-        embeddings_matrix.shape,
-        file_size_kb,
-        output_path,
+        "Saved embeddings matrix %s (%.2f KB) to %s",
+        embeddings_matrix.shape, output_path.stat().st_size / 1024, output_path,
     )
-
     return embeddings_matrix
 
 
@@ -301,6 +308,7 @@ def main() -> None:
     )
 
     args = parser.parse_args()
+    configure_logging()
     input_file = Path(args.input).resolve()
     output_file = Path(args.output).resolve()
 

@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import io
 import json
 import logging
 import os
@@ -23,6 +22,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
 
+from agentic.logging_setup import configure_logging
 from metadata.recommendations.embed_my_videos import (
     DEFAULT_BATCH_SIZE,
     DEFAULT_DELAY_SECONDS,
@@ -36,11 +36,6 @@ from metadata.recommendations.summarize_my_channel import (
 )
 
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    datefmt="%H:%M:%S",
-)
 logger = logging.getLogger("phantom.metadata.prepare_recommendations")
 
 
@@ -61,67 +56,21 @@ class IssueCaptureHandler(logging.Handler):
 
 
 @contextlib.contextmanager
-def suppress_all_output():
-    """Redirects file descriptors 1 (stdout) and 2 (stderr) and Python sys.stdout/stderr to /dev/null."""
+def stdout_to_stderr():
+    """Sends everything printed to stdout, by this process or a child it starts, to stderr.
+
+    Lets --json keep stdout for the JSON report alone.
+    """
     sys.stdout.flush()
-    sys.stderr.flush()
-
-    null_fd = None
-    orig_stdout_fd = None
-    orig_stderr_fd = None
-
+    saved_fd = os.dup(1)
+    os.dup2(2, 1)
     try:
-        null_fd = os.open(os.devnull, os.O_RDWR)
-        orig_stdout_fd = os.dup(1)
-        orig_stderr_fd = os.dup(2)
-        os.dup2(null_fd, 1)
-        os.dup2(null_fd, 2)
-    except OSError:
-        if orig_stdout_fd is not None:
-            try:
-                os.close(orig_stdout_fd)
-            except OSError:
-                pass
-            orig_stdout_fd = None
-        if orig_stderr_fd is not None:
-            try:
-                os.close(orig_stderr_fd)
-            except OSError:
-                pass
-            orig_stderr_fd = None
-        if null_fd is not None:
-            try:
-                os.close(null_fd)
-            except OSError:
-                pass
-            null_fd = None
-
-    captured_out = io.StringIO()
-    captured_err = io.StringIO()
-
-    try:
-        with contextlib.redirect_stdout(captured_out), contextlib.redirect_stderr(captured_err):
-            yield captured_err
+        with contextlib.redirect_stdout(sys.stderr):
+            yield
     finally:
         sys.stdout.flush()
-        sys.stderr.flush()
-        if null_fd is not None:
-            if orig_stdout_fd is not None:
-                try:
-                    os.dup2(orig_stdout_fd, 1)
-                    os.close(orig_stdout_fd)
-                except OSError:
-                    pass
-            if orig_stderr_fd is not None:
-                try:
-                    os.dup2(orig_stderr_fd, 2)
-                    os.close(orig_stderr_fd)
-                except OSError:
-                    pass
-            try:
-                os.close(null_fd)
-            except OSError:
-                pass
+        os.dup2(saved_fd, 1)
+        os.close(saved_fd)
 
 
 def prepare_recommendations(
@@ -251,7 +200,6 @@ def prepare_recommendations(
 
         report: Dict[str, Any] = {
             "success": True,
-            "status": "success",
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "channel": channel or os.getenv("YOUTUBE_CHANNEL_ID"),
             "summary": summary_desc,
@@ -339,6 +287,8 @@ def main() -> None:
     )
 
     args = parser.parse_args()
+    if not args.json:
+        configure_logging()
     videos_json = Path(args.output_json).resolve()
     embeddings_npy = Path(args.output_embeddings).resolve()
 
@@ -346,10 +296,9 @@ def main() -> None:
         start_time = time.time()
         report = None
         error_caught = None
-        captured_err_text = ""
 
         try:
-            with suppress_all_output() as err_stream:
+            with stdout_to_stderr():
                 report = prepare_recommendations(
                     channel=args.channel,
                     videos_json_path=videos_json,
@@ -362,19 +311,15 @@ def main() -> None:
                     delay_seconds=args.delay,
                     quiet=True,
                 )
-                captured_err_text = err_stream.getvalue().strip() if err_stream else ""
         except Exception as e:
             error_caught = e
 
         if error_caught is not None:
             duration_sec = round(time.time() - start_time, 2)
             issues = [str(error_caught)]
-            if captured_err_text and captured_err_text not in issues:
-                issues.append(captured_err_text)
 
             error_report: Dict[str, Any] = {
                 "success": False,
-                "status": "error",
                 "timestamp": datetime.now(timezone.utc).isoformat(),
                 "channel": args.channel or os.getenv("YOUTUBE_CHANNEL_ID"),
                 "summary": f"Preparation pipeline failed: {error_caught}",

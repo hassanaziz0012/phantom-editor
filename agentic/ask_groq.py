@@ -8,15 +8,23 @@ schema normalization.
 
 from __future__ import annotations
 
+import logging
 import os
+import time
 from typing import Any, Dict, List, Optional, Type, TypeVar, Union
 
+import groq
 from groq import Groq
 from pydantic import BaseModel
 
 from agentic.schema_utils import build_messages, json_schema_response_format, parse_structured_response
 
+logger = logging.getLogger("phantom.agentic.groq")
+
 T = TypeVar("T", bound=BaseModel)
+
+MAX_ATTEMPTS = 3
+REQUEST_TIMEOUT_SECONDS = 120.0
 
 
 def ask_groq(
@@ -29,6 +37,7 @@ def ask_groq(
     strict: bool = True,
     max_tokens: Optional[int] = None,
     client: Optional[Groq] = None,
+    timeout: float = REQUEST_TIMEOUT_SECONDS,
 ) -> Union[T, Dict[str, Any]]:
     """
     Queries Groq with structured output schema and returns either a validated Pydantic model
@@ -44,6 +53,8 @@ def ask_groq(
         strict: Whether to enforce strict mode constrained decoding (default: True).
         max_tokens: Maximum tokens in response.
         client: Optional pre-configured Groq client instance.
+        timeout: Per-request timeout in seconds. Rate limits, connection errors and 5xx answers are
+            retried up to 3 times with backoff; other errors fail at once.
 
     Returns:
         Instance of Pydantic model (if BaseModel subclass was passed as schema) or parsed Dict.
@@ -63,8 +74,28 @@ def ask_groq(
     if max_tokens is not None:
         create_kwargs["max_tokens"] = max_tokens
 
-    response = client.chat.completions.create(**create_kwargs)
-    return parse_structured_response(response.choices[0].message.content or "{}", schema)
+    create_kwargs["timeout"] = timeout
+
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        try:
+            response = client.chat.completions.create(**create_kwargs)
+            break
+        except (groq.RateLimitError, groq.APIConnectionError, groq.InternalServerError) as exc:
+            if attempt == MAX_ATTEMPTS:
+                raise
+            delay = float(2 ** attempt)
+            retry_after = getattr(getattr(exc, "response", None), "headers", {}).get("retry-after")
+            try:
+                delay = max(delay, float(retry_after))
+            except (TypeError, ValueError):
+                pass
+            logger.warning("Groq %s, retrying in %.0fs (%d/%d)...", type(exc).__name__, delay, attempt, MAX_ATTEMPTS - 1)
+            time.sleep(delay)
+
+    content = response.choices[0].message.content if response.choices else None
+    if not content or not content.strip():
+        raise RuntimeError(f"Groq ({model}) returned an empty reply.")
+    return parse_structured_response(content, schema)
 
 
 if __name__ == "__main__":

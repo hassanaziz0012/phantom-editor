@@ -23,12 +23,13 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
-
+from content.sheet_headers import ensure_header_row
 from projects.google_sheet_utils import column_letter, escape_formula, get_sheets_service, get_spreadsheet_id
 
 logger = logging.getLogger("phantom.ideas.export")
@@ -135,27 +136,10 @@ def ensure_ideas_sheet_headers(
     if service is None:
         service = get_sheets_service()
 
-    # Check if header row exists
-    result = service.spreadsheets().values().get(
-        spreadsheetId=sheet_id,
-        range=f"{sheet_name}!A1:Z1"
-    ).execute()
-    rows = result.get("values", [])
-
-    if not rows or not rows[0] or not any(str(c).strip() for c in rows[0]):
-        # Write default headers
-        service.spreadsheets().values().update(
-            spreadsheetId=sheet_id,
-            range=f"{sheet_name}!A1",
-            valueInputOption="USER_ENTERED",
-            body={"values": [DEFAULT_IDEAS_HEADERS]}
-        ).execute()
+    headers, created = ensure_header_row(service, sheet_id, sheet_name, DEFAULT_IDEAS_HEADERS)
+    if created:
         set_decision_dropdown(service, sheet_id, sheet_name, DEFAULT_IDEAS_HEADERS.index("Decision"))
-        return DEFAULT_IDEAS_HEADERS
-
-    headers = [str(c).strip() for c in rows[0]]
-    while headers and not headers[-1]:
-        headers.pop()
+        return headers
 
     # Add any columns introduced after the sheet was created
     for keyword, header in (("format", "Best Formats"), ("decision", "Decision"), ("reason", "Reason")):
@@ -194,6 +178,21 @@ def set_decision_dropdown(service, spreadsheet_id: str, sheet_name: str, col_idx
     ).execute()
 
 
+def normalize_idea_text(text: Any) -> str:
+    """An idea's text for duplicate checks: lower case, no punctuation, single spaces."""
+    return " ".join(re.sub(r"[\W_]+", " ", str(text or "").lower()).split())
+
+
+def existing_idea_keys(service, spreadsheet_id: str, sheet_name: str, headers: List[str]) -> set:
+    """Normalized text of every idea already in the tab, whatever its source."""
+    idea_col = next((i for i, h in enumerate(headers) if "idea" in h.lower() or "title" in h.lower()), 0)
+    letter = column_letter(idea_col)
+    result = service.spreadsheets().values().get(
+        spreadsheetId=spreadsheet_id, range=f"{sheet_name}!{letter}2:{letter}"
+    ).execute()
+    return {normalize_idea_text(row[0]) for row in result.get("values", []) if row}
+
+
 def export_ideas_to_sheet(
     ideas: List[Union[Dict[str, Any], ContentIdea]],
     spreadsheet_id: Optional[str] = None,
@@ -219,9 +218,19 @@ def export_ideas_to_sheet(
 
     headers = ensure_ideas_sheet_headers(service, sheet_id, sheet_name)
 
+    # Skip ideas already in the sheet (any source), and repeats within this batch
+    seen = existing_idea_keys(service, sheet_id, sheet_name, headers)
+    skipped_duplicates = 0
+
     # Convert ideas to rows
     rows_to_append: List[List[str]] = []
     for item in ideas:
+        text = item.idea if isinstance(item, ContentIdea) else item.get("idea", "") if isinstance(item, dict) else ""
+        key = normalize_idea_text(text)
+        if key and key in seen:
+            skipped_duplicates += 1
+            continue
+        seen.add(key)
         if isinstance(item, ContentIdea):
             rows_to_append.append(item.to_row(headers))
         elif isinstance(item, dict):
@@ -241,8 +250,10 @@ def export_ideas_to_sheet(
             )
             rows_to_append.append(ci.to_row(headers))
 
+    if skipped_duplicates:
+        logger.info("Skipped %d idea(s) already in the '%s' tab.", skipped_duplicates, sheet_name)
     if not rows_to_append:
-        return {"appended_count": 0, "updates": {}}
+        return {"appended_count": 0, "skipped_duplicates": skipped_duplicates, "updates": {}}
 
     # OVERWRITE fills the empty rows below the table, which already carry the
     # Best Formats dropdown; INSERT_ROWS would add fresh rows without it.
@@ -256,6 +267,7 @@ def export_ideas_to_sheet(
 
     return {
         "appended_count": len(rows_to_append),
+        "skipped_duplicates": skipped_duplicates,
         "updates": append_result.get("updates", {}),
     }
 
@@ -350,6 +362,8 @@ def main():
     print(f"Exporting {len(ideas)} idea(s) to Google Sheet (tab: '{IDEAS_SHEET_NAME}')...")
     res = export_ideas_to_sheet(ideas, spreadsheet_id=args.sheet_id)
     print(f"✓ Successfully appended {res['appended_count']} record(s) to Google Sheets.")
+    if res.get("skipped_duplicates"):
+        print(f"  Skipped {res['skipped_duplicates']} idea(s) already in the sheet.")
 
 
 if __name__ == "__main__":

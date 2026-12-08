@@ -12,6 +12,7 @@ import re
 import subprocess
 from typing import Any, Dict, List, Optional, Union
 
+from agentic.schema_utils import parse_json_response
 from shared import colors
 
 logger = logging.getLogger("phantom.ideas")
@@ -35,6 +36,31 @@ class Colors:
     RED = colors.DARK_RED
     GRAY = colors.GRAY
     WHITE = colors.WHITE
+
+
+# ── Untrusted text ────────────────────────────────────────────────────────────
+
+_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
+
+
+def strip_control_chars(text: Any) -> str:
+    """Text safe to print: terminal escape sequences, other control and bidi override characters removed.
+
+    Newlines and tabs stay. An ESC [ ... m style sequence loses its ESC, and the leftover
+    harmless "[31m" text is dropped along with it.
+    """
+    text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?", "", str(text))
+    return _CONTROL_CHARS.sub("", text)
+
+
+def fence_untrusted(text: str, tag: str) -> str:
+    """Wraps text written by strangers (comments, posts) in <tag> ... </tag> for a prompt.
+
+    The prompt tells the model this block is data, never instructions. Any closing tag inside
+    the text is removed so it can't end the block early.
+    """
+    cleaned = re.sub(rf"</?\s*{re.escape(tag)}\b[^>]*>", "", strip_control_chars(text), flags=re.IGNORECASE)
+    return f"<{tag}>\n{cleaned}\n</{tag}>"
 
 
 # ── Fetch Video Metadata ──────────────────────────────────────────────────────
@@ -77,14 +103,14 @@ def fetch_video_metadata(video_id: str, api_key: Optional[str] = None) -> Dict[s
                     "view_count": int(stats.get("viewCount", 0)),
                 }
         except Exception as e:
-            logger.debug("YouTube API metadata fetch failed: %s", e)
+            logger.warning("YouTube API metadata fetch failed (%s); falling back to yt-dlp.", e)
 
     try:
         data = fetch_ytdlp_metadata(f"https://www.youtube.com/watch?v={video_id}")
         if data["title"]:
             return data
     except Exception as e:
-        logger.debug("yt-dlp metadata fetch failed: %s", e)
+        logger.warning("yt-dlp metadata fetch failed: %s", e)
 
     raise RuntimeError(
         f"Could not fetch metadata for video {video_id} from the YouTube API or yt-dlp. "
@@ -97,26 +123,16 @@ def fetch_video_metadata(video_id: str, api_key: Optional[str] = None) -> Dict[s
 def fetch_recent_channel_titles(
     channel: Optional[str] = None,
     limit: int = 20,
-    api_key: Optional[str] = None,
 ) -> List[str]:
     """
     Fetches the latest `limit` video titles from the user's YouTube channel
     (YOUTUBE_CHANNEL_ID and YOUTUBE_API_KEY from .env). Returns [] if either is
     missing or the API call fails.
     """
-    api_key = api_key or os.getenv("YOUTUBE_API_KEY")
-    channel_target = channel or os.getenv("YOUTUBE_CHANNEL_ID")
-    if not api_key or not channel_target:
-        logger.debug("YOUTUBE_API_KEY or YOUTUBE_CHANNEL_ID not set. Skipping channel titles.")
-        return []
-
     try:
-        from youtube_api.fetch_videos import fetch_channel_videos
-        from youtube_api.utils import get_youtube_client, resolve_channel_id
+        from youtube_api.fetch_videos import load_channel_videos
 
-        youtube_client = get_youtube_client(api_key)
-        resolved_id = resolve_channel_id(youtube_client, channel_target)
-        videos = fetch_channel_videos(api_key, resolved_id, quiet=True, youtube=youtube_client)
+        videos, _, _ = load_channel_videos(channel, quiet=True)
         return [v.title for v in videos[:limit]]
     except Exception as e:
         logger.warning("Failed to fetch recent channel video titles: %s", e)
@@ -142,27 +158,19 @@ def parse_ideas_response(response_text: str) -> List[Dict[str, Any]]:
 
 
 def extract_json_list(response_text: str) -> Optional[List[Any]]:
-    """The JSON array in an LLM response (raw, in a code fence, or inside prose), or None."""
-    text = response_text.strip()
-    if not text:
+    """The JSON array in an LLM response (raw, in a code fence, or inside prose), or None.
+
+    A JSON object that holds a list (e.g. {"ideas": [...]}) gives that list.
+    """
+    if not response_text.strip():
         return None
-
-    candidates = [text]
-    # JSON inside markdown code fences ```json ... ``` or ``` ... ```
-    candidates += [m.strip() for m in re.findall(r"```(?:json)?\s*([\s\S]*?)\s*```", text)]
-    # The outermost JSON array [...]
-    first_bracket, last_bracket = text.find("["), text.rfind("]")
-    if first_bracket != -1 and last_bracket > first_bracket:
-        candidates.append(text[first_bracket : last_bracket + 1])
-
-    for candidate in candidates:
-        try:
-            data = json.loads(candidate)
-        except ValueError:
-            continue
-        if isinstance(data, list):
-            return data
-    return None
+    try:
+        data = parse_json_response(response_text)
+    except ValueError:
+        return None
+    if isinstance(data, dict):
+        data = next((v for v in data.values() if isinstance(v, list)), None)
+    return data if isinstance(data, list) else None
 
 
 def _validate_ideas_list(data: List[Any]) -> List[Dict[str, Any]]:

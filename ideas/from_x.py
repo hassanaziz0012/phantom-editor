@@ -85,6 +85,17 @@ def to_markdown(ideas: list[dict]) -> str:
     )
 
 
+def check_post_urls(ideas: list[dict], posts: list[dict]) -> None:
+    """Blanks each idea's url unless it is one of the feed posts that were sent to Claude.
+
+    The model's reply is shaped by strangers' posts, so a link it writes can't be trusted.
+    """
+    real = {p["url"] for p in posts}
+    for idea in ideas:
+        if idea.get("url") not in real:
+            idea["url"] = ""
+
+
 def export_to_sheet(ideas: list[dict]) -> int:
     from ideas.export_ideas_to_sheet import export_ideas_to_sheet
 
@@ -104,14 +115,19 @@ def main() -> None:
     args = parser.parse_args()
 
     from agentic.ask_browserllm import ask_browserllm, load_prompt
-    from ideas.common import extract_json_list
+    from ideas.common import extract_json_list, fence_untrusted
     from twitter.feed import rank_posts, scrape_feed
 
     print("Reading your X feed...", file=sys.stderr)
     posts = rank_posts(asyncio.run(scrape_feed(FEED_POSTS)), max_age_hours=MAX_AGE_HOURS)[:PROMPT_POSTS]
 
     hits, recent = channel_context()
-    prompt = load_prompt("generate_ideas_from_x_feed", channel_hits=hits, recent_videos=recent, posts=format_posts(posts))
+    prompt = load_prompt(
+        "generate_ideas_from_x_feed",
+        channel_hits=hits,
+        recent_videos=recent,
+        posts=fence_untrusted(format_posts(posts), "posts"),
+    )
 
     print(f"Asking Claude about the top {len(posts)} posts...", file=sys.stderr)
     response = str(ask_browserllm(prompt, profile=args.profile, output_json=True))
@@ -119,6 +135,7 @@ def main() -> None:
     if not ideas:
         sys.exit(f"Couldn't read ideas from Claude's reply:\n{response[:1000]}")
 
+    check_post_urls(ideas, posts)
     text = to_markdown(ideas)
     RUNS_DIR.mkdir(parents=True, exist_ok=True)
     path = RUNS_DIR / f"{datetime.now():%Y-%m-%d_%H%M%S}.md"

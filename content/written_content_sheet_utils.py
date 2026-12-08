@@ -14,12 +14,11 @@ Columns:
 
 from __future__ import annotations
 
-import argparse
-from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from dataclasses import dataclass
+from typing import Dict, List, Optional
 
-
-from projects.google_sheet_utils import escape_formula, get_sheets_service, get_spreadsheet_id
+from content.sheet_headers import ensure_header_row
+from projects.google_sheet_utils import column_letter, escape_formula, get_sheets_service, get_spreadsheet_id
 
 WRITTEN_SHEET_NAME = "Written"
 DEFAULT_WRITTEN_HEADERS = ["Post", "Platform", "Status", "URL", "Media"]
@@ -44,28 +43,6 @@ class WrittenPostRecord:
     status: str = "Draft"
     url: str = ""
     media: str = ""
-    extra_fields: Dict[str, Any] = field(default_factory=dict)
-
-    def to_row(self, headers: Optional[List[str]] = None) -> List[str]:
-        if not headers:
-            headers = DEFAULT_WRITTEN_HEADERS
-
-        row: List[str] = []
-        for h in headers:
-            h_norm = h.strip().lower()
-            if h_norm == "post":
-                row.append(self.post)
-            elif h_norm == "platform":
-                row.append(self.platform)
-            elif h_norm == "status":
-                row.append(self.status)
-            elif h_norm == "url":
-                row.append(self.url)
-            elif h_norm == "media":
-                row.append(self.media)
-            else:
-                row.append(str(self.extra_fields.get(h, "")))
-        return row
 
 
 def format_platform(platform: str) -> str:
@@ -98,22 +75,7 @@ def ensure_written_sheet_headers(
     if service is None:
         service = get_sheets_service()
 
-    result = service.spreadsheets().values().get(
-        spreadsheetId=sheet_id,
-        range=f"{sheet_name}!A1:Z1",
-    ).execute()
-    rows = result.get("values", [])
-
-    if not rows or not rows[0] or not any(str(c).strip() for c in rows[0]):
-        service.spreadsheets().values().update(
-            spreadsheetId=sheet_id,
-            range=f"{sheet_name}!A1",
-            valueInputOption="USER_ENTERED",
-            body={"values": [DEFAULT_WRITTEN_HEADERS]},
-        ).execute()
-        return DEFAULT_WRITTEN_HEADERS
-
-    return [str(c).strip() for c in rows[0]]
+    return ensure_header_row(service, sheet_id, sheet_name, DEFAULT_WRITTEN_HEADERS)[0]
 
 
 def parse_written_header_mapping(headers: List[str]) -> Dict[str, int]:
@@ -216,7 +178,7 @@ def append_written_post(
     # This leaves existing data validations, smart chips, and colors intact.
     service.spreadsheets().values().update(
         spreadsheetId=sheet_id,
-        range=f"{sheet_name}!A{target_row}:E{target_row}",
+        range=f"{sheet_name}!A{target_row}:{column_letter(row_len - 1)}{target_row}",
         valueInputOption="USER_ENTERED",
         body={"values": [row_data]},
     ).execute()
@@ -229,106 +191,3 @@ def append_written_post(
         url=url,
         media=media,
     )
-
-
-def list_written_posts(
-    spreadsheet_id: Optional[str] = None,
-    sheet_name: str = WRITTEN_SHEET_NAME,
-    status_filter: Optional[str] = None,
-    platform_filter: Optional[str] = None,
-    service=None,
-) -> List[WrittenPostRecord]:
-    """
-    Fetches all posts from the 'Written' sheet tab.
-    Optionally filter by status (e.g. 'Draft', 'Reviewed', 'Posted') or platform.
-    """
-    sheet_id = get_spreadsheet_id(spreadsheet_id)
-    if service is None:
-        service = get_sheets_service()
-
-    headers = ensure_written_sheet_headers(service, sheet_id, sheet_name)
-    col_map = parse_written_header_mapping(headers)
-
-    result = service.spreadsheets().values().get(
-        spreadsheetId=sheet_id,
-        range=f"{sheet_name}!A2:Z",
-    ).execute()
-    rows = result.get("values", [])
-
-    records: List[WrittenPostRecord] = []
-    for idx, row in enumerate(rows, start=2):
-        if not row or not any(str(c).strip() for c in row):
-            continue
-
-        def get_col(col_idx: int) -> str:
-            if 0 <= col_idx < len(row):
-                return str(row[col_idx]).strip()
-            return ""
-
-        post = get_col(col_map["post"])
-        platform = get_col(col_map["platform"])
-        status = get_col(col_map["status"]) or DEFAULT_STATUS
-        url = get_col(col_map["url"])
-        media = get_col(col_map["media"])
-
-        if status_filter and status.lower() != status_filter.strip().lower():
-            continue
-        if platform_filter and platform.lower() != platform_filter.strip().lower():
-            continue
-
-        extra: Dict[str, Any] = {}
-        for c_idx, h_name in enumerate(headers):
-            if c_idx not in col_map.values() and c_idx < len(row):
-                extra[h_name] = str(row[c_idx]).strip()
-
-        records.append(
-            WrittenPostRecord(
-                row_index=idx,
-                post=post,
-                platform=platform,
-                status=status,
-                url=url,
-                media=media,
-                extra_fields=extra,
-            )
-        )
-
-    return records
-
-
-def main():
-    parser = argparse.ArgumentParser(description="Manage the Written Content Calendar sheet.")
-    parser.add_argument("--list", action="store_true", help="List all posts in the Written sheet.")
-    parser.add_argument("--status", type=str, help="Filter list by status (Draft, Reviewed, Posted).")
-    parser.add_argument("--platform", type=str, help="Filter list by platform.")
-    parser.add_argument("--sheet-id", type=str, default=None, help="Google Sheets ID override.")
-
-    args = parser.parse_args()
-
-    if args.list:
-        posts = list_written_posts(
-            spreadsheet_id=args.sheet_id,
-            status_filter=args.status,
-            platform_filter=args.platform,
-        )
-        if not posts:
-            print("No written posts found matching criteria.")
-            return
-
-        print(f"Found {len(posts)} post(s) in 'Written' tab:\n")
-        for p in posts:
-            snippet = (p.post[:60] + "...") if len(p.post) > 60 else p.post
-            snippet = snippet.replace("\n", " ")
-            print(f"Row {p.row_index} | [{p.platform}] [{p.status}] | Post: {snippet}")
-            if p.media:
-                media_snippet = (p.media[:50] + "...") if len(p.media) > 50 else p.media
-                media_snippet = media_snippet.replace("\n", " ")
-                print(f"       Media: {media_snippet}")
-            if p.url:
-                print(f"       URL: {p.url}")
-    else:
-        parser.print_help()
-
-
-if __name__ == "__main__":
-    main()

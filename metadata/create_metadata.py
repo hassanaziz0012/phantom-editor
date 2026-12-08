@@ -34,6 +34,32 @@ def open_in_editor(initial_text: str = "") -> str:
         return initial_text
 
 
+EDITOR_PROMPT = "Description (press Enter or ':e' for editor, or start typing): "
+
+
+def read_lines(first_prompt: str, lines: list[str], editor: bool = True) -> list[str]:
+    """Reads lines onto ``lines`` until 'EOF', Ctrl-D or Ctrl-C and returns them.
+
+    With ``editor``, an empty first line or ':e' opens the editor on the text so far, and the
+    edited text replaces it.
+    """
+    lines = list(lines)
+    first_line = True
+    while True:
+        try:
+            line = input(first_prompt if first_line else "... ")
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return lines
+        command = line.strip().lower()
+        if editor and (command == ":e" or (first_line and command == "")):
+            return open_in_editor("\n".join(lines)).splitlines()
+        if line.strip() == "EOF":
+            return lines
+        lines.append(line)
+        first_line = False
+
+
 def get_description() -> str:
     """Prompts for multi-paragraph description with full terminal line-editing and editor support."""
     if not sys.stdin.isatty():
@@ -52,34 +78,7 @@ def get_description() -> str:
     print(" • Type directly line-by-line (enter 'EOF' on a new line to finish)")
     print(" • Press Enter on empty line or type ':e' to open in text editor")
 
-    description_lines = []
-    first_line = True
-
-    while True:
-        try:
-            prompt_str = "Description (press Enter or ':e' for editor, or start typing): " if first_line else "... "
-            line = input(prompt_str)
-
-            if first_line and (line.strip() == "" or line.strip().lower() == ":e"):
-                text = open_in_editor("")
-                if text:
-                    description_lines = text.splitlines()
-                break
-
-            if line.strip().lower() == ":e":
-                current_text = "\n".join(description_lines)
-                text = open_in_editor(current_text)
-                description_lines = text.splitlines()
-                break
-
-            if line.strip() == "EOF":
-                break
-
-            description_lines.append(line)
-            first_line = False
-        except (EOFError, KeyboardInterrupt):
-            print()
-            break
+    description_lines = read_lines(EDITOR_PROMPT, [])
 
     # Review & edit loop
     while True:
@@ -117,38 +116,10 @@ def get_description() -> str:
                 print("Please enter a valid line number.")
         elif choice in ["a", "append"]:
             print("Type additional lines (Enter 'EOF' to finish):")
-            while True:
-                try:
-                    line = input("... ")
-                    if line.strip() == "EOF":
-                        break
-                    description_lines.append(line)
-                except (EOFError, KeyboardInterrupt):
-                    print()
-                    break
+            description_lines = read_lines("... ", description_lines, editor=False)
         elif choice in ["r", "rewrite"]:
-            description_lines = []
             print("Enter new description (type 'EOF' or ':e' for editor to finish):")
-            first_line = True
-            while True:
-                try:
-                    prompt_str = "Description (press Enter or ':e' for editor, or start typing): " if first_line else "... "
-                    line = input(prompt_str)
-                    if first_line and (line.strip() == "" or line.strip().lower() == ":e"):
-                        text = open_in_editor("")
-                        description_lines = text.splitlines()
-                        break
-                    if line.strip().lower() == ":e":
-                        text = open_in_editor("\n".join(description_lines))
-                        description_lines = text.splitlines()
-                        break
-                    if line.strip() == "EOF":
-                        break
-                    description_lines.append(line)
-                    first_line = False
-                except (EOFError, KeyboardInterrupt):
-                    print()
-                    break
+            description_lines = read_lines(EDITOR_PROMPT, [])
 
     return "\n".join(description_lines)
 

@@ -24,20 +24,10 @@ def generate_description_for_project(
     save: bool = True,
 ) -> str:
     """Generates a video description and saves it to metadata.json for the project."""
-    project_dir, default_meta_path, captions_path, title = utils.resolve_project_paths(target)
-    save_meta_path = metadata_path or default_meta_path
-
-    if not captions_path or not captions_path.is_file():
-        raise FileNotFoundError(f"Captions file (.srt) not found for target '{target or project_dir}'")
-
-    print(f"📖 Reading captions from {captions_path.name}...")
-    transcript = utils.parse_srt_to_timestamped_transcript(captions_path)
+    inputs = utils.load_project_inputs(target, metadata_path)
 
     print("🤖 Generating video description with Claude via BrowserLLM...")
-    prompt = utils.load_prompt("generate_video_description.md", transcript=transcript)
-    raw_response = utils.ask_browserllm(prompt, model="sonnet", effort="high", output_json=True, profile=profile)
-
-    parsed = utils.parse_json_response(raw_response)
+    parsed = utils.ask_claude_json("generate_video_description.md", profile, transcript=inputs.transcript)
     if isinstance(parsed, dict):
         description = str(parsed.get("description") or parsed.get("text") or "").strip()
     elif isinstance(parsed, str):
@@ -46,14 +36,14 @@ def generate_description_for_project(
         raise ValueError(f"Unexpected response format from Claude: {type(parsed)}")
 
     if not description:
-        raise ValueError(f"Could not extract description from Claude response:\n{raw_response}")
+        raise ValueError(f"Could not extract description from Claude response:\n{parsed}")
 
     # Load and update metadata.json
-    metadata = utils.load_metadata_json(save_meta_path)
+    metadata = utils.load_metadata_json(inputs.metadata_path)
 
     metadata["description"] = description
     if save:
-        write_metadata_json(save_meta_path, metadata)
+        write_metadata_json(inputs.metadata_path, metadata)
 
     return description
 

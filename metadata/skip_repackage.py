@@ -19,8 +19,7 @@ import argparse
 import sys
 from datetime import datetime
 
-import metadata.utils as utils
-from metadata.approve_title import resolve_project_dir
+from metadata.approve_title import load_project_metadata
 from metadata.read_metadata import write_metadata_json
 
 PERFORMANCE_CHECK_KEY = "performanceCheck"
@@ -29,11 +28,7 @@ SKIPPED_KEY = "repackagingSkipped"
 
 def skip_repackage(project: str, undo: bool = False) -> str:
     """Marks (or with ``undo``, unmarks) a project's repackaging as skipped. Returns a status message."""
-    project_dir = resolve_project_dir(project)
-    meta_path = project_dir / "metadata.json"
-    if not meta_path.is_file():
-        raise FileNotFoundError(f"No metadata.json in {project_dir}")
-    metadata = utils.load_metadata_json(meta_path)
+    project_dir, meta_path, metadata = load_project_metadata(project)
 
     check = metadata.get(PERFORMANCE_CHECK_KEY)
     if not isinstance(check, dict):

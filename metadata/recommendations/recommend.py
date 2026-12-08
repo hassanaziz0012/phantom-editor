@@ -28,26 +28,22 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 
 
-from agentic.ask_browserllm import load_prompt, parse_json_response
+from agentic.ask_browserllm import ask_browserllm, load_prompt, parse_json_response
+from agentic.logging_setup import configure_logging
 from metadata import utils
-from metadata.utils import ask_browserllm
 from metadata.read_metadata import write_metadata_json
+from youtube_api.video_id import video_id_or_none
 from metadata.recommendations.embed_my_videos import (
     DEFAULT_INPUT_PATH as DEFAULT_VIDEOS_JSON,
     DEFAULT_OUTPUT_PATH as DEFAULT_EMBEDDINGS_NPY,
     MODEL_NAME as EMBEDDING_MODEL_NAME,
     build_embedding_text,
+    embeddings_are_current,
     fetch_embeddings_batch,
     generate_video_embeddings,
-    video_ids_path_for,
     resolve_api_key,
 )
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    datefmt="%H:%M:%S",
-)
 logger = logging.getLogger("phantom.metadata.recommend")
 
 TOP_CANDIDATES_COUNT = 15
@@ -80,13 +76,8 @@ def get_current_video_info(
     project_dir, default_meta_path, captions_path, default_title = utils.resolve_project_paths(target)
     save_meta_path = metadata_path or default_meta_path
 
-    metadata: Dict[str, Any] = {}
-    if save_meta_path.is_file():
-        try:
-            metadata = json.loads(save_meta_path.read_text(encoding="utf-8"))
-        except Exception as e:
-            logger.warning("Could not read existing metadata file (%s): %s", save_meta_path, e)
-            metadata = {}
+    # Raises on a corrupt file: continuing with {} would save the recommendations over it
+    metadata: Dict[str, Any] = utils.load_metadata_json(save_meta_path)
 
     title = str(metadata.get("title") or default_title).strip()
     description = str(description or metadata.get("description") or metadata.get("ai_summary") or "").strip()
@@ -101,12 +92,7 @@ def get_current_video_info(
         except Exception as e:
             logger.warning("Could not auto-generate description from captions: %s", e)
 
-    video_url = str(metadata.get("url") or "")
-    current_video_id: Optional[str] = None
-    if video_url:
-        match = re.search(r"(?:v=|youtu\.be/|shorts/)([a-zA-Z0-9_-]{11})", video_url)
-        if match:
-            current_video_id = match.group(1)
+    current_video_id = video_id_or_none(str(metadata.get("url") or ""))
 
     return project_dir, save_meta_path, metadata, title, description, current_video_id
 
@@ -151,20 +137,11 @@ def shortlist_candidate_videos(
     with open(videos_json_path, "r", encoding="utf-8") as f:
         dataset_videos: List[Dict[str, Any]] = json.load(f)
 
-    if not embeddings_npy_path.exists():
-        logger.info("Embeddings matrix not found at %s. Generating...", embeddings_npy_path)
-        dataset_embeddings = generate_video_embeddings(input_path=videos_json_path, output_path=embeddings_npy_path)
-    else:
+    if embeddings_are_current(dataset_videos, embeddings_npy_path):
         dataset_embeddings = np.load(embeddings_npy_path)
-        current_ids = [v.get("video_id") for v in dataset_videos]
-        ids_path = video_ids_path_for(embeddings_npy_path)
-        try:
-            saved_ids = json.loads(ids_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            saved_ids = None  # old cache without IDs: cannot trust the row order
-        if saved_ids != current_ids or len(dataset_videos) != dataset_embeddings.shape[0]:
-            logger.info("Embeddings are stale (video list changed or no saved video IDs). Re-generating embeddings...")
-            dataset_embeddings = generate_video_embeddings(input_path=videos_json_path, output_path=embeddings_npy_path)
+    else:
+        logger.info("Embeddings are missing or stale (video list or a summary changed). Updating them...")
+        dataset_embeddings = generate_video_embeddings(input_path=videos_json_path, output_path=embeddings_npy_path)
 
     # Compute Cosine Similarity
     # sim(u, v) = dot(u, v) / (norm(u) * norm(v))
@@ -402,6 +379,7 @@ def main() -> None:
     )
 
     args = parser.parse_args()
+    configure_logging()
     custom_meta = Path(args.metadata).resolve() if args.metadata else None
 
     try:

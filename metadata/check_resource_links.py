@@ -101,27 +101,21 @@ def check_resource_links_for_project(
     save: bool = True,
 ) -> list[dict[str, str]]:
     """Finds the resources the video promises to link and saves them to metadata.json."""
-    project_dir, default_meta_path, captions_path, title = utils.resolve_project_paths(target)
-    save_meta_path = metadata_path or default_meta_path
-
-    if not captions_path or not captions_path.is_file():
-        raise FileNotFoundError(f"No phrase-level .srt captions (e.g. trimmed.srt) found in {project_dir}")
-
-    print(f"📖 Reading captions from {captions_path.name}...")
-    transcript = utils.parse_srt_to_timestamped_transcript(captions_path)
+    inputs = utils.load_project_inputs(
+        target, metadata_path, missing_message=f"No phrase-level .srt captions (e.g. trimmed.srt) found for '{target or Path.cwd()}'"
+    )
 
     print("🤖 Checking for promised resource links with Claude via BrowserLLM...")
-    prompt = utils.load_prompt("check_resource_links.md", title=title, transcript=transcript)
-    raw_response = utils.ask_browserllm(prompt, model="sonnet", effort="high", output_json=True, profile=profile)
+    parsed = utils.ask_claude_json("check_resource_links.md", profile, title=inputs.title, transcript=inputs.transcript)
 
-    found = format_resources(utils.parse_json_response(raw_response))
+    found = format_resources(parsed)
 
-    metadata = utils.load_metadata_json(save_meta_path)
+    metadata = utils.load_metadata_json(inputs.metadata_path)
 
     resources = merge_resources(found, metadata.get("resources"))
     metadata["resources"] = resources
     if save:
-        write_metadata_json(save_meta_path, metadata)
+        write_metadata_json(inputs.metadata_path, metadata)
 
     return resources
 

@@ -12,29 +12,22 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import os
 import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Union
 
+from agentic.ask_browserllm import BrowserLLMUsageLimitError, ask_browserllm, load_prompt, parse_json_response
+from agentic.logging_setup import configure_logging
+from shared.jsonio import read_json, write_json_atomic
 from shared.paths import REPO_ROOT
-
-
-from agentic.ask_browserllm import ask_browserllm, load_prompt, parse_json_response
 from ideas.summarize_video import download_youtube_audio
 from video_editing.transcribe_cloud import transcribe_video_cloud
 from video_editing.utils import parse_srt_to_text
-from youtube_api.fetch_videos import fetch_channel_videos
+from youtube_api.fetch_videos import load_channel_videos
 from youtube_api.models import Video
-from youtube_api.utils import get_youtube_client, resolve_channel_id
 
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    datefmt="%H:%M:%S",
-)
 logger = logging.getLogger("phantom.metadata.summarize_channel")
 
 DEFAULT_OUTPUT_PATH = REPO_ROOT / "metadata" / "recommendations" / "my_videos.json"
@@ -147,23 +140,20 @@ def categorize_video(
 
 
 def load_existing_videos(json_path: Path) -> List[Dict[str, Any]]:
-    """Loads existing video records from my_videos.json if it exists."""
-    if json_path.exists() and json_path.stat().st_size > 0:
-        try:
-            data = json.loads(json_path.read_text(encoding="utf-8"))
-            if isinstance(data, list):
-                return data
-        except Exception as e:
-            logger.warning("Could not read existing %s: %s", json_path, e)
-    return []
+    """Loads existing video records from my_videos.json ([] if it doesn't exist yet).
+
+    Raises ValueError for a damaged file instead of returning []: an empty list would make the
+    caller re-summarize every video with paid AI calls and overwrite the file.
+    """
+    data = read_json(json_path, default=[])
+    if not isinstance(data, list):
+        raise ValueError(f"{json_path} must contain a JSON list of videos; fix or restore it.")
+    return data
 
 
 def save_videos(json_path: Path, videos_data: List[Dict[str, Any]]) -> None:
-    """Saves video records to the specified JSON file."""
-    json_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(json_path, "w", encoding="utf-8") as f:
-        json.dump(videos_data, f, indent=2, ensure_ascii=False)
-        f.write("\n")
+    """Saves video records to the specified JSON file atomically."""
+    write_json_atomic(json_path, videos_data)
 
 
 def summarize_channel(
@@ -175,18 +165,8 @@ def summarize_channel(
     reverse: bool = False,
 ) -> List[Dict[str, Any]]:
     """Fetches channel videos, downloads audio, transcribes, and summarizes with ChatGPT."""
-    api_key = os.getenv("YOUTUBE_API_KEY")
-    channel_input = channel or os.getenv("YOUTUBE_CHANNEL_ID")
-    if not api_key:
-        raise ValueError("YOUTUBE_API_KEY is not set in environment or .env")
-    if not channel_input:
-        raise ValueError("YOUTUBE_CHANNEL_ID is not set and no channel was provided")
-
-    youtube_client = get_youtube_client(api_key)
-    channel_id = resolve_channel_id(youtube_client, channel_input)
+    videos, channel_id, _ = load_channel_videos(channel, fresh=fresh, quiet=False)
     logger.info("Resolved channel ID: %s", channel_id)
-
-    videos = fetch_channel_videos(api_key, channel_id, fresh=fresh)
     logger.info("Total videos retrieved from channel: %d", len(videos))
 
     if reverse:
@@ -206,73 +186,74 @@ def summarize_channel(
 
     results: List[Dict[str, Any]] = []
 
-    for idx, v in enumerate(videos, start=1):
-        existing = records_by_id.get(v.video_id)
-        if existing and existing.get("ai_summary") and existing.get("category") and not force:
-            logger.info("[%d/%d] Skipping '%s' (%s) - already summarized and categorized.", idx, len(videos), v.title, v.video_id)
-            # Keep view / like stats fresh
-            existing["views"] = v.view_count
-            existing["likes"] = v.like_count
-            existing["title"] = v.title
-            results.append(existing)
-            continue
+    def save_all() -> None:
+        """Channel videos in channel order, then any other cached entries."""
+        ordered = [records_by_id[v.video_id] for v in videos if v.video_id in records_by_id]
+        in_order = {r["video_id"] for r in ordered}
+        ordered += [r for r in existing_records if r.get("video_id") in records_by_id and r["video_id"] not in in_order]
+        save_videos(output_path, ordered)
+        logger.info("Saved %d video record(s) to %s", len(ordered), output_path)
 
-        logger.info("[%d/%d] Processing video: '%s' (%s)...", idx, len(videos), v.title, v.video_id)
-        try:
-            if existing and existing.get("ai_summary") and not force:
-                ai_summary = existing["ai_summary"]
-            else:
-                ai_summary = summarize_single_video(v)
-
-            category = categorize_video(
-                title=v.title,
-                ai_summary=ai_summary,
-                existing_categories=existing_categories,
-            )
-            existing_categories.add(category)
-
-            pub_date = (
-                v.published_at.strftime("%Y-%m-%d")
-                if hasattr(v.published_at, "strftime")
-                else str(v.published_at)
-            )
-            record = {
-                "video_id": v.video_id,
-                "title": v.title,
-                "publish_date": pub_date,
-                "views": v.view_count,
-                "likes": v.like_count,
-                "url": v.url,
-                "category": category,
-                "ai_summary": ai_summary,
-            }
-            records_by_id[v.video_id] = record
-            results.append(record)
-
-            # Reconstruct list maintaining channel video order followed by any other cached entries
-            ordered_records = []
-            seen_ids = set()
-            for vid in videos:
-                if vid.video_id in records_by_id:
-                    ordered_records.append(records_by_id[vid.video_id])
-                    seen_ids.add(vid.video_id)
-            for r in existing_records:
-                vid_id = r.get("video_id")
-                if vid_id and vid_id not in seen_ids and vid_id in records_by_id:
-                    ordered_records.append(records_by_id[vid_id])
-                    seen_ids.add(vid_id)
-
-            save_videos(output_path, ordered_records)
-            logger.info("Saved summary and category for '%s' to %s", v.title, output_path)
-
-        except Exception as e:
-            logger.error("Failed to process '%s' (%s): %s", v.title, v.video_id, e)
-            err_msg = str(e)
-            if "fatal error" in err_msg.lower() or "hard rate limit reached" in err_msg.lower() or "rate limit" in err_msg.lower():
-                logger.critical("Halting channel summarization due to fatal rate limit / error: %s", e)
-                raise
-            if existing:
+    # Saved once, in `finally`, so finished work survives an error or Ctrl-C and stat refreshes aren't lost
+    try:
+        for idx, v in enumerate(videos, start=1):
+            existing = records_by_id.get(v.video_id)
+            if existing and existing.get("ai_summary") and existing.get("category") and not force:
+                logger.info("[%d/%d] Skipping '%s' (%s) - already summarized and categorized.", idx, len(videos), v.title, v.video_id)
+                existing["views"] = v.view_count
+                existing["likes"] = v.like_count
+                existing["title"] = v.title
                 results.append(existing)
+                continue
+
+            logger.info("[%d/%d] Processing video: '%s' (%s)...", idx, len(videos), v.title, v.video_id)
+            try:
+                if existing and existing.get("ai_summary") and not force:
+                    ai_summary = existing["ai_summary"]
+                else:
+                    ai_summary = summarize_single_video(v)
+
+                category = categorize_video(
+                    title=v.title,
+                    ai_summary=ai_summary,
+                    existing_categories=existing_categories,
+                )
+                existing_categories.add(category)
+
+                pub_date = (
+                    v.published_at.strftime("%Y-%m-%d")
+                    if hasattr(v.published_at, "strftime")
+                    else str(v.published_at)
+                )
+                record = {
+                    "video_id": v.video_id,
+                    "title": v.title,
+                    "publish_date": pub_date,
+                    "views": v.view_count,
+                    "likes": v.like_count,
+                    "url": v.url,
+                    "category": category,
+                    "ai_summary": ai_summary,
+                }
+                records_by_id[v.video_id] = record
+                results.append(record)
+                logger.info("Summarized and categorized '%s'.", v.title)
+
+            except BrowserLLMUsageLimitError as e:
+                # Every remaining video would hit the same wall, after a wasted download and transcription
+                logger.critical("Stopping: ChatGPT usage limit reached (finished work is saved). %s", e)
+                raise
+            except Exception as e:
+                logger.error("Failed to process '%s' (%s): %s", v.title, v.video_id, e)
+                err_msg = str(e).lower()
+                if "fatal error" in err_msg or "rate limit" in err_msg:
+                    logger.critical("Halting channel summarization due to fatal rate limit / error: %s", e)
+                    raise
+                if existing:
+                    results.append(existing)
+    finally:
+        if records_by_id:
+            save_all()
 
     logger.info("Channel summarization completed. Total records saved: %d", len(results))
     return results
@@ -316,6 +297,7 @@ def main() -> None:
     )
 
     args = parser.parse_args()
+    configure_logging()
 
     try:
         summarize_channel(

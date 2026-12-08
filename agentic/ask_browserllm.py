@@ -4,12 +4,13 @@ BrowserLLM Client for interacting with Claude, ChatGPT, Gemini, and other provid
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Type, TypeVar, Union
 
@@ -25,6 +26,8 @@ PROMPTS_DIR = REPO_ROOT / "agentic" / "prompts"
 BROWSERLLM_BIN = shutil.which("browserllm") or str(Path.home() / ".local" / "bin" / "browserllm")
 # browserllm's exit code when ChatGPT rate-limits the account
 EXIT_RATE_LIMITED = 75
+# A frozen browser window must not stall a command (or an agent driving it) forever
+DEFAULT_TIMEOUT_SECONDS = 15 * 60
 
 
 class BrowserLLMUsageLimitError(RuntimeError):
@@ -36,25 +39,28 @@ def load_prompt(prompt_name: str, **kwargs: Any) -> str:
     prompt_path = PROMPTS_DIR / (prompt_name if prompt_name.endswith(".md") else f"{prompt_name}.md")
     content = prompt_path.read_text(encoding="utf-8")
 
+    values = {k: str(v) for k, v in kwargs.items()}
     if "{deslopify_prompt}" in content:
         deslopify_path = PROMPTS_DIR / "deslopify_text.md"
-        deslopify_text = deslopify_path.read_text(encoding="utf-8").strip() if deslopify_path.exists() else ""
-        content = content.replace("{deslopify_prompt}", deslopify_text)
+        values["deslopify_prompt"] = deslopify_path.read_text(encoding="utf-8").strip() if deslopify_path.exists() else ""
 
-    for k, v in kwargs.items():
-        content = content.replace(f"{{{{{k}}}}}", str(v))
-        content = content.replace(f"{{{k}}}", str(v))
+    # One pass, so a value that itself contains "{title}" (a transcript, say) is never filled in again
+    def fill(match: re.Match) -> str:
+        key = match.group(1) or match.group(2)
+        return values.get(key, match.group(0))
+
+    content = re.sub(r"\{\{(\w+)\}\}|\{(\w+)\}", fill, content)
 
     return content
 
 
-def ask_browserllm(
+def _ask_browserllm_once(
     user_prompt: Union[str, Path, List[Dict[str, str]]],
     system_prompt: Optional[str] = None,
     provider: str = "claude",
     schema: Optional[Union[Type[T], Dict[str, Any]]] = None,
     image: Optional[Union[str, Path]] = None,
-    timeout: Optional[float] = None,
+    timeout: Optional[float] = DEFAULT_TIMEOUT_SECONDS,
     profile: Optional[str] = None,
     headless: bool = False,
     model: Optional[str] = None,
@@ -62,7 +68,7 @@ def ask_browserllm(
     output_json: bool = False,
     **kwargs: Any,
 ) -> Union[T, Dict[str, Any], List[Any], str]:
-    """Queries a provider (claude, chatgpt, gemini) via BrowserLLM."""
+    """One BrowserLLM call on one profile. Use ask_browserllm(), which rotates profiles on a usage limit."""
     if isinstance(user_prompt, Path):
         prompt_text = user_prompt.read_text(encoding="utf-8")
     elif isinstance(user_prompt, list):
@@ -99,7 +105,13 @@ def ask_browserllm(
         if headless:
             cmd.append("--headless")
 
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(
+                f"BrowserLLM ({provider}) gave no answer within {int(timeout or 0)}s and was stopped. "
+                "The browser window may be frozen: close it and retry."
+            ) from None
         combined_logs = f"{res.stdout}\n{res.stderr}".strip()
         if "FATAL ERROR" in combined_logs or "hard rate limit reached" in combined_logs.lower():
             raise RuntimeError(f"FATAL ERROR: ChatGPT hard rate limit reached in BrowserLLM: {combined_logs}")
@@ -137,36 +149,52 @@ def ask_browserllm(
                 os.remove(p)
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Query browser LLMs (Claude, ChatGPT, Gemini).")
-    parser.add_argument("-p", "--prompt", type=str, help="Prompt text or file path.")
-    parser.add_argument("-t", "--template", type=str, help="Prompt template name in agentic/prompts/.")
-    parser.add_argument("-P", "--provider", type=str, default="claude", choices=["claude", "chatgpt", "gemini"])
-    parser.add_argument("-i", "--image", type=str, help="Image file path or 'clipboard'.")
-    parser.add_argument("-o", "--output", type=str, help="Output file path.")
-    parser.add_argument("--profile", "--browserllm-profile", type=str, default=None, dest="profile", help="Browser profile name.")
-    parser.add_argument("--headless", action="store_true", help="Run browser in headless mode.")
-    parser.add_argument("--output-json", action="store_true", help="Have BrowserLLM parse the response as JSON.")
+# BrowserLLM profiles tried in order when one hits its usage limit. None is BrowserLLM's own
+# default profile (p9222), so a caller that passes no profile behaves as before until it's limited.
+FALLBACK_PROFILES: list[str | None] = [None, "p9223", "p9224", "p9225"]
 
-    args = parser.parse_args()
-    if not args.prompt and not args.template:
-        parser.error("Either --prompt (-p) or --template (-t) must be provided.")
-
-    prompt_text = load_prompt(args.template) if args.template else args.prompt
-    response = ask_browserllm(
-        user_prompt=prompt_text,
-        provider=args.provider,
-        image=args.image,
-        profile=args.profile,
-        headless=args.headless,
-        output_json=args.output_json,
-    )
-
-    if args.output:
-        Path(args.output).write_text(str(response), encoding="utf-8")
-    else:
-        print(response)
+_limited_profiles: set[str | None] = set()
+_limited_lock = threading.Lock()
 
 
-if __name__ == "__main__":
-    main()
+def _profile_order(profile: str | None) -> list[str | None]:
+    """The profiles to try for a call: the requested one, then the later ones in the chain."""
+    if profile == "p9222":
+        profile = None
+    if profile in FALLBACK_PROFILES:
+        return FALLBACK_PROFILES[FALLBACK_PROFILES.index(profile):]
+    return [profile, *FALLBACK_PROFILES[1:]]
+
+
+def _profile_label(profile: str | None) -> str:
+    return profile or "p9222 (default)"
+
+
+def ask_browserllm(*args: Any, profile: Optional[str] = None, **kwargs: Any) -> Union[T, Dict[str, Any], List[Any], str]:
+    """Queries a provider (claude, chatgpt, gemini) via BrowserLLM, moving to the next profile on a usage limit.
+
+    Takes the same arguments as _ask_browserllm_once. Profile order is p9222, p9223, p9224, p9225. A
+    profile that hit its limit is remembered for the rest of the run, so parallel callers skip it
+    instead of each rediscovering it. When every profile is limited a BrowserLLMUsageLimitError is raised.
+    """
+    last_error: Optional[BrowserLLMUsageLimitError] = None
+    order = _profile_order(profile)
+    for candidate in order:
+        with _limited_lock:
+            if candidate in _limited_profiles:
+                continue
+        try:
+            return _ask_browserllm_once(*args, profile=candidate, **kwargs)
+        except BrowserLLMUsageLimitError as e:
+            last_error = e
+            with _limited_lock:
+                _limited_profiles.add(candidate)
+            remaining = order[order.index(candidate) + 1:]
+            if remaining:
+                print(f"⚠️  BrowserLLM profile {_profile_label(candidate)} hit its usage limit; "
+                      f"switching to {_profile_label(remaining[0])}.")
+    labels = ", ".join(_profile_label(c) for c in order)
+    if last_error is None:
+        # Every profile was already marked limited by an earlier call
+        raise BrowserLLMUsageLimitError(f"All BrowserLLM profiles are at their usage limit: {labels}.")
+    raise BrowserLLMUsageLimitError(f"All BrowserLLM profiles are at their usage limit ({labels}). Last error: {last_error}")

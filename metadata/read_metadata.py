@@ -38,47 +38,37 @@ from typing import Any, Callable, Optional, Union
 # Path Resolution
 # ---------------------------------------------------------------------------
 
+def project_dir_for(target: Optional[Union[str, Path]] = None) -> Path:
+    """The project folder a target stands for: the folder itself, a file's folder, or the cwd."""
+    if target is None:
+        return Path.cwd()
+    path = Path(target).expanduser().resolve()
+    return path.parent if path.is_file() else path
+
+
 def find_metadata_file(target: Optional[Union[str, Path]] = None) -> Path:
     """
-    Intelligently find the `metadata.json` file from various target formats:
-    - Path directly to a metadata.json (or other .json file)
-    - Path to a video file in the project folder (e.g. final.mp4, video.mp4)
+    Find the project's `metadata.json` from any of:
+    - Path to a metadata.json (any other .json file is not treated as metadata)
+    - Path to a video, captions or other file in the project folder
     - Path to the project directory containing metadata.json
     - None (searches current working directory)
     """
-    if target is None:
-        target_path = Path.cwd()
-    else:
-        target_path = Path(target).expanduser().resolve()
-
-    # 1. Exact file check
-    if target_path.is_file():
-        if target_path.name.lower() == "metadata.json" or target_path.suffix.lower() == ".json":
-            return target_path
-        # If pointing to a video or other file, check sibling metadata.json
-        candidate = target_path.parent / "metadata.json"
-        if candidate.exists() and candidate.is_file():
+    if target is not None:
+        path = Path(target).expanduser().resolve()
+        if path.is_file() and path.name.lower() == "metadata.json":
+            return path
+    project_dir = project_dir_for(target)
+    candidates = [project_dir / "metadata.json"]
+    if target is not None and not Path(target).expanduser().exists():
+        # A relative stem that doesn't exist yet: its sibling folder may hold the metadata
+        candidates.append(project_dir.parent / "metadata.json")
+    for candidate in candidates:
+        if candidate.is_file():
             return candidate
-
-    # 2. Directory check
-    if target_path.is_dir():
-        candidate = target_path / "metadata.json"
-        if candidate.exists() and candidate.is_file():
-            return candidate
-
-    # 3. Path might not exist as a directory/file yet or is a relative stem
-    # Check if target_path with / metadata.json exists
-    sibling_candidate = target_path.parent / "metadata.json"
-    if sibling_candidate.exists() and sibling_candidate.is_file():
-        return sibling_candidate
-
-    direct_candidate = target_path / "metadata.json"
-    if direct_candidate.exists() and direct_candidate.is_file():
-        return direct_candidate
 
     raise FileNotFoundError(
-        f"metadata.json not found for target '{target}'. "
-        f"Searched: '{target_path}', '{target_path / 'metadata.json'}', and '{target_path.parent / 'metadata.json'}'"
+        f"metadata.json not found for target '{target}'. Searched: {', '.join(str(c) for c in candidates)}"
     )
 
 

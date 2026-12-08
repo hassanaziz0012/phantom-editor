@@ -25,15 +25,11 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
+from agentic.logging_setup import configure_logging
+from ideas.common import strip_control_chars
 from youtube_api.utils import extract_video_id
 
 
-# Logging setup
-logging.basicConfig(
-    level=logging.WARNING,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    datefmt="%H:%M:%S",
-)
 logger = logging.getLogger("phantom.ideas.comments")
 
 DEFAULT_TOKEN_FILE = REPO_ROOT / "youtube_api" / "tokens" / "token.json"
@@ -223,6 +219,8 @@ def print_clean_terminal(
 ):
     """Prints scraped comments in a clean, human-readable terminal layout."""
 
+    # Comments are written by strangers: control characters and escape sequences are stripped
+    # before printing so a comment can't recolour, hide text in or retitle the terminal.
     print()
     print(f"{colors.BOLD}{colors.CYAN}╔══════════════════════════════════════════════════════════════════════════════╗{colors.RESET}")
     print(f"{colors.BOLD}{colors.CYAN}║ YouTube Comments Scraper                                                     ║{colors.RESET}")
@@ -237,11 +235,11 @@ def print_clean_terminal(
         return
 
     for idx, comment in enumerate(comments, 1):
-        author = comment["author"]
+        author = strip_control_chars(comment["author"])
         likes = comment["like_count"]
         replies = comment["reply_count"]
         time_rel = format_relative_time(comment["published_at"])
-        text = comment["text"].strip()
+        text = strip_control_chars(comment["text"]).strip()
 
         # Formatting like/reply badges
         like_badge = f"{colors.GREEN}👍 {likes:,}{colors.RESET}" if likes > 0 else f"{colors.GRAY}👍 0{colors.RESET}"
@@ -259,11 +257,11 @@ def print_clean_terminal(
         if "replies" in comment and comment["replies"]:
             print(f"     {colors.GRAY}── Replies ({len(comment['replies'])}) ──{colors.RESET}")
             for reply in comment["replies"]:
-                r_author = reply["author"]
+                r_author = strip_control_chars(reply["author"])
                 r_likes = f"👍 {reply['like_count']}" if reply["like_count"] > 0 else ""
                 r_time = format_relative_time(reply["published_at"])
                 print(f"       {colors.PURPLE}↳ {r_author}{colors.RESET} {colors.GRAY}({r_time}){colors.RESET} {colors.DIM}{r_likes}{colors.RESET}")
-                for r_line in reply["text"].strip().split("\n"):
+                for r_line in strip_control_chars(reply["text"]).strip().split("\n"):
                     print(f"         {r_line}")
 
         print(f"{colors.GRAY}{'┄' * 78}{colors.RESET}")
@@ -313,6 +311,7 @@ def main():
     )
 
     args = parser.parse_args()
+    configure_logging(logging.WARNING)
 
     try:
         video_id = extract_video_id(args.video)

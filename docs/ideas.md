@@ -2,7 +2,7 @@
 
 The `phantom ideas` commands turn comments, outlier videos and your X feed into video ideas with Claude (via BrowserLLM), and keep them in the **Ideas** tab of the Content Calendar Google Sheet (`CONTENT_CALENDAR_SHEET_ID`). You fill in the Decision (Yes / No / Maybe) and Reason columns by hand; `phantom ideas archive` then moves reviewed rows to the **Ideas Archive** tab.
 
-All generators export to the sheet by default; pass `--no-export` to only print the ideas. `--profile` (alias `--browserllm-profile`) picks the BrowserLLM browser profile.
+All generators export to the sheet by default, skipping any idea whose text (ignoring case and punctuation) is already in the Ideas tab, from any source; pass `--no-export` to only print the ideas. `--profile` (alias `--browserllm-profile`) picks the BrowserLLM browser profile.
 
 ## Commands
 

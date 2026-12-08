@@ -22,22 +22,22 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional, Tuple, Union
 
-from shared.paths import REPO_ROOT
-
-
-from ideas.common import Colors, export_ideas, fetch_recent_channel_titles, fetch_video_metadata, parse_ideas_response
+from agentic.ask_browserllm import ask_browserllm, load_prompt
+from agentic.logging_setup import configure_logging
+from ideas.common import (
+    Colors,
+    export_ideas,
+    fence_untrusted,
+    fetch_recent_channel_titles,
+    fetch_video_metadata,
+    parse_ideas_response,
+    strip_control_chars,
+)
 from youtube_api.utils import extract_video_id
 
-
-# Logging setup
-logging.basicConfig(
-    level=logging.WARNING,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    datefmt="%H:%M:%S",
-)
 logger = logging.getLogger("phantom.ideas.outliers_generator")
 
-PROMPT_TEMPLATE_PATH = REPO_ROOT / "agentic" / "prompts" / "generate_ideas_from_outliers.md"
+PROMPT_NAME = "generate_ideas_from_outliers"
 
 
 # ── Video Summarization ────────────────────────────────────────────────────────
@@ -77,34 +77,25 @@ def build_outlier_prompt(
     Fills in the prompt placeholders from agentic/prompts/generate_ideas_from_outliers.md:
     {title}, {channel_name}, {description}, {summary}, {takeaways}, {last_20_videos}.
     """
-    if not PROMPT_TEMPLATE_PATH.exists():
-        raise FileNotFoundError(f"Prompt template file not found at: {PROMPT_TEMPLATE_PATH}")
-
-    template = PROMPT_TEMPLATE_PATH.read_text(encoding="utf-8")
-
-    # Format takeaways
     if isinstance(takeaways, list):
         formatted_takeaways = "\n".join(f"{i}. {t}" for i, t in enumerate(takeaways, 1))
     else:
         formatted_takeaways = str(takeaways).strip() or "No takeaways available."
 
-    # Format recent videos (last 20)
-    if recent_videos:
-        formatted_recent = "\n".join(f"{i}. {t}" for i, t in enumerate(recent_videos, 1))
-    else:
-        formatted_recent = "No recent video titles available."
+    formatted_recent = (
+        "\n".join(f"{i}. {t}" for i, t in enumerate(recent_videos, 1)) if recent_videos else "No recent video titles available."
+    )
 
-    prompt = template.replace("{title}", title or "Untitled Video")
-    prompt = prompt.replace("{channel_name}", channel_name or "Unknown Channel")
-    prompt = prompt.replace("{description}", description or "No description provided.")
-    prompt = prompt.replace("{summary}", summary or "No summary provided.")
-    prompt = prompt.replace("{takeaways}", formatted_takeaways)
-    prompt = prompt.replace("{last_20_videos}", formatted_recent)
-
-    return prompt
-
-
-from agentic.ask_browserllm import ask_browserllm
+    # The description, summary and takeaways come from someone else's video: fenced as untrusted data
+    return load_prompt(
+        PROMPT_NAME,
+        title=title or "Untitled Video",
+        channel_name=channel_name or "Unknown Channel",
+        description=fence_untrusted(description or "No description provided.", "description"),
+        summary=fence_untrusted(summary or "No summary provided.", "summary"),
+        takeaways=fence_untrusted(formatted_takeaways, "takeaways"),
+        last_20_videos=formatted_recent,
+    )
 
 
 # ── Terminal Display ──────────────────────────────────────────────────────────
@@ -148,14 +139,15 @@ def print_terminal_results(
         return
 
     for idx, item in enumerate(ideas, 1):
-        idea = item.get("idea", "").strip()
-        source = item.get("source", "").strip()
+        idea = strip_control_chars(item.get("idea", "")).strip()
+        source = strip_control_chars(item.get("source", "")).strip()
         confidence = str(item.get("confidence_score", "")).strip()
         raw_formats = item.get("best_formats", "")
         if isinstance(raw_formats, list):
             formats_str = ", ".join(raw_formats)
         else:
             formats_str = str(raw_formats).strip()
+        formats_str = strip_control_chars(formats_str)
 
         score_tag = f" {c.GRAY}[Confidence: {c.BRIGHT_GREEN}{confidence}/10{c.GRAY}]{c.RESET}" if confidence else ""
         formats_tag = f" {c.GRAY}[Formats: {c.BRIGHT_BLUE}{formats_str}{c.GRAY}]{c.RESET}" if formats_str else ""
@@ -220,16 +212,21 @@ def main():
     )
 
     args = parser.parse_args()
+    configure_logging(logging.WARNING)
+
+    def fail(message: str) -> None:
+        """Report an error as JSON with --json, else as a red message, and exit 1."""
+        if args.json:
+            print(json.dumps({"error": message}, indent=2))
+        else:
+            print(f"{Colors.RED}Error:{Colors.RESET} {message}", file=sys.stderr)
+        sys.exit(1)
 
     # 1. Extract Video ID
     try:
         video_id = extract_video_id(args.video)
     except ValueError as e:
-        if args.json:
-            print(json.dumps({"error": str(e)}, indent=2))
-        else:
-            print(f"{Colors.RED}Error:{Colors.RESET} {e}", file=sys.stderr)
-        sys.exit(1)
+        fail(str(e))
 
     video_url = f"https://www.youtube.com/watch?v={video_id}"
 
@@ -237,7 +234,10 @@ def main():
     if not args.json:
         print(f"{Colors.CYAN}Fetching metadata for video {Colors.BOLD}{video_id}{Colors.RESET}...{Colors.RESET}")
 
-    meta = fetch_video_metadata(video_id)
+    try:
+        meta = fetch_video_metadata(video_id)
+    except Exception as e:
+        fail(f"Could not fetch video details: {e}")
     title = meta.get("title", "")
     channel_name = meta.get("channel_title", "")
     description = meta.get("description", "")
@@ -247,11 +247,10 @@ def main():
         print(f"  {Colors.GREEN}✓ Title: {title}{Colors.RESET}")
         print(f"  {Colors.GREEN}✓ Channel: {channel_name}{Colors.RESET}")
 
-    # 3. Summarize the Video
+    # 3. Summarize the video, fetching your channel's last 20 videos meanwhile
     if not args.json:
         print(f"{Colors.CYAN}Summarizing video audio and generating takeaways via OpenRouter...{Colors.RESET}")
 
-    # 4. Fetch your channel's last 20 videos while the summary is generated
     with ThreadPoolExecutor(max_workers=1) as pool:
         titles_future = pool.submit(fetch_recent_channel_titles, limit=20)
         try:
@@ -261,17 +260,13 @@ def main():
                 title=title,
             )
         except Exception as e:
-            if args.json:
-                print(json.dumps({"error": f"Summarization failed: {e}"}, indent=2))
-            else:
-                print(f"{Colors.RED}Error summarizing video:{Colors.RESET} {e}", file=sys.stderr)
-            sys.exit(1)
+            fail(f"Summarization failed: {e}")
         recent_videos = titles_future.result()
 
     if not args.json and recent_videos:
         print(f"  {Colors.GREEN}✓ Loaded {len(recent_videos)} recent channel video titles.{Colors.RESET}")
 
-    # 5. Build the Prompt (Step 2 & 3)
+    # 4. Build the prompt
     prompt_text = build_outlier_prompt(
         title=title,
         channel_name=channel_name,
@@ -281,7 +276,7 @@ def main():
         recent_videos=recent_videos,
     )
 
-    # 6. Query Claude via BrowserLLM (Headful Mode) (Step 4)
+    # 5. Query Claude via BrowserLLM
     if not args.json:
         print(f"{Colors.CYAN}Querying Claude via BrowserLLM (headful mode)...{Colors.RESET}")
 
@@ -292,16 +287,12 @@ def main():
             output_json=True,
         )
     except Exception as e:
-        if args.json:
-            print(json.dumps({"error": f"BrowserLLM query failed: {e}"}, indent=2))
-        else:
-            print(f"{Colors.RED}Error querying Claude via BrowserLLM:{Colors.RESET} {e}", file=sys.stderr)
-        sys.exit(1)
+        fail(f"BrowserLLM query failed: {e}")
 
-    # 7. Parse the Generated Ideas (Step 5)
+    # 6. Parse the generated ideas
     ideas = parse_ideas_response(claude_raw_response)
 
-    # 8. Save Ideas into Google Sheet (Step 5)
+    # 7. Save the ideas to the Google Sheet
     exported_count = 0
     should_export = not args.no_export
 
@@ -315,7 +306,7 @@ def main():
             if not args.json:
                 print(f"{Colors.RED}Warning: Failed to export ideas to Google Sheet:{Colors.RESET} {e}", file=sys.stderr)
 
-    # 9. Output Results
+    # 8. Output results
     payload = {
         "video_id": video_id,
         "video_url": video_url,

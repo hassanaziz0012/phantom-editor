@@ -16,6 +16,9 @@ from pathlib import Path
 import metadata.utils as utils
 from metadata.read_metadata import write_metadata_json
 
+# X counts every URL as this many characters
+X_LINK_LENGTH = 23
+
 
 def format_tweet_template(raw_tweet: str) -> str:
     """Formats the tweet text as a template containing the {url} placeholder."""
@@ -24,10 +27,9 @@ def format_tweet_template(raw_tweet: str) -> str:
     # Strip any {url} the LLM may have included; we re-append it cleanly below
     cleaned = cleaned.replace("{url}", "").strip()
 
-    # Validate length with a sample YouTube short link
-    # Template format: "<text>\n\n{url}", so overhead = 2 newlines + url length
-    sample_url = "https://youtu.be/12345678901"
-    max_base_len = 280 - len(sample_url) - 2  # 2 for the "\n\n" separator
+    # X counts every link as 23 characters, whatever its length.
+    # Template format: "<text>\n\n{url}", so overhead = 2 newlines + the link
+    max_base_len = 280 - X_LINK_LENGTH - 2  # 2 for the "\n\n" separator
 
     if len(cleaned) > max_base_len:
         # Truncate at the last word boundary to avoid cutting mid-word/mid-sentence
@@ -44,20 +46,10 @@ def generate_tweet_for_project(
     save: bool = True,
 ) -> str:
     """Generates a promotional tweet template and saves it to metadata.json for the project."""
-    project_dir, default_meta_path, captions_path, title = utils.resolve_project_paths(target)
-    save_meta_path = metadata_path or default_meta_path
-
-    if not captions_path or not captions_path.is_file():
-        raise FileNotFoundError(f"Captions file (.srt) not found for target '{target or project_dir}'")
-
-    print(f"📖 Reading captions from {captions_path.name}...")
-    transcript = utils.parse_srt_to_timestamped_transcript(captions_path)
+    inputs = utils.load_project_inputs(target, metadata_path)
 
     print("🤖 Generating promotional tweet template with Claude via BrowserLLM...")
-    prompt = utils.load_prompt("generate_video_tweet.md", transcript=transcript)
-    raw_response = utils.ask_browserllm(prompt, model="sonnet", effort="high", output_json=True, profile=profile)
-
-    parsed = utils.parse_json_response(raw_response)
+    parsed = utils.ask_claude_json("generate_video_tweet.md", profile, transcript=inputs.transcript)
     if isinstance(parsed, dict):
         tweet_text = str(parsed.get("tweet") or parsed.get("description") or parsed.get("text") or "").strip()
     elif isinstance(parsed, str):
@@ -66,16 +58,16 @@ def generate_tweet_for_project(
         raise ValueError(f"Unexpected response format from Claude: {type(parsed)}")
 
     if not tweet_text:
-        raise ValueError(f"Could not extract tweet text from Claude response:\n{raw_response}")
+        raise ValueError(f"Could not extract tweet text from Claude response:\n{parsed}")
 
     tweet_template = format_tweet_template(tweet_text)
 
     # Load and update metadata.json
-    metadata = utils.load_metadata_json(save_meta_path)
+    metadata = utils.load_metadata_json(inputs.metadata_path)
 
     metadata["tweetTemplate"] = tweet_template
     if save:
-        write_metadata_json(save_meta_path, metadata)
+        write_metadata_json(inputs.metadata_path, metadata)
 
     return tweet_template
 

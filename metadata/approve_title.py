@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import metadata.utils as utils
+from metadata.generate_titles import MAX_TITLE_CHARS
 from metadata.read_metadata import write_metadata_json
 from shared.paths import YT_PROJECTS_DIR
 
@@ -44,6 +45,15 @@ def resolve_project_dir(project: str) -> Path:
         names = "\n".join(f"  - {p.name}" for p in partial)
         raise ValueError(f"'{project}' matches several projects:\n{names}")
     raise FileNotFoundError(f"No project folder found for '{project}' (looked in {YT_PROJECTS_DIR})")
+
+
+def load_project_metadata(project: str) -> tuple[Path, Path, dict[str, Any]]:
+    """(project_dir, metadata.json path, its contents) for a project path or folder name."""
+    project_dir = resolve_project_dir(project)
+    meta_path = project_dir / "metadata.json"
+    if not meta_path.is_file():
+        raise FileNotFoundError(f"No metadata.json in {project_dir}")
+    return project_dir, meta_path, utils.load_metadata_json(meta_path)
 
 
 def format_candidates(metadata: Any) -> str:
@@ -72,6 +82,8 @@ def resolve_choice(metadata: Any, choice: str) -> str:
     if not choice:
         raise ValueError("The title can't be empty.")
     if not choice.isdigit():
+        if len(choice) > MAX_TITLE_CHARS:
+            raise ValueError(f"That title is {len(choice)} characters; YouTube allows at most {MAX_TITLE_CHARS}.")
         return choice
     rank = int(choice)
     titles = metadata.get("titles") or []
@@ -83,11 +95,7 @@ def resolve_choice(metadata: Any, choice: str) -> str:
 
 def approve_title(project: str, choice: str) -> str:
     """Sets metadata.json's title from a rank number or custom text and marks it reviewed."""
-    project_dir = resolve_project_dir(project)
-    meta_path = project_dir / "metadata.json"
-    if not meta_path.is_file():
-        raise FileNotFoundError(f"No metadata.json in {project_dir}")
-    metadata = utils.load_metadata_json(meta_path)
+    _, meta_path, metadata = load_project_metadata(project)
     new_title = resolve_choice(metadata, choice)
 
     metadata["title"] = new_title
@@ -111,9 +119,9 @@ def main():
 
     try:
         if args.choice is None:
-            project_dir = resolve_project_dir(args.project)
+            project_dir, _, metadata = load_project_metadata(args.project)
             print(f"📁 {project_dir.name}")
-            print(format_candidates(utils.load_metadata_json(project_dir / "metadata.json")))
+            print(format_candidates(metadata))
         else:
             new_title = approve_title(args.project, args.choice)
             print(f"✅ Approved title: {new_title}")

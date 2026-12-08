@@ -6,19 +6,21 @@ Shared utilities for metadata generation and BrowserLLM/Claude interactions.
 from __future__ import annotations
 
 import json
-import threading
+from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-# Import BrowserLLM query and prompt utilities from the centralized agentic package
-from agentic.ask_browserllm import (
+# Import BrowserLLM query and prompt utilities from the centralized agentic package.
+# ask_browserllm is re-exported so older callers keep working; it handles profile rotation itself.
+from agentic.ask_browserllm import (  # noqa: F401
     PROMPTS_DIR,
     REPO_ROOT,
-    BrowserLLMUsageLimitError,
+    ask_browserllm,
     load_prompt,
     parse_json_response,
 )
-from agentic.ask_browserllm import ask_browserllm as _ask_browserllm
+from metadata.read_metadata import project_dir_for
 from shared.srt import parse_srt_to_timestamped_transcript
 from shared.terminal import highlight_json
 
@@ -26,68 +28,15 @@ __all__ = [
     "REPO_ROOT",
     "PROMPTS_DIR",
     "ask_browserllm",
+    "ask_claude_json",
     "parse_json_response",
     "load_prompt",
     "parse_srt_to_timestamped_transcript",
     "resolve_project_paths",
     "find_captions_file",
     "highlight_json",
+    "load_project_inputs",
 ]
-
-
-# BrowserLLM profiles tried in order when one hits its usage limit. None is BrowserLLM's own
-# default profile (p9222), so a caller that passes no profile behaves as before until it's limited.
-FALLBACK_PROFILES: list[str | None] = [None, "p9223", "p9224", "p9225"]
-
-_limited_profiles: set[str | None] = set()
-_limited_lock = threading.Lock()
-
-
-def _profile_order(profile: str | None) -> list[str | None]:
-    """The profiles to try for a call: the requested one, then the later ones in the chain."""
-    if profile == "p9222":
-        profile = None
-    if profile in FALLBACK_PROFILES:
-        return FALLBACK_PROFILES[FALLBACK_PROFILES.index(profile):]
-    return [profile, *FALLBACK_PROFILES[1:]]
-
-
-def _profile_label(profile: str | None) -> str:
-    return profile or "p9222 (default)"
-
-
-def ask_browserllm(*args: Any, profile: str | None = None, **kwargs: Any) -> Any:
-    """agentic's ask_browserllm, moving to the next BrowserLLM profile on a usage limit.
-
-    Order is p9222, p9223, p9224, p9225. A profile that hit its limit is remembered for the rest
-    of the run, so the parallel metadata steps skip it instead of each rediscovering it. When
-    every profile is limited the last BrowserLLMUsageLimitError is raised.
-    """
-    last_error: BrowserLLMUsageLimitError | None = None
-    order = _profile_order(profile)
-    for candidate in order:
-        with _limited_lock:
-            if candidate in _limited_profiles:
-                continue
-        try:
-            return _ask_browserllm(*args, profile=candidate, **kwargs)
-        except BrowserLLMUsageLimitError as e:
-            last_error = e
-            with _limited_lock:
-                _limited_profiles.add(candidate)
-            remaining = [c for c in order[order.index(candidate) + 1:]]
-            if remaining:
-                print(f"⚠️  BrowserLLM profile {_profile_label(candidate)} hit its usage limit; "
-                      f"switching to {_profile_label(remaining[0])}.")
-    if last_error is None:
-        # Every profile was already marked limited by an earlier call
-        raise BrowserLLMUsageLimitError(
-            f"All BrowserLLM profiles are at their usage limit: {', '.join(_profile_label(c) for c in order)}."
-        )
-    raise BrowserLLMUsageLimitError(
-        f"All BrowserLLM profiles are at their usage limit ({', '.join(_profile_label(c) for c in order)}). "
-        f"Last error: {last_error}"
-    )
 
 
 def load_metadata_json(path: Path) -> dict[str, Any]:
@@ -110,40 +59,83 @@ def load_metadata_json(path: Path) -> dict[str, Any]:
 def resolve_project_paths(target: str | Path | None = None) -> tuple[Path, Path, Path | None, str]:
     """
     Resolves (project_dir, metadata_path, captions_path, title) from a target argument.
-    Target can be:
-    - Path to project directory
-    - Path to a video file (.mp4)
-    - Path to a captions file (.srt)
-    - Path to metadata.json
-    - None (current working directory)
+    Target can be a project directory, a video file, a captions file (.srt), a metadata.json,
+    or None (current working directory).
     """
-    if target is None:
-        target_path = Path.cwd()
-    else:
-        target_path = Path(target).expanduser().resolve()
-
-    captions_path: Path | None = None
-
-    if target_path.is_file():
-        if target_path.suffix.lower() == ".srt":
-            project_dir = target_path.parent
-            captions_path = target_path
-        elif target_path.name.lower() == "metadata.json" or target_path.suffix.lower() == ".json":
-            project_dir = target_path.parent
-        else:
-            project_dir = target_path.parent
-    else:
-        project_dir = target_path
-
+    project_dir = project_dir_for(target)
     metadata_path = project_dir / "metadata.json"
 
-    # Search for captions file if not explicitly targeted or if target was a directory / video
-    if captions_path is None and project_dir.exists():
-        captions_path = find_captions_file(project_dir)
+    explicit = Path(target).expanduser().resolve() if target is not None else None
+    if explicit is not None and explicit.is_file() and explicit.suffix.lower() == ".srt":
+        captions_path: Path | None = explicit
+    else:
+        captions_path = find_captions_file(project_dir) if project_dir.exists() else None
 
     title = load_metadata_json(metadata_path).get("title") or project_dir.name
-
     return project_dir, metadata_path, captions_path, title
+
+
+@lru_cache(maxsize=8)
+def _read_transcript(path: str, mtime_ns: int) -> str:
+    return parse_srt_to_timestamped_transcript(Path(path))
+
+
+def read_transcript(captions_path: Path) -> str:
+    """The timestamped transcript of an .srt, parsed once per file version.
+
+    The five `meta create` steps each need it, so they share one parse instead of five.
+    """
+    captions_path = Path(captions_path)
+    return _read_transcript(str(captions_path.resolve()), captions_path.stat().st_mtime_ns)
+
+
+@dataclass
+class ProjectInputs:
+    """What every metadata generator needs: where the project is, its captions, title and transcript."""
+
+    project_dir: Path
+    metadata_path: Path
+    captions_path: Path
+    title: str
+    transcript: str
+
+
+def load_project_inputs(
+    target: str | Path | None = None,
+    metadata_path: Path | None = None,
+    captions_path: Path | None = None,
+    missing_message: str | None = None,
+) -> ProjectInputs:
+    """Resolves the project, reads its captions and returns them ready for a prompt.
+
+    ``metadata_path`` overrides where metadata.json is saved; ``captions_path`` overrides the
+    captions file found in the project. Raises FileNotFoundError when there are no captions.
+    """
+    project_dir, default_meta_path, found_captions, title = resolve_project_paths(target)
+    captions_path = Path(captions_path) if captions_path else found_captions
+    if not captions_path or not captions_path.is_file():
+        raise FileNotFoundError(missing_message or f"Captions file (.srt) not found for target '{target or project_dir}'")
+
+    print(f"📖 Reading captions from {captions_path.name}...")
+    return ProjectInputs(
+        project_dir=project_dir,
+        metadata_path=metadata_path or default_meta_path,
+        captions_path=captions_path,
+        title=title,
+        transcript=read_transcript(captions_path),
+    )
+
+
+def ask_claude_json(prompt_name: str, profile: str | None = None, feedback: str | None = None, **fields: Any) -> Any:
+    """Fills an agentic/prompts template, asks Claude via BrowserLLM and returns the parsed JSON reply.
+
+    ``feedback`` is appended to the prompt, e.g. what was wrong with an earlier answer.
+    """
+    prompt = load_prompt(prompt_name, **fields)
+    if feedback:
+        prompt += f"\n\n---\n\n{feedback}"
+    raw_response = ask_browserllm(prompt, model="sonnet", effort="high", output_json=True, profile=profile)
+    return parse_json_response(raw_response)
 
 
 def find_captions_file(project_dir: Path) -> Path | None:
