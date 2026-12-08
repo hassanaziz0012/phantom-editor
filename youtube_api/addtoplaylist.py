@@ -55,15 +55,17 @@ def find_playlist(youtube, playlist: str) -> Optional[dict]:
 
     Raises ValueError for an ID that isn't one of your playlists, or a title shared by several.
     """
-    playlists = list_my_playlists(youtube)
-
     playlist_id = parse_playlist_id(playlist)
     if playlist_id:
-        for item in playlists:
-            if item["id"] == playlist_id:
-                return item
+        # Look the ID up directly instead of paging through every playlist
+        items = youtube.playlists().list(part="snippet,status", id=playlist_id).execute().get("items", [])
+        mine = youtube.channels().list(part="id", mine=True).execute().get("items", [])
+        my_channel_ids = {c["id"] for c in mine}
+        if items and items[0]["snippet"].get("channelId") in my_channel_ids:
+            return items[0]
         raise ValueError(f"Playlist {playlist_id} isn't one of your channel's playlists.")
 
+    playlists = list_my_playlists(youtube)
     title = playlist.strip()
     matches = [item for item in playlists if item["snippet"]["title"].strip().lower() == title.lower()]
     if len(matches) > 1:

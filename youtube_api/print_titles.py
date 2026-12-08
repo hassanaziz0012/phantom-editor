@@ -11,12 +11,10 @@ Usage:
 
 import argparse
 import json
-import os
 import sys
 
 
-from youtube_api.fetch_videos import fetch_channel_videos
-from youtube_api.utils import get_youtube_client, resolve_channel_id
+from youtube_api.fetch_videos import load_channel_videos
 
 
 def parse_args() -> argparse.Namespace:
@@ -71,38 +69,10 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
 
-    api_key = os.getenv("YOUTUBE_API_KEY")
-    channel_env = os.getenv("YOUTUBE_CHANNEL_ID")
-
-    if not api_key:
-        print("Error: YOUTUBE_API_KEY must be set in your .env file or environment.", file=sys.stderr)
-        sys.exit(1)
-
-    target_channel = args.channel or channel_env
-    if not target_channel:
-        print(
-            "Error: A YouTube channel must be specified (as an argument or in YOUTUBE_CHANNEL_ID in .env).",
-            file=sys.stderr
-        )
-        sys.exit(1)
-
     try:
-        youtube_client = get_youtube_client(api_key)
-        resolved_id = resolve_channel_id(youtube_client, target_channel)
-    except Exception as e:
-        print(f"Error resolving channel ID for {target_channel!r}: {e}", file=sys.stderr)
-        sys.exit(1)
-
-    try:
-        videos = fetch_channel_videos(
-            api_key,
-            resolved_id,
-            fresh=args.fresh,
-            quiet=not args.verbose,
-            youtube=youtube_client,
-        )
-    except Exception as e:
-        print(f"Error fetching channel videos: {e}", file=sys.stderr)
+        videos, _, _ = load_channel_videos(args.channel, fresh=args.fresh, quiet=not args.verbose)
+    except RuntimeError as e:
+        print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
 
     if args.reverse:

@@ -71,10 +71,13 @@ async def _set(video_id: str, related_id: str, related_title: str | None) -> Non
         except Exception as e:
             raise StudioError(f"setting the related video in Studio failed: {e}") from e
         finally:
-            await page.close()
-            if started:
-                cdp = await browser.new_browser_cdp_session()
-                await cdp.send("Browser.close")
+            try:
+                await page.close()
+            finally:
+                # Even if closing the tab failed, don't leave the headless Chrome we started running
+                if started:
+                    cdp = await browser.new_browser_cdp_session()
+                    await cdp.send("Browser.close")
 
 
 def set_related_video(video_id: str, related_id: str, related_title: str | None = None) -> None:

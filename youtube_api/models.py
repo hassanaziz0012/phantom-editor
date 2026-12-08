@@ -30,18 +30,14 @@ class Video:
     tags:            list[str]      = field(default_factory=list)
     category_id:     Optional[str]  = None
     live_broadcast:  Optional[str]  = None   # "none" | "live" | "upcoming"
-    url:             str            = ""
 
-    def __post_init__(self):
-        self.url = f"https://www.youtube.com/watch?v={self.video_id}"
+    @property
+    def url(self) -> str:
+        return f"https://www.youtube.com/watch?v={self.video_id}"
 
     def __repr__(self):
         return (
             f"Video(id={self.video_id!r}, title={self.title!r}, "
             f"published={self.published_at.date()}, views={self.view_count})"
         )
-
-
-# Re-export VideoMetadata for convenience
-from metadata.read_metadata import VideoMetadata  # noqa: E402, F401
 

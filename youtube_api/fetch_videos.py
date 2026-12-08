@@ -6,24 +6,20 @@ and organizes them into a list of structured Video objects.
 """
 
 import os
-import sys
 import json
 import time
-import argparse
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
 
+from shared.jsonio import write_json_atomic, write_text_atomic
 from shared.paths import REPO_ROOT
 
 from youtube_api.models import Video
 from youtube_api.utils import get_youtube_client, resolve_channel_id
 
 # ── Configuration ─────────────────────────────────────────────────────────────
-
-API_KEY    = os.getenv("YOUTUBE_API_KEY")
-CHANNEL_ID = os.getenv("YOUTUBE_CHANNEL_ID")
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -219,7 +215,8 @@ def fetch_channel_videos(
     Full pipeline with caching: authenticate → find uploads playlist
     → check cache for channel_id → page uploads playlist (stopping early if hit cache)
     → enrich new video IDs with stats → merge and return all Video objects.
-    Pass ``youtube`` to reuse a client the caller already built.
+    Pass ``youtube`` to reuse a client the caller already built (``api_key`` is then unused;
+    new code should call load_channel_videos instead).
     """
     def _log(msg: str) -> None:
         if not quiet:
@@ -286,18 +283,27 @@ def fetch_channel_videos(
 
     # 4b. Cached stats freeze unless refreshed: re-fetch them when the cache is old
     refreshed_videos = []
+    refresh_succeeded = False
     cache_age = _cache_age_seconds(fetched_at_file, cache_file)
     if cached_videos and cache_age > CACHE_MAX_AGE_SECONDS:
         _log(f"      Cache is {cache_age / 3600:.0f}h old, refreshing stats for {len(cached_videos)} cached videos …")
         try:
             refreshed_videos = fetch_video_details(youtube, [v.video_id for v in cached_videos])
+            refresh_succeeded = True
         except Exception as e:
             _log(f"      Warning: Could not refresh cached stats ({e}). Using cached numbers.")
 
     # 5. Merge new videos and cached videos
     # Make sure we don't have duplicates, keeping the fresh/new versions if any conflicts occur.
-    # Cached videos missing from the refresh response (deleted/private) are kept as they were.
+    # After a successful refresh, cached videos the API no longer returns (deleted/private) are dropped.
     all_videos_dict = {v.video_id: v for v in cached_videos}
+    if refresh_succeeded:
+        returned_ids = {v.video_id for v in refreshed_videos}
+        gone = [vid for vid in all_videos_dict if vid not in returned_ids]
+        for vid in gone:
+            del all_videos_dict[vid]
+        if gone:
+            _log(f"      Dropped {len(gone)} videos YouTube no longer returns (deleted or private)")
     for v in refreshed_videos:
         all_videos_dict[v.video_id] = v
     for v in new_videos:
@@ -309,22 +315,21 @@ def fetch_channel_videos(
     all_videos.sort(key=lambda v: v.published_at, reverse=True)
 
     # 6. Save updated video list to JSON cache (unchanged when nothing new came back)
-    if not new_videos and not refreshed_videos and cache_file.exists() and not fresh:
+    if not new_videos and not refresh_succeeded and cache_file.exists() and not fresh:
         _log(f"Done! Returning {len(all_videos)} Video objects.\n")
         return all_videos
     try:
         serialized_videos = [video_to_dict(v) for v in all_videos]
-        with open(cache_file, "w", encoding="utf-8") as f:
-            json.dump(serialized_videos, f, indent=2, ensure_ascii=False)
-        
+        write_json_atomic(cache_file, serialized_videos, ensure_ascii=False)
+
         try:
             rel_path = cache_file.relative_to(REPO_ROOT)
         except ValueError:
             rel_path = cache_file.name
         _log(f"      Saved {len(all_videos)} videos to cache: {rel_path}")
         # Only stamp it when every video's stats are current: new uploads alone don't refresh the cached ones
-        if refreshed_videos or fresh or not cached_videos or not fetched_at_file.exists():
-            fetched_at_file.write_text(datetime.now(timezone.utc).isoformat(), encoding="utf-8")
+        if refresh_succeeded or fresh or not cached_videos or not fetched_at_file.exists():
+            write_text_atomic(fetched_at_file, datetime.now(timezone.utc).isoformat())
     except Exception as e:
         _log(f"      Warning: Failed to save cache to {cache_file.name} ({e})")
 
@@ -332,51 +337,27 @@ def fetch_channel_videos(
     return all_videos
 
 
-# ── Quick demo ────────────────────────────────────────────────────────────────
+# ── Convenience loader ────────────────────────────────────────────────────────
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Fetch all videos from a YouTube channel and cache them.")
-    parser.add_argument(
-        "--fresh",
-        action="store_true",
-        help="Force a fresh fetch from the YouTube API, bypassing and updating the cache."
-    )
-    parser.add_argument(
-        "channel",
-        nargs="?",
-        default=None,
-        help="YouTube channel ID or handle (optional, falls back to YOUTUBE_CHANNEL_ID in .env)"
-    )
-    args = parser.parse_args()
-
-    if not API_KEY:
-        print("Error: YOUTUBE_API_KEY must be set in .env", file=sys.stderr)
-        sys.exit(1)
-
-    target_channel = args.channel or CHANNEL_ID
-    if not target_channel:
-        print("Error: A channel must be specified (either as an argument or in YOUTUBE_CHANNEL_ID in .env)", file=sys.stderr)
-        sys.exit(1)
-
-    # Resolve channel input using robust utility
+def load_channel_videos(channel: Optional[str] = None, fresh: bool = False, quiet: bool = True):
+    """
+    Resolve a channel (ID, @handle or URL; defaults to YOUTUBE_CHANNEL_ID) and return
+    ``(videos, channel_id, youtube)`` using the cache. Raises RuntimeError with a readable
+    message when the API key or channel is missing or can't be resolved.
+    """
+    api_key = os.getenv("YOUTUBE_API_KEY")
+    if not api_key:
+        raise RuntimeError("YOUTUBE_API_KEY must be set in your .env file or environment.")
+    channel = channel or os.getenv("YOUTUBE_CHANNEL_ID")
+    if not channel:
+        raise RuntimeError("A YouTube channel must be specified (as an argument or in YOUTUBE_CHANNEL_ID in .env).")
     try:
-        youtube_client = get_youtube_client(API_KEY)
-        resolved_id = resolve_channel_id(youtube_client, target_channel)
+        youtube = get_youtube_client(api_key)
+        channel_id = resolve_channel_id(youtube, channel)
     except Exception as e:
-        print(f"Error resolving channel ID for {target_channel!r}: {e}", file=sys.stderr)
-        sys.exit(1)
-
+        raise RuntimeError(f"Error resolving channel ID for {channel!r}: {e}") from e
     try:
-        videos = fetch_channel_videos(API_KEY, resolved_id, fresh=args.fresh, youtube=youtube_client)
+        videos = fetch_channel_videos(api_key, channel_id, fresh=fresh, quiet=quiet, youtube=youtube)
     except Exception as e:
-        print(f"Error: {e}", file=sys.stderr)
-        sys.exit(1)
-
-    # Print a summary of the first 5 videos
-    for v in videos[:5]:
-        print(v)
-        print(f"  URL      : {v.url}")
-        print(f"  Duration : {v.duration}")
-        print(f"  Views    : {v.view_count:,}" if v.view_count is not None else "  Views    : N/A")
-        print(f"  Tags     : {', '.join(v.tags[:5]) or 'none'}")
-        print()
+        raise RuntimeError(f"Error fetching channel videos: {e}") from e
+    return videos, channel_id, youtube

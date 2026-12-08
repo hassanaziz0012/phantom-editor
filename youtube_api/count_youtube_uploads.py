@@ -14,14 +14,8 @@ from datetime import datetime, timedelta
 
 
 from shared import colors
-from youtube_api.fetch_videos import fetch_channel_videos
-from youtube_api.utils import (
-    get_youtube_client,
-    is_short,
-    parse_iso8601_duration,
-    resolve_channel_id,
-    supports_color,
-)
+from youtube_api.fetch_videos import load_channel_videos
+from youtube_api.utils import is_short, parse_iso8601_duration
 
 
 def parse_args() -> argparse.Namespace:
@@ -47,47 +41,24 @@ def main() -> None:
     # 1. Initialize environment & determine color support
     args = parse_args()
     
-    use_color = supports_color()
-    c_header = colors.MAGENTA if use_color else ""
-    c_blue = colors.BLUE if use_color else ""
-    c_green = colors.GREEN if use_color else ""
-    c_cyan = colors.CYAN if use_color else ""
-    c_yellow = colors.YELLOW if use_color else ""
-    c_bold = colors.BOLD if use_color else ""
-    c_reset = colors.RESET if use_color else ""
+    # shared.colors is already empty when output isn't a terminal
+    c_header = colors.MAGENTA
+    c_blue = colors.BLUE
+    c_green = colors.GREEN
+    c_cyan = colors.CYAN
+    c_yellow = colors.YELLOW
+    c_bold = colors.BOLD
+    c_reset = colors.RESET
 
-    api_key = os.getenv("YOUTUBE_API_KEY")
-    channel_env = os.getenv("YOUTUBE_CHANNEL_ID")
-    
-    if not api_key:
-        print(f"{c_bold}{colors.MAGENTA}Error:{c_reset} YOUTUBE_API_KEY must be set in your .env file or environment.", file=sys.stderr)
-        sys.exit(1)
-
-    target_channel = args.channel or channel_env
-    if not target_channel:
-        print(
-            f"{c_bold}{colors.MAGENTA}Error:{c_reset} A YouTube channel must be specified (either as a command-line argument or in YOUTUBE_CHANNEL_ID in your .env file).",
-            file=sys.stderr
-        )
-        sys.exit(1)
-
-    # 2. Authenticate and resolve channel ID
+    # 2. Resolve the channel and fetch its videos using the cached fetcher
+    print(f"{c_blue}Fetching upload statistics for channel: {c_bold}{args.channel or os.getenv('YOUTUBE_CHANNEL_ID')}{c_reset}...")
     try:
-        youtube = get_youtube_client(api_key)
-        resolved_channel_id = resolve_channel_id(youtube, target_channel)
-    except Exception as e:
-        print(f"{c_bold}{colors.MAGENTA}Error resolving channel ID:{c_reset} {e}", file=sys.stderr)
+        videos, _, _ = load_channel_videos(args.channel, fresh=args.fresh)
+    except RuntimeError as e:
+        print(f"{c_bold}{colors.MAGENTA}Error:{c_reset} {e}", file=sys.stderr)
         sys.exit(1)
 
-    # 3. Fetch channel videos using the cached fetcher
-    print(f"{c_blue}Fetching upload statistics for channel: {c_bold}{target_channel}{c_reset}...")
-    try:
-        videos = fetch_channel_videos(api_key, resolved_channel_id, fresh=args.fresh, youtube=youtube)
-    except Exception as e:
-        print(f"{c_bold}{colors.MAGENTA}Error fetching videos:{c_reset} {e}", file=sys.stderr)
-        sys.exit(1)
-
-    channel_title = videos[0].channel_title if videos else target_channel
+    channel_title = videos[0].channel_title if videos else (args.channel or "your channel")
 
     # 4. Count uploads per period, in the user's local timezone
     local_now = datetime.now().astimezone()
@@ -98,10 +69,14 @@ def main() -> None:
     periods = [("Today", 1), ("Last 7 Days", 7), ("Last 14 Days", 14), ("Last 30 Days", 30)]
     counts = {days: {"videos": 0, "shorts": 0} for _, days in periods}
 
+    max_days = max(days for _, days in periods)
     for v in videos:
         diff_days = (today_date - v.published_at.astimezone(local_tz).date()).days
         if diff_days < 0:
             # Skip videos published in the future
+            continue
+        if diff_days >= max_days:
+            # Outside every period: no need to ask YouTube whether an old video is a Short
             continue
         kind = "shorts" if is_short(parse_iso8601_duration(v.duration), v.video_id) else "videos"
         for _, days in periods:

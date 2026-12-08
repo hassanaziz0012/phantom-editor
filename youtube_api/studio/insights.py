@@ -19,6 +19,7 @@ from datetime import datetime
 from typing import Optional
 
 from youtube_api.studio.analytics import parse_table
+from youtube_api.studio.cards import CARD_FAIL_PAGE, since_publish_period, timezone_offset_secs
 from youtube_api.studio.session import Studio, StudioError
 
 # --period -> Studio's card time periods (cards don't take arbitrary ranges)
@@ -42,11 +43,7 @@ DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 def _scope(studio: Studio, video_id: Optional[str], period: Optional[str]) -> tuple[dict, dict]:
     if video_id:
         if period in (None, "lifetime", "since-publish"):
-            return {"videoId": video_id}, {
-                "timePeriodType": "ANALYTICS_TIME_PERIOD_TYPE_SINCE_PUBLISH",
-                "referencePoint": "TIME_PERIOD_REFERENCE_POINT_SINCE_PUBLISH",
-                "entity": {"videoId": video_id},
-            }
+            return {"videoId": video_id}, since_publish_period(video_id)
         entity = {"videoId": video_id}
     else:
         entity = {"channelId": studio.channel_id}
@@ -63,9 +60,9 @@ def card(studio: Studio, config_name: str, config: Optional[dict] = None, *,
     response = studio.call("yta_web/get_cards", {
         "screenConfig": {
             "entity": entity, "timePeriod": time_period, "currency": "USD",
-            "timeZoneOffsetSecs": int(datetime.now().astimezone().utcoffset().total_seconds()),
+            "timeZoneOffsetSecs": timezone_offset_secs(),
         },
-        "cardConfigs": [{"failureMode": "ANALYTICS_CARD_FAILURE_MODE_FAIL_PAGE", config_name: config or {}}],
+        "cardConfigs": [{"failureMode": CARD_FAIL_PAGE, config_name: config or {}}],
     })
     result = (response.get("cards") or [{}])[0]
     if result.get("isFailed"):

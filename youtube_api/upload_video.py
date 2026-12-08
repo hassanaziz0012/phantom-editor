@@ -13,15 +13,16 @@ import io
 import mimetypes
 import os
 import shlex
-import socket
 import subprocess
 import sys
+import tempfile
 import time as time_module
 from datetime import datetime, time, timezone
 from pathlib import Path
 from typing import Any, Optional, Union
 
 from shared.commands import python_module
+from shared.jsonio import write_text_atomic
 import config
 from metadata.read_metadata import DEFAULT_CATEGORY_ID, DEFAULT_TWEET_TEMPLATE, read_metadata, VideoMetadata
 from metadata.check_resource_links import blank_resources
@@ -33,7 +34,7 @@ import httplib2
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaFileUpload, MediaIoBaseUpload
-from google_auth_oauthlib.flow import InstalledAppFlow
+from google_auth_oauthlib.flow import InstalledAppFlow, WSGITimeoutError
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from tqdm import tqdm
@@ -62,6 +63,7 @@ THUMBNAIL_MAX_BYTES = 2 * 1024 * 1024  # YouTube rejects thumbnails over 2 MB
 YOUTUBE_MAX_TITLE_CHARS = 100
 YOUTUBE_MAX_DESCRIPTION_BYTES = 5000
 UPLOAD_MAX_TRIES = 5
+LOGIN_TIMEOUT_SECONDS = 300  # how long to wait for the browser login before giving up
 RETRYABLE_HTTP_STATUSES = {500, 502, 503, 504}
 THUMBNAIL_MIME_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
 # Preferred when a project has several thumbnails (the rest are usually alternatives)
@@ -105,13 +107,17 @@ def get_authenticated_service():
             flow = InstalledAppFlow.from_client_secrets_file(
                 str(CLIENT_SECRETS_FILE), SCOPES
             )
-            creds = flow.run_local_server(port=0)
+            try:
+                creds = flow.run_local_server(port=0, timeout_seconds=LOGIN_TIMEOUT_SECONDS)
+            except WSGITimeoutError:
+                raise RuntimeError(
+                    f"Google login timed out after {LOGIN_TIMEOUT_SECONDS}s with nobody approving it in the browser. "
+                    "Run `phantom publish yt` interactively to log in again."
+                ) from None
 
-        # The token grants upload access to the channel, so keep it owner-only (0600)
-        fd = os.open(TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        os.chmod(TOKEN_FILE, 0o600)
-        with os.fdopen(fd, "w") as f:
-            f.write(creds.to_json())
+        # The token grants upload access to the channel, so keep it owner-only (0600).
+        # Written atomically so a crash can't leave a truncated token behind.
+        write_text_atomic(TOKEN_FILE, creds.to_json(), mode=0o600)
 
     return build(YOUTUBE_API_SERVICE, YOUTUBE_API_VERSION, credentials=creds)
 
@@ -387,10 +393,13 @@ def confirm_title(metadata: VideoMetadata, choice: Optional[str], keep: bool) ->
 
 
 def is_transient_upload_error(error: Exception) -> bool:
-    """Whether a failed upload chunk is worth retrying (5xx, dropped connection, socket/httplib2 trouble)."""
+    """Whether a failed upload chunk is worth retrying (5xx, dropped connection, timeout, httplib2 trouble).
+
+    A bare OSError (missing or unreadable video file) is not: retrying can't fix it.
+    """
     if isinstance(error, HttpError):
         return error.resp.status in RETRYABLE_HTTP_STATUSES
-    return isinstance(error, (ConnectionError, socket.error, httplib2.HttpLib2Error))
+    return isinstance(error, (ConnectionError, TimeoutError, httplib2.HttpLib2Error))
 
 
 def next_chunk_with_retry(request):
@@ -516,11 +525,11 @@ def find_thumbnail(video_path: Path) -> Optional[Path]:
     return None
 
 
-def shrunk_thumbnail(thumbnail_file: Path) -> Path:
-    """A JPEG copy of the thumbnail (next to the original) that fits under YouTube's 2 MB limit."""
+def shrunk_thumbnail(thumbnail_file: Path, work_dir: Path) -> Path:
+    """A JPEG copy of the thumbnail, written in ``work_dir`` (a temp folder), that fits under YouTube's 2 MB limit."""
     from PIL import Image
 
-    target = thumbnail_file.with_name(thumbnail_file.stem + "-under2mb.jpg")
+    target = work_dir / (thumbnail_file.stem + "-under2mb.jpg")
     with Image.open(thumbnail_file) as image:
         rgb = image.convert("RGB")
     scale = 1.0
@@ -536,12 +545,15 @@ def shrunk_thumbnail(thumbnail_file: Path) -> Path:
         scale *= 0.85
 
 
-def thumbnail_media(thumbnail_file: Path):
-    """The thumbnail as an upload body: PNG/JPEG as they are (shrunk to JPEG if over 2 MB), other formats converted to PNG."""
+def thumbnail_media(thumbnail_file: Path, work_dir: Path):
+    """The thumbnail as an upload body: PNG/JPEG as they are (shrunk to JPEG if over 2 MB), other formats converted to PNG.
+
+    A shrunk copy goes in ``work_dir``, which must outlive the upload (the file is read lazily).
+    """
     mimetype = THUMBNAIL_MIME_TYPES.get(thumbnail_file.suffix.lower())
     if mimetype:
         if thumbnail_file.stat().st_size > THUMBNAIL_MAX_BYTES:
-            thumbnail_file = shrunk_thumbnail(thumbnail_file)
+            thumbnail_file = shrunk_thumbnail(thumbnail_file, work_dir)
             mimetype = "image/jpeg"
         return MediaFileUpload(str(thumbnail_file), mimetype=mimetype)
 
@@ -551,7 +563,7 @@ def thumbnail_media(thumbnail_file: Path):
     with Image.open(thumbnail_file) as image:
         image.convert("RGB").save(buffer, format="PNG")
     if buffer.getbuffer().nbytes > THUMBNAIL_MAX_BYTES:
-        return MediaFileUpload(str(shrunk_thumbnail(thumbnail_file)), mimetype="image/jpeg")
+        return MediaFileUpload(str(shrunk_thumbnail(thumbnail_file, work_dir)), mimetype="image/jpeg")
     buffer.seek(0)
     return MediaIoBaseUpload(buffer, mimetype="image/png")
 
@@ -564,10 +576,12 @@ def set_thumbnail(youtube, video_id: str, thumbnail_file: Optional[Path]) -> boo
 
     print(f"🖼  Setting thumbnail ({thumbnail_file.name})…")
     try:
-        youtube.thumbnails().set(
-            videoId=video_id,
-            media_body=thumbnail_media(thumbnail_file),
-        ).execute()
+        # Any shrunk copy lives in a temp folder that is removed once the upload is done
+        with tempfile.TemporaryDirectory(prefix="phantom-thumb-") as work_dir:
+            youtube.thumbnails().set(
+                videoId=video_id,
+                media_body=thumbnail_media(thumbnail_file, Path(work_dir)),
+            ).execute()
     except Exception as e:
         print(f"⚠️  Failed to set the thumbnail: {e}")
         print(f"   Retry with: phantom publish yt {shlex.quote(str(thumbnail_file.parent))}/<video>.mp4 "
@@ -749,7 +763,9 @@ def main():
                 print(f"✅ {done}!")
             except Exception as e:
                 print(f"⚠️  Step failed: {e}")
-                print(f"   Retry with: {shlex.join(command)}")
+                print("   It may already have gone out (a timeout after sending looks the same as a failure).")
+                print("   Check before retrying, or you may post or email twice:")
+                print(f"   {shlex.join(command)}")
 
     print("\n🎉 All done!")
 

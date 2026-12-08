@@ -99,6 +99,12 @@ def list_videos(studio: Studio, kind: str = "videos", limit: Optional[int] = Non
     return videos if raw else [summarize_video(v) for v in videos]
 
 
+def _made_for_kids(video: dict) -> bool:
+    """Whether Studio's effective setting is made-for-kids (its values end in _MFK or _NOT_MFK)."""
+    effective = (video.get("mfkSettings") or {}).get("effectiveMfk") or ""
+    return effective.endswith("_MFK") and not effective.endswith("NOT_MFK")
+
+
 def get_videos(studio: Studio, video_ids: list[str], raw: bool = False) -> list[dict]:
     """Full Studio records for some videos (title, description, tags, settings, status, metrics...)."""
     response = studio.call("creator/get_creator_videos", {"videoIds": list(video_ids), "mask": MASKS["video_details"]})
@@ -117,7 +123,7 @@ def get_videos(studio: Studio, video_ids: list[str], raw: bool = False) -> list[
             "tags": (v.get("tags") or {}).get("values"),
             "category": v.get("category"),
             "audio_language": (v.get("audioLanguage") or {}).get("value"),
-            "made_for_kids": (v.get("mfkSettings") or {}).get("effectiveMfk", "").endswith("_MFK") and not (v.get("mfkSettings") or {}).get("effectiveMfk", "").endswith("NOT_MFK"),
+            "made_for_kids": _made_for_kids(v),
             "license": v.get("license"),
             "comments_setting": v.get("commentFilter"),
             "watch_url": v.get("watchUrl"),

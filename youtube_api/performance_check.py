@@ -33,7 +33,8 @@ from zoneinfo import ZoneInfo
 from PIL import Image
 
 
-from youtube_api import channel_stats, studio_analytics
+from youtube_api import channel_stats
+from youtube_api.studio import video_analytics
 from youtube_api.fetch_videos import fetch_video_details
 from youtube_api.models import Video
 from youtube_api.utils import get_youtube_client, is_short as _is_short, parse_iso8601_duration
@@ -78,7 +79,10 @@ def check_videos(video_ids: list[str]) -> dict[str, dict]:
     """
     Run the performance check for each video on your channel. Returns a result per video ID:
       {"status": "waiting", "ready_at": iso}   - under CHECK_AFTER since publish
-      {"status": "error", "reason": str}       - couldn't be checked this time
+      {"status": "error", "reason": str}       - couldn't be checked this time (retry later)
+      {"status": "error", "reason": str, "permanent": True}
+                                               - can never be checked (a Short, deleted/private, not
+                                                 on your channel); callers should record it and stop retrying
       {"status": "ok", "result": dict}         - the snapshot to store in metadata.json
     """
     youtube = get_youtube_client()
@@ -90,9 +94,9 @@ def check_videos(video_ids: list[str]) -> dict[str, dict]:
     for video_id in video_ids:
         video = videos.get(video_id)
         if video is None:
-            results[video_id] = {"status": "error", "reason": "Video not found on YouTube (private or not yet public)."}
+            results[video_id] = {"status": "error", "reason": "Video not found on YouTube (deleted or private).", "permanent": True}
         elif _is_short(parse_iso8601_duration(video.duration), video_id):
-            results[video_id] = {"status": "error", "reason": "Shorts aren't checked; the channel stats cover long-form videos."}
+            results[video_id] = {"status": "error", "reason": "Shorts aren't checked; the channel stats cover long-form videos.", "permanent": True}
         elif now - video.published_at < CHECK_AFTER:
             results[video_id] = {"status": "waiting", "ready_at": (video.published_at + CHECK_AFTER).isoformat()}
         else:
@@ -104,10 +108,10 @@ def check_videos(video_ids: list[str]) -> dict[str, dict]:
     channel_id = ready[0].channel_id
     for video in ready:
         if video.channel_id != channel_id:
-            results[video.video_id] = {"status": "error", "reason": "Video isn't on your channel."}
+            results[video.video_id] = {"status": "error", "reason": "Video isn't on your channel.", "permanent": True}
     ready = [v for v in ready if v.channel_id == channel_id]
 
-    studio = studio_analytics.fetch_studio(channel_id, [v.video_id for v in ready], channel_totals=True)
+    studio = video_analytics.fetch_studio(channel_id, [v.video_id for v in ready], channel_totals=True)
     if studio is None:
         for video in ready:
             results[video.video_id] = {"status": "error", "reason": "Video isn't on the channel logged into Studio."}
@@ -122,6 +126,11 @@ def check_videos(video_ids: list[str]) -> dict[str, dict]:
         own_window = window_stats(video.published_at, analytics["daily"])
         if own_window is None:
             results[video.video_id] = {"status": "error", "reason": "Studio doesn't have the first days' analytics yet."}
+            continue
+
+        if own_window["ctr"] is None or channel.get("ctr") is None:
+            # Studio withholds a number sometimes; there's nothing to compare, so try again later
+            results[video.video_id] = {"status": "error", "reason": "Studio isn't reporting a CTR for the video or the channel right now."}
             continue
 
         info = build_payload(

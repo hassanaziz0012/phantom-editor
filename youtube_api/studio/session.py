@@ -6,13 +6,18 @@ only need the account's Google cookies plus a SAPISIDHASH Authorization header b
 one of them, so once the cookies are saved every command is an ordinary HTTPS request.
 
 Cookies come from the logged-in Chrome profile (p9222) once, via `phantom studio login`,
-and are saved outside the repo in ~/.config/phantom/studio_session.json (mode 600). Google
+and are saved outside the repo in ~/.config/phantom/studio_session.json (mode 600, in a
+folder created mode 700). Only the Google sign-in cookies Studio's requests need are kept.
+Processes take an flock around every read-modify-write of that file, so two commands running
+at once never overwrite each other's rotated cookies. Google
 rotates some cookies; every response's Set-Cookie is written back, which keeps the session
 alive. When Studio rejects the session anyway, the cookies are re-imported from Chrome
 automatically (starting it headless if it isn't running) and the call is retried once.
 """
 
 import asyncio
+import contextlib
+import fcntl
 import hashlib
 import http.client
 import json
@@ -25,6 +30,8 @@ import urllib.request
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Optional
+
+from shared.jsonio import write_json_atomic
 
 STUDIO_ORIGIN = "https://studio.youtube.com"
 SESSION_FILE  = Path(os.environ.get("PHANTOM_STUDIO_SESSION") or Path.home() / ".config" / "phantom" / "studio_session.json")
@@ -48,20 +55,67 @@ class StudioAuthError(StudioError):
 
 # ── Session file ──────────────────────────────────────────────────────────────
 
+# The cookies Studio's requests need: Google's sign-in cookies (the SAPISID family builds the
+# Authorization header, the rest identify the account). Tracking and preference cookies
+# (YSC, VISITOR_*, PREF, ST-*, __Secure-BUCKET, ...) aren't kept.
+SESSION_COOKIES = {"SID", "HSID", "SSID", "APISID", "SAPISID", "LOGIN_INFO", "SIDCC"}
+SESSION_COOKIE_RE = re.compile(r"__Secure-[13]P(?:API)?SID(?:TS|CC)?")
+
+
+def _wanted_cookie(name: str) -> bool:
+    return name in SESSION_COOKIES or bool(SESSION_COOKIE_RE.fullmatch(name))
+
+
+def _narrow(cookies: dict) -> dict:
+    return {k: v for k, v in cookies.items() if _wanted_cookie(k)}
+
+
+@contextlib.contextmanager
+def _file_lock():
+    """An exclusive lock on the session file's .lock sibling, held across a read-modify-write."""
+    SESSION_FILE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with open(SESSION_FILE.with_suffix(".lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
 def _load() -> dict:
     try:
-        return json.loads(SESSION_FILE.read_text())
+        session = json.loads(SESSION_FILE.read_text())
     except (OSError, ValueError):
         return {}
+    if isinstance(session.get("cookies"), dict):
+        session["cookies"] = _narrow(session["cookies"])
+    return session
+
+
+def _write(session: dict) -> None:
+    """Atomically replace the session file (unique temp name, mode 600). Hold _file_lock()."""
+    SESSION_FILE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    write_json_atomic(SESSION_FILE, session, indent=1, mode=0o600)
 
 
 def _save(session: dict) -> None:
-    SESSION_FILE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = SESSION_FILE.with_suffix(".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        json.dump(session, f, indent=1)
-    os.replace(tmp, SESSION_FILE)
+    with _file_lock():
+        _write(session)
+
+
+def _update_cookies(session: dict, headers) -> bool:
+    """
+    Apply a response's Set-Cookie headers to ``session`` and save. Under the lock the cookies
+    other processes saved meanwhile are adopted first, so their rotations aren't overwritten.
+    """
+    with _file_lock():
+        on_disk = _load().get("cookies")
+        if on_disk:
+            session["cookies"] = on_disk
+        changed = _apply_set_cookies(session, headers)
+        if changed:
+            _write(session)
+    return changed
 
 
 # ── Cookies from Chrome ───────────────────────────────────────────────────────
@@ -90,7 +144,7 @@ async def _chrome_cookies() -> dict:
                 # Only close a Chrome we started; the user's own stays open
                 cdp = await browser.new_browser_cdp_session()
                 await cdp.send("Browser.close")
-    return {c["name"]: c["value"] for c in cookies}
+    return _narrow({c["name"]: c["value"] for c in cookies})
 
 
 def login() -> dict:
@@ -126,6 +180,8 @@ def _apply_set_cookies(session: dict, headers) -> bool:
         if re.search(r"max-age=0\b", attrs, re.I):
             expired = True
         name = name.strip()
+        if not _wanted_cookie(name):
+            continue
         if expired or not value:
             changed |= session["cookies"].pop(name, None) is not None
         elif session["cookies"].get(name) != value:
@@ -227,8 +283,7 @@ class Studio:
                 with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
                     payload = json.loads(r.read())
                     with self._lock:
-                        if _apply_set_cookies(self.session, r.headers):
-                            _save(self.session)
+                        _update_cookies(self.session, r.headers)
                     return payload
             except urllib.error.HTTPError as e:
                 text = e.read().decode("utf-8", "replace")

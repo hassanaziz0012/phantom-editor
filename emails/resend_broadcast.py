@@ -7,18 +7,22 @@ import os
 import sys
 import argparse
 import html
+import re
 from pathlib import Path
 import resend
 
 from emails.resend_response import resend_field
 from shared import colors
-from youtube_api.video_id import video_id_or_none
+from youtube_api.video_id import is_valid_yt_url, video_id_or_none
 
 
 # Determine paths
 SCRIPT_DIR = Path(__file__).resolve().parent
 TEMPLATES_DIR = SCRIPT_DIR / "templates"
 DEFAULT_TEMPLATE_PATH = TEMPLATES_DIR / "youtube_promotion.html"
+
+# Broadcast statuses meaning Resend has accepted the send
+SENT_STATUSES = {"sent", "queued", "sending"}
 
 
 def load_and_render_template(
@@ -38,33 +42,19 @@ def load_and_render_template(
     thumbnail_url = f"https://img.youtube.com/vi/{video_id}/hqdefault.jpg" if video_id else ""
 
     # Escape every substituted value (text and attribute contexts) so characters
-    # like & < > " in a title cannot break the HTML.
-    video_title = html.escape(video_title, quote=True)
-    video_description = html.escape(video_description, quote=True)
-    video_url = html.escape(video_url, quote=True)
-    video_id = html.escape(video_id, quote=True)
-    thumbnail_url = html.escape(thumbnail_url, quote=True)
-
-    # Perform string replacements for placeholders
-    replacements = {
-        "${videoTitle}": video_title,
-        "{videoTitle}": video_title,
-        "${videoDescription}": video_description,
-        "{videoDescription}": video_description,
-        "${videoUrl}": video_url,
-        "{videoUrl}": video_url,
-        "${videoId}": video_id,
-        "{videoId}": video_id,
-        "${thumbnailUrl}": thumbnail_url,
-        "{thumbnailUrl}": thumbnail_url,
-        "${videoThumbnail}": thumbnail_url,
-        "{videoThumbnail}": thumbnail_url,
+    # like & < > " in a title cannot break the HTML. Line breaks in the description
+    # become <br> (after escaping, so they are the only markup we add).
+    description_html = html.escape(video_description.replace("\r\n", "\n"), quote=True).replace("\n", "<br>\n")
+    values = {
+        "videoTitle": html.escape(video_title, quote=True),
+        "videoDescription": description_html,
+        "videoUrl": html.escape(video_url, quote=True),
+        "videoId": html.escape(video_id, quote=True),
+        "thumbnailUrl": html.escape(thumbnail_url, quote=True),
     }
 
-    for key, value in replacements.items():
-        content = content.replace(key, value)
-
-    return content
+    # One pass, so a value that itself contains "${videoUrl}" is never substituted again.
+    return re.sub(r"\$\{(\w+)\}", lambda m: values.get(m.group(1), m.group(0)), content)
 
 
 def send_broadcast(
@@ -105,18 +95,60 @@ def send_broadcast(
         "html": html_content,
     }
 
+    # Creating is not retried here: a failed create leaves at most an unsent draft, and a
+    # second create could never be told apart from the first.
     broadcast = resend.Broadcasts.create(params)
     broadcast_id = resend_field(broadcast, "id")
 
     if not broadcast_id:
         raise RuntimeError(f"Resend did not return a broadcast id, so nothing was sent. Response: {broadcast}")
 
-    send_params: resend.Broadcasts.SendParams = {
-        "broadcast_id": broadcast_id,
-    }
-    resend.Broadcasts.send(send_params)
-
+    send_existing_broadcast(broadcast_id)
     return broadcast
+
+
+class BroadcastOutcomeUnknown(RuntimeError):
+    """The send call failed and Resend could not say whether the broadcast went out."""
+
+    def __init__(self, broadcast_id: str, detail: str):
+        super().__init__(detail)
+        self.broadcast_id = broadcast_id
+
+
+def broadcast_was_sent(broadcast_id: str) -> bool | None:
+    """Ask Resend whether a broadcast has gone out: True, False (still a draft), None if unknown."""
+    try:
+        status = resend_field(resend.Broadcasts.get(broadcast_id), "status")
+    except Exception:
+        return None
+    if status in SENT_STATUSES:
+        return True
+    if status == "draft":
+        return False
+    return None
+
+
+def send_existing_broadcast(broadcast_id: str) -> None:
+    """
+    Send an already-created broadcast. If the call errors or times out, Resend is asked for the
+    broadcast's status: sent means success, still a draft means the SAME broadcast is sent again
+    (never a second one), anything else raises BroadcastOutcomeUnknown with the ID.
+    """
+    try:
+        resend.Broadcasts.send({"broadcast_id": broadcast_id})
+        return
+    except Exception as first_err:
+        sent = broadcast_was_sent(broadcast_id)
+        if sent:
+            return
+        if sent is None:
+            raise BroadcastOutcomeUnknown(broadcast_id, f"Send failed ({first_err}) and the broadcast status is unknown.") from first_err
+    try:
+        resend.Broadcasts.send({"broadcast_id": broadcast_id})
+    except Exception as second_err:
+        if broadcast_was_sent(broadcast_id):
+            return
+        raise BroadcastOutcomeUnknown(broadcast_id, f"Retrying the send failed too ({second_err}).") from second_err
 
 
 def main():
@@ -176,6 +208,13 @@ def main():
 
     args = parser.parse_args()
 
+    if not is_valid_yt_url(args.url):
+        print(
+            f"{colors.RED}Error: --url must be a YouTube video link (youtube.com/watch?v=..., youtu.be/..., /shorts/...), got {args.url!r}.{colors.RESET}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
     subject = args.title
     try:
         html_content = load_and_render_template(
@@ -230,6 +269,14 @@ def main():
         else:
             print(f"{colors.GREEN}Broadcast sent successfully!{colors.RESET}")
         print(f"Response: {result}")
+    except BroadcastOutcomeUnknown as err:
+        print(f"{colors.RED}Error: {err}{colors.RESET}", file=sys.stderr)
+        print(
+            f"The broadcast may or may not have been sent. Broadcast ID: {err.broadcast_id}\n"
+            "Check its status in the Resend dashboard (Broadcasts) before retrying; do NOT create a new broadcast.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
     except Exception as err:
         if args.test:
             print(f"{colors.RED}Error sending test broadcast: {err}{colors.RESET}", file=sys.stderr)

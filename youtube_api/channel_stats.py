@@ -5,7 +5,7 @@ Channel Stats
 Your channel's long-form performance over the last 28 days: impressions, click-through
 rate, views, average view duration, watch time, and subscribers. These are the numbers
 on the Videos card of YouTube Studio's Content tab, read live from Studio over HTTP
-(see studio_analytics.py).
+(see video_analytics.py).
 
 Every fetch is saved to cache/channel_stats.json: the latest snapshot, plus one snapshot
 per day as history, so any script can reuse the channel's averages and track how they
@@ -23,15 +23,16 @@ Usage:
 
 import argparse
 import json
-import os
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
 
-from youtube_api import studio_analytics
-from youtube_api.utils import format_duration_ms, supports_color
+from shared import colors
+from shared.jsonio import write_json_atomic
+from youtube_api.studio import video_analytics
+from youtube_api.utils import format_duration_ms
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 
@@ -55,11 +56,7 @@ def _load_store() -> dict:
 def _save_store(store: dict) -> None:
     # Cache failures shouldn't break the caller; the next fetch just writes it again.
     try:
-        CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        tmp_file = CACHE_FILE.with_suffix(".json.tmp")
-        with open(tmp_file, "w", encoding="utf-8") as f:
-            json.dump(store, f, indent=2)
-        os.replace(tmp_file, CACHE_FILE)
+        write_json_atomic(CACHE_FILE, store)
     except OSError:
         pass
 
@@ -98,14 +95,14 @@ def get_channel_stats(fresh: bool = False, max_age: timedelta = CACHE_TTL) -> di
     if not fresh and (cached := get_cached_channel_stats(max_age)):
         return cached
 
-    channel_id = studio_analytics.get_cached_channel_id()
+    channel_id = video_analytics.get_cached_channel_id()
     if not channel_id:
-        raise studio_analytics.StudioError(
+        raise video_analytics.StudioError(
             "Your channel isn't known yet; run `phantom yt info` on one of your videos first."
         )
-    result = studio_analytics.fetch_studio(channel_id, channel_totals=True)
+    result = video_analytics.fetch_studio(channel_id, channel_totals=True)
     if result is None:
-        raise studio_analytics.StudioError("The channel logged into Studio has changed; run `phantom yt info` on one of your videos.")
+        raise video_analytics.StudioError("The channel logged into Studio has changed; run `phantom yt info` on one of your videos.")
     return record_channel_stats(channel_id, result["channel"])
 
 
@@ -117,15 +114,8 @@ def get_channel_history() -> list[dict]:
 
 # ── Output ────────────────────────────────────────────────────────────────────
 
-USE_COLOR = supports_color()
-
-def _c(code: str) -> str:
-    return code if USE_COLOR else ""
-
-BOLD  = _c("\033[1m")
-DIM   = _c("\033[2m")
-RED   = _c("\033[91m")
-RESET = _c("\033[0m")
+# Empty when output isn't a terminal (see shared.colors)
+BOLD, DIM, RED, RESET = colors.BOLD, colors.DIM, colors.RED, colors.RESET
 
 
 def _format_number(value) -> str:

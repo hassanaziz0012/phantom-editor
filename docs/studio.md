@@ -8,7 +8,7 @@ Code: [`youtube_api/studio/`](../youtube_api/studio/).
 
 Studio's web app gets its data from an internal API at `studio.youtube.com/youtubei/v1/...`. Those requests only need the account's Google cookies, plus an `Authorization: SAPISIDHASH ...` header built from one of them. The commands make the same requests directly.
 
-* **Login, once:** `phantom studio login` copies the cookies from the logged-in p9222 Chrome profile into `~/.config/phantom/studio_session.json` (mode 600, outside the repo). If that Chrome isn't running, it's started headless, read, and closed again.
+* **Login, once:** `phantom studio login` copies the cookies from the logged-in p9222 Chrome profile into `~/.config/phantom/studio_session.json` (mode 600, in a mode 700 folder, outside the repo; only the Google sign-in cookies Studio needs are kept, and a file lock stops two commands running at once from overwriting each other's rotated cookies). If that Chrome isn't running, it's started headless, read, and closed again.
 * **After that, no browser.** Google rotates some cookies, and every response's `Set-Cookie` is saved back, which keeps the session alive. If Studio rejects the session anyway (HTTP 401/403), the cookies are re-imported from Chrome automatically and the request is retried once.
 * **Client version and channel ID** are read from Studio's home page over HTTP once a day.
 

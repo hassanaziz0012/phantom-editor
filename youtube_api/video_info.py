@@ -7,7 +7,7 @@ and an outlier score (how its views compare to the channel's recent median).
 
 For videos on your own channel it also shows live owner-only analytics (impressions,
 CTR, views, watch time) as lifetime totals and day by day, read live from YouTube Studio
-over HTTP (see studio_analytics.py). Videos on other channels never contact Studio.
+over HTTP (see video_analytics.py). Videos on other channels never contact Studio.
 
 The channel baseline (its last 50 uploads) is cached in youtube_api/cache/baselines.json
 for 24 hours, so repeat lookups on the same channel cost a single API call.
@@ -18,7 +18,6 @@ Usage:
 
 import argparse
 import json
-import os
 import statistics
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -27,8 +26,10 @@ from pathlib import Path
 from typing import Optional
 
 
-from youtube_api import studio_analytics
-from youtube_api.fetch_videos import fetch_video_details
+from shared import colors
+from shared.jsonio import write_json_atomic
+from youtube_api.studio import video_analytics
+from youtube_api.fetch_videos import fetch_video_details, get_uploads_playlist_id
 from youtube_api.models import Video
 from youtube_api.utils import (
     extract_video_id,
@@ -37,33 +38,23 @@ from youtube_api.utils import (
     get_youtube_client,
     is_short as _is_short,
     parse_iso8601_duration,
-    supports_color,
 )
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 
 BASELINE_CACHE_FILE = Path(__file__).resolve().parent / "cache" / "baselines.json"
 BASELINE_TTL        = timedelta(hours=24)
+BASELINE_KEEP       = timedelta(days=7)   # Baselines older than this are dropped from the cache file
 BASELINE_SAMPLE     = 50                  # Recent uploads fetched per channel (one API page)
 MIN_VIDEO_AGE       = timedelta(days=14)  # Younger videos haven't settled, so they're left out of the baseline
 MIN_SAMPLE_SIZE     = 5
 DEFAULT_DAILY_ROWS  = 28                  # Days of the daily analytics table shown in text output
 
 
-# ── Colors ────────────────────────────────────────────────────────────────────
-
-USE_COLOR = supports_color()
-
-def _c(code: str) -> str:
-    return code if USE_COLOR else ""
-
-BOLD   = _c("\033[1m")
-DIM    = _c("\033[2m")
-CYAN   = _c("\033[96m")
-GREEN  = _c("\033[92m")
-YELLOW = _c("\033[93m")
-RED    = _c("\033[91m")
-RESET  = _c("\033[0m")
+# Colours come from shared.colors, which is empty when output isn't a terminal
+BOLD, DIM, CYAN, GREEN, YELLOW, RED, RESET = (
+    colors.BOLD, colors.DIM, colors.CYAN, colors.GREEN, colors.YELLOW, colors.RED, colors.RESET,
+)
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -110,13 +101,22 @@ def _load_baseline_cache() -> dict:
 def _save_baseline_cache(cache: dict) -> None:
     # Cache failures shouldn't break the command; the next run just refetches.
     try:
-        BASELINE_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        tmp_file = BASELINE_CACHE_FILE.with_suffix(".json.tmp")
-        with open(tmp_file, "w", encoding="utf-8") as f:
-            json.dump(cache, f, indent=2)
-        os.replace(tmp_file, BASELINE_CACHE_FILE)
+        write_json_atomic(BASELINE_CACHE_FILE, _prune_baseline_cache(cache), indent=None)
     except OSError:
         pass
+
+
+def _prune_baseline_cache(cache: dict) -> dict:
+    """The cache without channels last fetched over BASELINE_KEEP ago (they'd be refetched anyway)."""
+    cutoff = datetime.now(UTC) - BASELINE_KEEP
+    kept = {}
+    for channel_id, entry in cache.items():
+        try:
+            if datetime.fromisoformat(entry["fetched_at"]) >= cutoff:
+                kept[channel_id] = entry
+        except (KeyError, TypeError, ValueError):
+            pass
+    return kept
 
 
 def fetch_recent_uploads(youtube, channel_id: str) -> list[dict]:
@@ -124,8 +124,7 @@ def fetch_recent_uploads(youtube, channel_id: str) -> list[dict]:
     Fetch the channel's most recent uploads as compact baseline samples.
     Costs 2 quota units: one playlistItems page + one videos.list batch.
     """
-    # A channel's uploads playlist ID is its channel ID with the "UC" prefix swapped for "UU".
-    uploads_playlist_id = "UU" + channel_id[2:]
+    uploads_playlist_id = get_uploads_playlist_id(youtube, channel_id)
     response = youtube.playlistItems().list(
         part="contentDetails",
         playlistId=uploads_playlist_id,
@@ -190,15 +189,18 @@ def compute_outlier(video: Video, samples: list[dict]) -> dict:
         result["reason"] = "View count is hidden for this video."
         return result
 
-    baseline_views = [
-        s["view_count"]
-        for s in samples
+    # Settle the cheap checks first, then ask YouTube about the rest's format in parallel
+    # (each unknown video is one HEAD request; answers are cached for good).
+    candidates = [
+        s for s in samples
         if s["video_id"] != video.video_id
         and s["view_count"] is not None
         and s.get("live_broadcast") in (None, "none")
-        and _is_short(s["duration_seconds"], s["video_id"]) == is_short
         and now - datetime.fromisoformat(s["published_at"]) >= MIN_VIDEO_AGE
     ]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        kinds = list(pool.map(lambda s: _is_short(s["duration_seconds"], s["video_id"]), candidates))
+    baseline_views = [s["view_count"] for s, kind in zip(candidates, kinds) if kind == is_short]
     result["sample_size"] = len(baseline_views)
 
     if len(baseline_views) < MIN_SAMPLE_SIZE:
@@ -333,12 +335,12 @@ def get_owner_analytics(video: Video) -> dict:
     "ok", "not_owner", or "error".
     """
     # Only a video on the cached channel (or the first run, before it's known) asks Studio.
-    my_channel_id = studio_analytics.get_cached_channel_id()
+    my_channel_id = video_analytics.get_cached_channel_id()
     if my_channel_id and my_channel_id != video.channel_id:
         return {"status": "not_owner"}
 
     try:
-        data = studio_analytics.fetch_studio_analytics(video.video_id, video.channel_id)
+        data = video_analytics.fetch_video_analytics(video.video_id, video.channel_id)
     except Exception as e:
         return {"status": "error", "reason": f"Failed to read YouTube Studio: {e}"}
     if data is None:

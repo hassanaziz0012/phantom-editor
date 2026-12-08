@@ -8,7 +8,7 @@ numbers as the Videos card on Studio's Content tab.
 
 The public APIs lag two to three days behind, so this asks Studio itself: one get_cards
 call per video (and one for the channel) for exactly the metrics it needs, over plain
-HTTP through the saved Studio session (youtube_api/studio/session.py; `phantom studio
+HTTP through the saved Studio session (session.py; `phantom studio
 login` creates it, and it re-imports itself from the p9222 Chrome if it ever expires).
 Totals are live; daily rows cover finished days.
 
@@ -17,17 +17,19 @@ channels are recognized without a request.
 """
 
 import json
-import os
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 
+from shared.jsonio import write_json_atomic
+from youtube_api.studio.cards import (
+    CARD_FAIL_PAGE, blank_undefined, date_id_to_iso, since_publish_period, timezone_offset_secs,
+)
 from youtube_api.studio.session import Studio, StudioError
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 
-CHANNEL_CACHE_FILE = Path(__file__).resolve().parent / "cache" / "my_channel.json"
+CHANNEL_CACHE_FILE = Path(__file__).resolve().parents[1] / "cache" / "my_channel.json"
 MAX_WORKERS        = 6      # get_cards calls in parallel; Studio takes ~2s each
 MAX_DAILY_ROWS     = 5000   # The day table is sorted by its first metric, so fetch every day and sort locally
 
@@ -69,11 +71,7 @@ def get_cached_channel_id() -> Optional[str]:
 def _cache_channel_id(channel_id: str) -> None:
     # Cache failures shouldn't break the command; the next scrape just writes it again.
     try:
-        CHANNEL_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        tmp_file = CHANNEL_CACHE_FILE.with_suffix(".json.tmp")
-        with open(tmp_file, "w", encoding="utf-8") as f:
-            json.dump({"channel_id": channel_id}, f)
-        os.replace(tmp_file, CHANNEL_CACHE_FILE)
+        write_json_atomic(CHANNEL_CACHE_FILE, {"channel_id": channel_id}, indent=None)
     except OSError:
         pass
 
@@ -81,17 +79,12 @@ def _cache_channel_id(channel_id: str) -> None:
 # ── Studio request ────────────────────────────────────────────────────────────
 
 def _build_cards_request(video_id: str, context: dict) -> dict:
-    card = {"autoUpdateInterval": "ANALYTICS_AUTO_UPDATE_INTERVAL_NEVER",
-            "failureMode": "ANALYTICS_CARD_FAILURE_MODE_FAIL_PAGE"}
+    card = {"autoUpdateInterval": "ANALYTICS_AUTO_UPDATE_INTERVAL_NEVER", "failureMode": CARD_FAIL_PAGE}
     return {
         "context": context,
         "screenConfig": {
             "entity": {"videoId": video_id},
-            "timePeriod": {
-                "timePeriodType": "ANALYTICS_TIME_PERIOD_TYPE_SINCE_PUBLISH",
-                "referencePoint": "TIME_PERIOD_REFERENCE_POINT_SINCE_PUBLISH",
-                "entity": {"videoId": video_id},
-            },
+            "timePeriod": since_publish_period(video_id),
             "currency": "USD",
         },
         "cardConfigs": [
@@ -119,11 +112,11 @@ def _build_channel_cards_request(channel_id: str, context: dict) -> dict:
             "timePeriod": {"timePeriodType": "ANALYTICS_TIME_PERIOD_TYPE_FOUR_WEEKS"},
             "currency": "USD",
             # Studio's "last 28 days" uses the viewer's local days
-            "timeZoneOffsetSecs": int(datetime.now().astimezone().utcoffset().total_seconds()),
+            "timeZoneOffsetSecs": timezone_offset_secs(),
         },
         "cardConfigs": [{
             "autoUpdateInterval": "ANALYTICS_AUTO_UPDATE_INTERVAL_NEVER",
-            "failureMode": "ANALYTICS_CARD_FAILURE_MODE_FAIL_PAGE",
+            "failureMode": CARD_FAIL_PAGE,
             "contentAnalysisType": "CONTENT_ANALYSIS_TYPE_VIDEO",
             "keyMetricCardConfig": {"metricTabConfigs": [{"metric": m} for m in CHANNEL_METRICS]},
         }],
@@ -159,8 +152,7 @@ def _column_values(column: dict) -> list:
         (v["values"] for key in ("counts", "percentages", "milliseconds") if (v := column.get(key))),
         [],
     )
-    undefined = set(column.get("undefinedValueIndices", []))
-    return [None if i in undefined else value for i, value in enumerate(values)]
+    return blank_undefined(values, column)
 
 
 def _parse_cards(response: dict) -> tuple[dict, list[dict]]:
@@ -175,7 +167,7 @@ def _parse_cards(response: dict) -> tuple[dict, list[dict]]:
             table = card["tableCardData"].get("mainTableData", {})
             dimension = (table.get("dimensionColumns") or [{}])[0]
             date_ids = dimension.get("dateIds", {}).get("values", [])
-            rows = [{"day": f"{d // 10000}-{d // 100 % 100:02}-{d % 100:02}"} for d in date_ids]
+            rows = [{"day": date_id_to_iso(d)} for d in date_ids]
             for column in table.get("metricColumns", []):
                 key = METRICS.get(column.get("metric", {}).get("type"))
                 if key:

@@ -26,7 +26,6 @@ from youtube_api.utils import extract_video_id
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 
-# The Chrome profile on port 9222 that's logged into the channel; only used if Chrome isn't running yet
 EDITOR_URL       = "https://studio.youtube.com/video/{video_id}/editor"
 DEFAULT_TEMPLATE = "Import from latest video"
 LOAD_TIMEOUT_MS  = 30000
@@ -113,6 +112,10 @@ async def add_endscreens(video_ids: list[str], template: str, dry_run: bool, por
             except EndscreenError as e:
                 failures += 1
                 print(f"❌ {video_id}: {e}", file=sys.stderr)
+            except Exception as e:
+                # One unexpected error (a Playwright or navigation failure) mustn't stop the batch
+                failures += 1
+                print(f"❌ {video_id}: unexpected {type(e).__name__}: {e}", file=sys.stderr)
             finally:
                 await page.close()
     return failures

@@ -15,6 +15,7 @@ import sys
 from datetime import date, datetime, timedelta
 from typing import Optional
 
+from youtube_api.studio.cards import blank_undefined, date_id_to_iso
 from youtube_api.studio.session import Studio, StudioError
 
 DEFAULT_PERIOD = "28d"
@@ -131,11 +132,7 @@ TRAFFIC_SOURCE_NAMES = {
 def _values(column: dict) -> tuple[str, list]:
     for kind, v in column.items():
         if isinstance(v, dict) and "values" in v:
-            values = list(v["values"])
-            for i in column.get("undefinedValueIndices", []):
-                if i < len(values):
-                    values[i] = None
-            return kind, values
+            return kind, blank_undefined(v["values"], column)
     return "", []
 
 
@@ -143,7 +140,7 @@ def _dimension_value(kind: str, value):
     if value is None:
         return None
     if kind == "dateIds":
-        return f"{value // 10000}-{value // 100 % 100:02}-{value % 100:02}"
+        return date_id_to_iso(value)
     if kind == "timestamps":
         return datetime.fromtimestamp(int(value) / 1000).isoformat(timespec="minutes")
     return value

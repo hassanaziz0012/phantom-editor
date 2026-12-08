@@ -9,13 +9,14 @@ import http.client
 import json
 import os
 import re
-import sys
+import threading
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlparse
 
 from googleapiclient.discovery import build
-from googleapiclient.errors import HttpError
 
+from shared.jsonio import write_json_atomic
 from youtube_api.video_id import extract_video_id  # noqa: F401  (re-exported for existing callers)
 
 
@@ -43,7 +44,7 @@ def resolve_channel_id(youtube, channel_input: str) -> str:
     - Channel URL (/channel/UC...)
     - Handle URL or raw handle (@handle)
     - Custom/User URL (/c/..., /user/...)
-    - Search query fallback
+    - Search query fallback (only for custom URLs and plain names)
     """
     channel_input = channel_input.strip()
 
@@ -60,33 +61,25 @@ def resolve_channel_id(youtube, channel_input: str) -> str:
     handle_match = re.search(r"@([\w.-]+)", channel_input)
     if handle_match:
         handle = handle_match.group(1)
-        try:
-            response = youtube.channels().list(
-                part="id",
-                forHandle=f"@{handle}"
-            ).execute()
-            items = response.get("items", [])
-            if items:
-                return items[0]["id"]
-        except HttpError:
-            pass  # Fallback to search API if forHandle fails or is unsupported
+        # An API error propagates; a handle that matches nothing is an error too, not a
+        # reason for the fuzzy (100 quota units) search below, which could pick the wrong channel.
+        response = youtube.channels().list(part="id", forHandle=f"@{handle}").execute()
+        items = response.get("items", [])
+        if items:
+            return items[0]["id"]
+        raise ValueError(f"No YouTube channel has the handle @{handle}.")
 
     # 4. User URL containing /user/...
     user_match = re.search(r"/user/([\w.-]+)", channel_input)
     if user_match:
         username = user_match.group(1)
-        try:
-            response = youtube.channels().list(
-                part="id",
-                forUsername=username
-            ).execute()
-            items = response.get("items", [])
-            if items:
-                return items[0]["id"]
-        except HttpError:
-            pass  # Fall back to the search API below
+        response = youtube.channels().list(part="id", forUsername=username).execute()
+        items = response.get("items", [])
+        if items:
+            return items[0]["id"]
+        raise ValueError(f"No YouTube channel has the legacy username {username!r}.")
 
-    # 5. Robust Fallback: Search API to locate the channel reliably
+    # 5. Custom URLs (/c/...) and bare names have no exact lookup: search (costs 100 quota units)
     # Clean up input string for query if it's a full URL
     query = channel_input.split("/")[-1] if "/" in channel_input else channel_input
     response = youtube.search().list(
@@ -119,17 +112,6 @@ def format_duration_ms(milliseconds: Optional[int], missing: str = "?") -> str:
     return format_duration(milliseconds / 1000 if milliseconds is not None else None, missing)
 
 
-# ── Terminal Display Utilities ──────────────────────────────────────────────────
-
-def supports_color() -> bool:
-    """Check if the current executing terminal supports ANSI escape colors."""
-    if not sys.stdout.isatty():
-        return False
-    if os.name == 'nt':
-        return 'ANSICON' in os.environ or os.environ.get('TERM') == 'xterm'
-    return True
-
-
 # ── Heuristic / Similarity Scoring Functions ─────────────────────────
 
 def parse_iso8601_duration(value: Optional[str]) -> Optional[int]:
@@ -155,6 +137,7 @@ SHORTS_MAX_SECONDS = 180
 # video ID -> whether it's a Short, as YouTube answered. A video never changes format, so it's kept for good.
 SHORTS_CACHE_FILE = Path(__file__).resolve().parent / "cache" / "shorts.json"
 _shorts_cache: Optional[dict[str, bool]] = None
+_shorts_lock = threading.Lock()  # is_short may be called from several threads at once
 
 
 def is_short(duration_seconds: Optional[int], video_id: Optional[str] = None) -> bool:
@@ -169,42 +152,47 @@ def is_short(duration_seconds: Optional[int], video_id: Optional[str] = None) ->
         return True
 
     global _shorts_cache
-    if _shorts_cache is None:
-        try:
-            _shorts_cache = json.loads(SHORTS_CACHE_FILE.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            _shorts_cache = {}
-    if video_id not in _shorts_cache:
-        answer = ask_youtube_is_short(video_id)
-        if answer is None:
-            return True
+    with _shorts_lock:
+        if _shorts_cache is None:
+            try:
+                _shorts_cache = json.loads(SHORTS_CACHE_FILE.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                _shorts_cache = {}
+        known = _shorts_cache.get(video_id)
+    if known is not None:
+        return known
+
+    answer = ask_youtube_is_short(video_id)
+    if answer is None:
+        return True
+    with _shorts_lock:
         _shorts_cache[video_id] = answer
         # Cache failures shouldn't break the command; the next run just asks again.
         try:
-            SHORTS_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-            tmp_file = SHORTS_CACHE_FILE.with_suffix(".json.tmp")
-            tmp_file.write_text(json.dumps(_shorts_cache), encoding="utf-8")
-            os.replace(tmp_file, SHORTS_CACHE_FILE)
+            write_json_atomic(SHORTS_CACHE_FILE, _shorts_cache, indent=None)
         except OSError:
             pass
-    return _shorts_cache[video_id]
+    return answer
 
 
 def ask_youtube_is_short(video_id: str) -> Optional[bool]:
     """
     youtube.com/shorts/<id> serves a Short and redirects any other video to /watch, so a HEAD
-    request tells them apart (the API has no Shorts flag). None if YouTube couldn't be reached.
+    request tells them apart (the API has no Shorts flag). None if YouTube couldn't be reached
+    or answered with anything else (a consent or captcha redirect, an error), so nothing wrong is cached.
     """
     conn = http.client.HTTPSConnection("www.youtube.com", timeout=5)
     try:
         conn.request("HEAD", f"/shorts/{video_id}")
-        status = conn.getresponse().status
+        response = conn.getresponse()
+        status = response.status
+        location = response.getheader("Location") or ""
     except (OSError, http.client.HTTPException):
         return None
     finally:
         conn.close()
     if status == 200:
         return True
-    if 300 <= status < 400:
+    if 300 <= status < 400 and urlparse(location).path.startswith("/watch"):
         return False
     return None
