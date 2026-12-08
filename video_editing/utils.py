@@ -133,11 +133,6 @@ def create_preview_clip(video_path: str | Path, duration: float = 5.0) -> Path:
         raise
 
 
-def format_srt_time(seconds: float) -> str:
-    """Converts seconds to SRT time format: HH:MM:SS,mmm"""
-    return format_srt_timestamp(seconds)
-
-
 # --- Inline video quality-control (blackdetect / freezedetect) parsing ---
 # FFmpeg emits these filter logs at AV_LOG_INFO on stderr while the encode runs,
 # so an encode that captures QC inline must run with -loglevel info.
@@ -222,6 +217,7 @@ def run_ffmpeg_with_progress(
     # the drain (ffmpeg would stall on a full pipe), but its results are then incomplete.
     callback_errors: list[Exception] = []
     
+    process = None
     try:
         process = subprocess.Popen(
             progress_cmd,
@@ -323,5 +319,6 @@ def run_ffmpeg_with_progress(
     except KeyboardInterrupt:
         print()
         print_error("Processing cancelled by user.")
-        process.terminate()
+        if process is not None:
+            process.terminate()
         sys.exit(1)

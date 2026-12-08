@@ -1,11 +1,12 @@
 import os
-import re
 import subprocess
 import sys
 import textwrap
 import uuid
 from dataclasses import dataclass
 from video_editing.transcribe_cloud import transcribe_video_cloud
+from shared.media import is_video_file
+from shared.srt import parse_srt
 from video_editing.utils import get_video_info, resolve_output_path, create_preview_clip
 
 DEFAULT_FONT = "Google Sans"
@@ -69,36 +70,23 @@ def verify_font(font_name):
         return True, None
 
 # Helper functions for ASS caption styling with white rounded backgrounds
-def srt_time_to_ass(srt_time_str):
-    h_m_s, ms = srt_time_str.split(',')
-    h, m, s = h_m_s.split(':')
-    return f"{int(h)}:{m}:{s}.{min(99, int(ms) // 10):02d}"
+def seconds_to_ass(seconds):
+    """ASS timestamp H:MM:SS.cc (centiseconds, truncated)."""
+    centis = int(max(0.0, seconds) * 100 + 1e-6)
+    hours, rem = divmod(centis, 360000)
+    minutes, rem = divmod(rem, 6000)
+    return f"{hours}:{minutes:02d}:{rem // 100:02d}.{rem % 100:02d}"
 
 
 def convert_srt_to_ass(srt_path, ass_path, video_width, video_height, font_size, bottom_margin, uppercase=False, width=20, font_name="Google Sans", animated=False):
     play_res_y = 384
     play_res_x = int(play_res_y * video_width / video_height)
     
-    with open(srt_path, 'r', encoding='utf-8') as f:
-        content = f.read()
-        
-    blocks = re.split(r'\n\s*\n', content.strip().replace('\r\n', '\n'))
     ass_events = []
-    
-    for block in blocks:
-        lines = block.strip().split('\n')
-        if len(lines) < 3:
-            continue
-        
-        # Parse times
-        time_line = lines[1]
-        match = re.match(r'(\d{2}:\d{2}:\d{2}[,\.]\d{3})\s*-->\s*(\d{2}:\d{2}:\d{2}[,\.]\d{3})', time_line)
-        if not match:
-            continue
-        start_t = srt_time_to_ass(match.group(1))
-        end_t = srt_time_to_ass(match.group(2))
-        
-        text = " ".join(lines[2:]).strip()
+
+    for start_s, end_s, text in parse_srt(srt_path):
+        start_t = seconds_to_ass(start_s)
+        end_t = seconds_to_ass(end_s)
         if uppercase:
             text = text.upper()
             
@@ -439,8 +427,6 @@ if __name__ == "__main__":
     if font_name is None:
         font_name = DEFAULT_FONT
 
-    VIDEO_EXTENSIONS = ('.mp4', '.mkv', '.avi', '.mov', '.flv', '.webm', '.wmv', '.m4v', '.mpg', '.mpeg', '.3gp')
-
     if os.path.isdir(args.video_path):
         if args.output_video is not None:
             parser.error("Cannot specify --output-video when the input is a directory.")
@@ -455,14 +441,14 @@ if __name__ == "__main__":
         if args.recursive:
             for root, dirs, files in os.walk(args.video_path):
                 for f in files:
-                    if f.lower().endswith(VIDEO_EXTENSIONS):
+                    if is_video_file(f):
                         name, _ = os.path.splitext(f)
                         if not name.endswith('_captioned'):
                             video_files.append(os.path.join(root, f))
         else:
             for f in os.listdir(args.video_path):
                 full_path = os.path.join(args.video_path, f)
-                if os.path.isfile(full_path) and f.lower().endswith(VIDEO_EXTENSIONS):
+                if os.path.isfile(full_path) and is_video_file(f):
                     name, _ = os.path.splitext(f)
                     if not name.endswith('_captioned'):
                         video_files.append(full_path)

@@ -1,7 +1,6 @@
 """Terminal helpers: JSON highlighting and editing text in the user's $EDITOR."""
 
 import os
-import re
 import shlex
 import shutil
 import subprocess
@@ -11,33 +10,14 @@ from pathlib import Path
 
 
 def highlight_json(json_str: str) -> str:
-    """Highlights JSON string with ANSI color codes, using pygments if available."""
+    """Highlights JSON string with ANSI color codes, using pygments."""
     if not sys.stdout.isatty():
         return json_str
 
-    try:
-        from pygments import highlight
-        from pygments.formatters import TerminalFormatter
-        from pygments.lexers import JsonLexer
-        return highlight(json_str, JsonLexer(), TerminalFormatter()).rstrip()
-    except ImportError:
-        pass
-
-    pattern = r'("(?:\\.|[^"\\])*")(\s*:)?|(\btrue\b|\bfalse\b|\bnull\b)|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)'
-
-    def colorize(match: re.Match[str]) -> str:
-        string_val, colon, bool_val, num_val = match.groups()
-        if string_val is not None:
-            if colon:
-                return f"\033[1;36m{string_val}\033[0m{colon}"
-            return f"\033[32m{string_val}\033[0m"
-        if bool_val is not None:
-            return f"\033[1;35m{bool_val}\033[0m"
-        if num_val is not None:
-            return f"\033[33m{num_val}\033[0m"
-        return match.group(0)
-
-    return re.sub(pattern, colorize, json_str)
+    from pygments import highlight
+    from pygments.formatters import TerminalFormatter
+    from pygments.lexers import JsonLexer
+    return highlight(json_str, JsonLexer(), TerminalFormatter()).rstrip()
 
 
 def get_editor() -> str:

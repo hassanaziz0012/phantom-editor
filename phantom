@@ -122,8 +122,6 @@ declare -A LEGACY=(
     ["devto post"]="publish devto"
 )
 
-REMOVED=("threads" "edit attach-webcam-mask" "edit auto-attach-webcam" "edit transcribe" "edit trim-silences-whisper")
-
 # shared.launch loads .env once and runs the module. -P keeps the working directory off
 # sys.path, so files in a project folder can't shadow the repo's modules.
 py() {
@@ -157,14 +155,19 @@ docs_open() {
     fi
 
     echo "Starting docs server on http://127.0.0.1:8000..."
-    uv run --project "$BASE_DIR" mkdocs serve &
+    uv run --project "$BASE_DIR" --group docs mkdocs serve &
     SERVER_PID=$!
 
     # Set trap to ensure server is cleaned up when script exits
     trap 'kill $SERVER_PID 2>/dev/null' EXIT INT TERM
 
-    # Wait 2 seconds for server to start
-    sleep 2
+    # Wait (up to 60s) until the server answers; the first run may install the docs group
+    local i
+    for ((i = 0; i < 120; i++)); do
+        kill -0 "$SERVER_PID" 2>/dev/null || { echo "Docs server failed to start." >&2; return 1; }
+        python3 -c "import socket; socket.create_connection(('127.0.0.1', 8000), 1).close()" 2>/dev/null && break
+        sleep 0.5
+    done
 
     echo "Opening browser..."
     open_url "http://127.0.0.1:8000"
@@ -231,13 +234,6 @@ elif [ -n "${LEGACY["$1"]+set}" ]; then
     set -- "${NEW_WORDS[@]}" "${@:2}"
 fi
 
-for removed in "${REMOVED[@]}"; do
-    if [ "$removed" = "$1" ] || [ "$removed" = "$1 $2" ]; then
-        echo "phantom $removed was removed." >&2
-        exit 1
-    fi
-done
-
 # Find the group: two words for nested groups ("research reddit"), else one
 GROUP_ARG="$1"
 shift
@@ -272,7 +268,7 @@ for entry in "${COMMANDS[@]}"; do
 done
 
 if [ "$KNOWN_GROUP" = true ]; then
-    echo "Unknown $GROUP_ARG subcommand: $SUBCOMMAND"
+    [ -n "$SUBCOMMAND" ] && echo "Unknown $GROUP_ARG subcommand: $SUBCOMMAND"
     group_usage "$GROUP_ARG"
 else
     echo "Unknown command: $GROUP_ARG"

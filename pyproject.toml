@@ -7,12 +7,9 @@ requires-python = ">=3.13"
 dependencies = [
     "faster-whisper>=1.2.1",
     "google-api-python-client>=2.194.0",
-    "google-auth-httplib2>=0.3.1",
     "google-auth-oauthlib>=1.3.1",
     "groq>=1.5.0",
     "librosa>=1.0.0",
-    "mkdocs>=1.6.1",
-    "mkdocs-material>=9.7.6",
     "numpy>=2.4.6",
     "opencv-python-headless>=4.10,<5",
     "panns-inference>=0.1.1",
@@ -23,10 +20,15 @@ dependencies = [
     "python-dotenv>=1.2.2",
     "requests>=2.31",
     "resend>=2.6.0",
-    "setuptools<70",
     "soundfile>=0.14.0",
     "torch>=2.12.1",
     "tqdm>=4.67.3",
+]
+
+[dependency-groups]
+docs = [
+    "mkdocs>=1.6.1",
+    "mkdocs-material>=9.7.6",
 ]
 
 [tool.uv.sources]
@@ -53,6 +55,6 @@ dev-mode-dirs = ["."]
 [tool.hatch.build.targets.wheel]
 packages = [
     "agentic", "browser", "content", "devto", "emails", "ideas",
-    "linkedin", "metadata", "projects", "reddit", "review", "shared", "skool", "substack",
+    "linkedin", "metadata", "projects", "reddit", "review", "shared", "shorts", "skool", "substack",
     "twitter", "video_editing", "youtube_api",
 ]

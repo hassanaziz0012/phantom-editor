@@ -111,7 +111,7 @@ phantom edit review-audio input.wav --json-out flagged.json --threshold 0.15
 | `--all-classes` | flag | `False` | Flag all 527 sound classes above the threshold, not only the target list. |
 | `--top-classes` | int | `3` | Number of top detected classes to show in the summary (`0` disables it). |
 | `--list-classes [filter]` | | | List or search the available PANNs/AudioSet labels. |
-| `--json-out` / `--output` | Path | `None` | Write the result to this JSON file (the two are aliases). |
+| `--json-out` | Path | `None` | Write the result to this JSON file. |
 
 ---
 

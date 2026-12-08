@@ -8,6 +8,10 @@ OUTPUT_FILE=""
 while [[ $# -gt 0 ]]; do
   case $1 in
     --output-file)
+      if [[ $# -lt 2 ]]; then
+        echo "Error: --output-file requires a path argument."
+        exit 1
+      fi
       OUTPUT_FILE="$2"
       shift 2
       ;;

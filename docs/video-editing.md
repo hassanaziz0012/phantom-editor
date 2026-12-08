@@ -9,7 +9,7 @@ Mixes a background music (BGM) track into a video's audio track. Loops the music
 
 * **CLI Command**: `phantom edit add-bgm <path_to_video_or_folder> <bgm_track> [arguments]`
 * **Usage**: `./video_editing/add_bgm_to_video.sh <path_to_video_or_folder> <bgm_track> [--volume <percentage>] [-R|--recursive]`
-* **Default Output**: `<video_name>-bgm.mp4` in the same directory as the source video for single file mode. For directory mode, outputs are saved under a parallel `added_bgm/` directory next to the folder's parent directory, preserving the original folder structure.
+* **Default Output**: `<video_name>-bgm.mp4` in the same directory as the source video for single file mode. For directory mode, outputs are saved as `.mp4` under a parallel `added_bgm/` directory next to the folder's parent directory, preserving the original folder structure. Re-running overwrites the previous output. Clips with no audio get the music alone, and video codecs MP4 can't hold (e.g. VP8/VP9 in `.webm`) are re-encoded to H.264.
 * **BGM Library**: Looks up tracks relative to `~/Videos/Asset Library/BGM` if a full path is not provided.
 * **Usage/Arguments**:
   - `--volume <percentage>`: Set the BGM volume (1-100). Default is `10`%.
@@ -36,7 +36,7 @@ Transcribes audio from a video with Groq Cloud's Whisper API (via `transcribe_cl
   - `-R`, `--recursive`: Recursively process videos if the input path is a directory.
 
 ### [downscale.py](../video_editing/downscale.py)
-Downscales a video to 1080p resolution using FFmpeg with bicubic scaling.
+Downscales a 16:9 video that is larger than 1080p to 1920x1080 using FFmpeg with bicubic scaling. A video that is already 1080p or smaller is left alone (nothing is written, never upscaled), and a video that is not 16:9 is refused with an error.
 
 * **CLI Command**: `phantom edit downscale <video_path> [arguments]`
 * **Usage/Arguments**:
@@ -45,7 +45,7 @@ Downscales a video to 1080p resolution using FFmpeg with bicubic scaling.
   - `--crf`: Constant Rate Factor for video quality; lower means higher quality (default: `20`).
   - `--preset`: FFmpeg H.264 encoding preset, e.g. `slower`, `slow`, `medium`, `fast`, `veryfast` (default: `veryfast`).
 * **Key Features**:
-  - Uses FFmpeg's `scale=1920:1080:flags=bicubic` filter along with `libx264` (by default `-preset veryfast`, `-crf 20`) and copies audio without re-encoding (`-c:a copy`).
+  - Uses FFmpeg's `scale=1920:1080:flags=bicubic` filter along with `libx264` (by default `-preset veryfast`, `-crf 20`) outputs `yuv420p` with `-movflags +faststart`, and copies AAC/MP3/AC-3 audio (anything else is re-encoded to AAC 384k).
 
 ### [transcribe_cloud.py](../video_editing/transcribe_cloud.py)
 Transcribes audio from a video using Groq Cloud's Whisper API and outputs a standardized subtitle `.srt` file.
@@ -98,7 +98,6 @@ A shared utility module with helpers used by the other video scripts:
 - `get_video_info(video_path)`: Probes a video with `ffprobe` and returns a `VideoInfo` (path, duration, width, height, fps, whether it has audio).
 - `resolve_output_path(input_path, output_arg, default_suffix)`: Picks the output path (`<stem><suffix>.mp4` by default) and swaps a `.webm` output for `.mp4`.
 - `create_preview_clip(video_path, duration)`: Cuts the first few seconds into a temporary MP4 for `--preview` runs.
-- `format_srt_time(seconds)`: Converts float seconds to an `HH:MM:SS,mmm` string.
 - `run_ffmpeg_with_progress(cmd, total_duration, ...)`: Runs `ffmpeg` with a progress bar.
 - `VideoQCCollector`: Collects black-screen and freeze-frame glitches from `ffmpeg` output while an encode runs.
 - `print_info`, `print_success`, `print_warning`, `print_error`: Coloured console output.

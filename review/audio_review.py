@@ -7,7 +7,7 @@ in a video or audio file using PANNs (Cnn14), batched for CPU inference.
 
 Usage:
     phantom edit review-audio input.mp4
-    phantom edit review-audio input.wav --output flagged.json --threshold 0.15
+    phantom edit review-audio input.wav --json-out flagged.json --threshold 0.15
     phantom edit review-audio input.mp4 --batch-size 64 --min-duration 0.15
 """
 
@@ -100,55 +100,39 @@ def load_audio_file(file_path: str, target_sr: int = SAMPLE_RATE) -> tuple[np.nd
     return audio, target_sr
 
 
-def make_windows(audio: np.ndarray, sr: int, win_sec: float, hop_sec: float):
-    """
-    Slices audio into fixed-length overlapping windows.
-    Returns (windows: np.ndarray of shape [N, win_size], start_times: list[float])
-    """
+def window_starts(n_samples: int, sr: int, win_sec: float, hop_sec: float) -> list[int]:
+    """Start sample of every fixed-length overlapping analysis window (always at least one)."""
     win_size = int(win_sec * sr)
     hop_size = int(hop_sec * sr)
-
-    windows = []
-    start_times = []
-    for start in range(0, max(1, len(audio) - win_size + hop_size), hop_size):
-        chunk = audio[start:start + win_size]
-        if len(chunk) < win_size:
-            chunk = np.pad(chunk, (0, win_size - len(chunk)))
-        windows.append(chunk)
-        start_times.append(start / sr)
-
-    if not windows:
-        chunk = np.pad(audio, (0, win_size - len(audio)))
-        windows.append(chunk)
-        start_times.append(0.0)
-
-    return np.stack(windows, axis=0), start_times
+    return list(range(0, max(1, n_samples - win_size + hop_size), hop_size))
 
 
-def run_batched_inference(model, windows: np.ndarray, batch_size: int):
+def run_batched_inference(model, audio: np.ndarray, starts: list[int], win_size: int, batch_size: int):
     """
-    Runs PANNs inference in batches to keep CPU memory/time reasonable.
+    Runs PANNs inference in batches to keep CPU memory/time reasonable. Each batch of
+    windows is sliced out of ``audio`` on demand, so the overlapping windows (about 1 GB
+    for a one-hour file) are never all held in memory at once.
 
     ``model`` is a callable (e.g. ``Cnn14Classifier``) mapping a
     float32 tensor [B, win_size] to clipwise_output [B, num_classes].
     Returns array of shape [N, num_classes] of class probabilities.
     """
     all_probs = []
-    n = windows.shape[0]
+    n = len(starts)
     with torch.inference_mode():
         with tqdm(total=n, desc="Inference progress", unit="windows", file=sys.stderr) as pbar:
             for i in range(0, n, batch_size):
-                batch = windows[i:i + batch_size]
-                # from_numpy shares memory with the contiguous batch slice (no copy)
-                batch_tensor = torch.from_numpy(batch)
-                clipwise_output = model(batch_tensor)
-                all_probs.append(clipwise_output)
-                pbar.update(len(batch))
+                batch_starts = starts[i:i + batch_size]
+                batch = np.zeros((len(batch_starts), win_size), dtype=np.float32)
+                for row, start in enumerate(batch_starts):
+                    chunk = audio[start:start + win_size]
+                    batch[row, :len(chunk)] = chunk  # a short last window is zero-padded
+                all_probs.append(model(torch.from_numpy(batch)))
+                pbar.update(len(batch_starts))
     return torch.cat(all_probs, dim=0).cpu().numpy()
 
 
-def collect_hits(probs: np.ndarray, start_times: list, target_idx: dict,
-                  threshold: float, win_sec: float):
+def collect_hits(probs: np.ndarray, start_times: list, target_idx: dict, threshold: float):
     hits = []
     for row_idx, row in enumerate(probs):
         t = start_times[row_idx]
@@ -223,7 +207,6 @@ def main():
     parser.add_argument("input", nargs="?", default=None, help="Path to input video or audio file")
     parser.add_argument("--list-classes", nargs="?", const="", default=None,
                         help="List or search available PANNs/AudioSet labels (optional search filter)")
-    parser.add_argument("--output", default=None, help="Optional path to output JSON (default: None, prints to terminal)")
     parser.add_argument("--json-out", default=None, help="Optional path to output JSON (default: None, prints to terminal only)")
     parser.add_argument("--threshold", type=float, default=0.15, help="Confidence threshold (default: 0.15)")
     parser.add_argument("--win-sec", type=float, default=2.0, help="Window size in seconds (default: 2.0)")
@@ -290,9 +273,10 @@ def main():
         print("Loading audio...", file=sys.stderr)
         audio, sr = load_audio_file(wav_path, target_sr=SAMPLE_RATE)
 
-        print("Building windows...", file=sys.stderr)
-        windows, start_times = make_windows(audio, sr, args.win_sec, args.hop_sec)
-        print(f"{len(windows)} windows to process", file=sys.stderr)
+        win_size = int(args.win_sec * sr)
+        starts = window_starts(len(audio), sr, args.win_sec, args.hop_sec)
+        start_times = [start / sr for start in starts]
+        print(f"{len(starts)} windows to process", file=sys.stderr)
 
         print("Loading PANNs model (CPU)...", file=sys.stderr)
         model = AudioTagging(checkpoint_path=None, device='cpu')
@@ -300,7 +284,7 @@ def main():
         inference_model = Cnn14Classifier(model.model).eval()
 
         print("Running inference...", file=sys.stderr)
-        probs = run_batched_inference(inference_model, windows, args.batch_size)
+        probs = run_batched_inference(inference_model, audio, starts, win_size, args.batch_size)
 
         # Show top detected classes across all 527 AudioSet classes in the entire audio
         if args.top_classes > 0:
@@ -311,15 +295,12 @@ def main():
                 print(f"  {i:2d}. {item['class']:<30} max conf: {item['max_confidence']:.2f} (peak at {time_str} / {item['peak_time']:.2f}s)")
             print("-" * 50)
 
-        raw_hits = collect_hits(probs, start_times, target_idx, args.threshold, args.win_sec)
+        raw_hits = collect_hits(probs, start_times, target_idx, args.threshold)
         segments = merge_hits(raw_hits, args.win_sec, args.gap_thresh, args.min_duration)
 
-        json_target = args.json_out or args.output
-        if json_target:
-            with open(json_target, "w") as f:
+        if args.json_out:
+            with open(args.json_out, "w") as f:
                 json.dump(segments, f, indent=2)
-            if args.output and not args.json_out:
-                print(colorize(f"\nSaved {len(segments)} flagged segment(s) to {args.output}", Colors.GREEN), file=sys.stderr)
 
         print("\n" + "=" * 80)
         print(colorize("AUDIO REVIEW INSPECTION REPORT", Colors.BOLD + Colors.HEADER))

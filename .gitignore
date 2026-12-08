@@ -23,29 +23,23 @@ auth.json
 tokens
 linkedin_tokens.json
 
-# NextJS
+# Node
 node_modules
-.next
+
+# Tools
+.ruff_cache/
+site/
 
 # cache / data
-cache
+/cache/
+/youtube_api/cache/
 metadata/recommendations/my_videos.json
 data/studio
 data/x
-metadata/recommendations/my_videos_embeddings.npy
 metadata/recommendations/my_videos_embeddings_video_ids.json
 *.npy
 
-# AI models
-Kokoro-82M
-
-# Temp files
-*.ass
-temp_*
-site/
+# Temp files (scratch clips the editing tools write into the working directory)
+/temp_*
 reddit/example_analysis_output.txt
 .herenow
-
-# Generated reports
-performance_report.html
-review/reports/

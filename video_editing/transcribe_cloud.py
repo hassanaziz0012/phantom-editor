@@ -10,16 +10,14 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import groq
 from groq import Groq
 
-from video_editing.utils import format_srt_time, get_video_info
-from shared.media import extract_audio
+from video_editing.utils import get_video_info
+from shared.media import AUDIO_EXTENSIONS as _SHARED_AUDIO_EXTENSIONS, extract_audio
+from shared.timecodes import format_srt_timestamp as format_srt_time
 
 # Limit for Groq API in bytes (25MB hard limit, using 20MB threshold for safety)
 SAFE_CHUNK_BYTES = 20 * 1024 * 1024
 
-AUDIO_EXTENSIONS = {
-    ".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus",
-    ".wma", ".aiff", ".aif", ".alac", ".pcm"
-}
+AUDIO_EXTENSIONS = _SHARED_AUDIO_EXTENSIONS | {".wma", ".aiff", ".aif", ".alac", ".pcm"}
 
 def is_audio_file(file_path):
     """Determines if the given file path is an audio file."""
@@ -141,7 +139,7 @@ def prepare_audio_chunks(input_path, base_audio, scratch_dir):
                 subprocess.run(split_cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except subprocess.CalledProcessError as e:
                 # If seek fails (e.g., start_time beyond actual audio duration), stop chunking
-                if e.returncode == 234 or "Invalid data found" in str(e):
+                if e.returncode == 234:
                     print(f"Warning: ffmpeg seek failed at {start_time:.1f}s (exit code {e.returncode}). Stopping chunk split.")
                     return audio_chunks
                 raise

@@ -29,7 +29,7 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         --output-file)
-            if [[ -n "$2" ]]; then
+            if [[ $# -ge 2 && -n "$2" ]]; then
                 OUTPUT_FILE="$2"
                 shift 2
             else
@@ -70,23 +70,6 @@ if [[ "$PIPELINE_MODE" = true && -z "$OUTPUT_FILE" ]]; then
     exit 1
 fi
 
-# Check whether a valid PCM WAV already exists at $1 (e.g. pre-extracted in the
-# same pass that produced the trimmed video) and reuse it instead of decoding
-# the intermediate MP4's audio again. Returns 0 when the file can be reused.
-use_existing_raw_wav() {
-    local WAV_FILE="$1"
-    if [ -s "$WAV_FILE" ] && \
-       ffprobe -v error -select_streams a:0 -show_entries stream=codec_name \
-           -of csv=p=0 "$WAV_FILE" 2>/dev/null | grep -q '^pcm'; then
-        echo "Valid raw-audio.wav already exists, skipping extraction: $WAV_FILE"
-        return 0
-    fi
-    # Stale or corrupt leftover from an interrupted earlier run: remove it so
-    # the extraction below starts from a clean slate.
-    [ -f "$WAV_FILE" ] && rm -f "$WAV_FILE"
-    return 1
-}
-
 # Create a uniquely named hidden scratch dir next to the input file (inside that
 # project's folder; never /tmp, /dev/shm or a shared name like "temp"). Only this
 # dir is ever removed. Caller must set up a cleanup trap.
@@ -95,104 +78,70 @@ make_tmp_dir() {
     mktemp -d "$(dirname "$INPUT_FILE")/.process-audio.XXXXXX"
 }
 
+# Processing recipe used everywhere: DeepFilterNet, then ONE loudnorm pass at 48 kHz.
+LOUDNORM="loudnorm=I=-16:TP=-1.5:LRA=11"
+
+# process_video <input> <output> <is_recursive> <is_pipeline_mode>
+#   pipeline mode:   <output> is the processed WAV path (no video remux)
+#   recursive mode:  <output> is the remuxed video path; the WAV is only an intermediate
+#   single manual:   <output> (optional) is the WAV path; the video is <stem>-processed.mp4
 process_video() {
     local INPUT_MP4="$1"
-    local OUTPUT_MP4="$2"
+    local OUTPUT="$2"
     local IS_RECURSIVE="$3"
     local IS_PIPELINE_MODE="$4"
- 
-    if [ "$IS_RECURSIVE" = "true" ]; then
-        local TEMP_DIR
-        TEMP_DIR=$(make_tmp_dir "$INPUT_MP4")
-        
-        local RAW_WAV="$TEMP_DIR/raw-audio.wav"
-        local NOISE_REDUCED_WAV="$TEMP_DIR/noise-reduced.wav"
-        local NORMALIZED_WAV="$TEMP_DIR/normalized.wav"
-        local PROCESSED_WAV="$TEMP_DIR/processed-audio.wav"
-        
-        echo "--- Step 1: Creating temp directory ---"
-        # Created by make_tmp_dir (hidden unique dir next to the input file)
-        
-        # Guarantee cleanup on success or error: the calling subshell's
-        # 'set -e' would otherwise exit before the explicit 'rm -rf' below
-        # if any processing step fails.
-        trap "rm -rf $(printf '%q' "$TEMP_DIR")" EXIT
-        
-        echo "--- Step 2: Extracting RAW audio ---"
-        use_existing_raw_wav "$RAW_WAV" || "$SCRIPT_DIR/extract_wav_from_mp4.sh" "$INPUT_MP4" --output-file "$RAW_WAV"
-        
-        echo "--- Step 3: Applying noise reduction (DeepFilterNet) ---"
-        "$SCRIPT_DIR/noise_reduction.sh" "$RAW_WAV" --output-file "$NOISE_REDUCED_WAV"
-        
-        echo "--- Step 4: Applying normalization ---"
-        ffmpeg -y -i "$NOISE_REDUCED_WAV" \
-            -af "loudnorm=I=-16:TP=-1.5:LRA=11" -c:a pcm_s24le -ar 48000 "$PROCESSED_WAV" \
-            -hide_banner -loglevel warning
-        
-        if [ "$IS_PIPELINE_MODE" = "true" ]; then
-            # Pipeline mode: copy processed audio to output location (OUTPUT_MP4 is actually the audio output path)
-            cp "$PROCESSED_WAV" "$OUTPUT_MP4"
-            echo "Pipeline mode: Processed audio saved to $OUTPUT_MP4"
-        else
-            echo "--- Step 5: Remuxing normalized audio into video ---"
-            ffmpeg -y -i "$INPUT_MP4" -i "$PROCESSED_WAV" \
-                -c:v copy -map 0:v:0 -map 1:a:0 \
-                -c:a aac -b:a 384k -ac 2 "$OUTPUT_MP4" \
-                -hide_banner -loglevel warning
-        fi
-        
-        rm -rf "$TEMP_DIR"
+
+    local FILE_DIR STEM TEMP_DIR
+    FILE_DIR="$(dirname "$INPUT_MP4")"
+    STEM="$(basename "$INPUT_MP4")"
+    STEM="${STEM%.*}"
+
+    echo "--- Step 1: Creating temp directory ---"
+    TEMP_DIR=$(make_tmp_dir "$INPUT_MP4")
+    # Guarantee cleanup on success or error (the caller runs with 'set -e').
+    trap "rm -rf $(printf '%q' "$TEMP_DIR")" EXIT
+
+    local RAW_WAV="$TEMP_DIR/raw-audio.wav"
+    local NOISE_REDUCED_WAV="$TEMP_DIR/noise-reduced.wav"
+    local PROCESSED_WAV FINAL_MP4=""
+    if [ "$IS_PIPELINE_MODE" = "true" ]; then
+        PROCESSED_WAV="$OUTPUT"
+    elif [ "$IS_RECURSIVE" = "true" ]; then
+        PROCESSED_WAV="$TEMP_DIR/processed-audio.wav"
+        FINAL_MP4="$OUTPUT"
     else
-        # Single-file mode
-        local FILE_DIR
-        FILE_DIR="$(dirname "$INPUT_MP4")"
-        
-        echo "Target Directory: $FILE_DIR"
-        
-        local TEMP_DIR
-        TEMP_DIR=$(make_tmp_dir "$INPUT_MP4")
-        local RAW_WAV="$TEMP_DIR/raw-audio.wav"
-        local NOISE_REDUCED_WAV="$TEMP_DIR/noise-reduced.wav"
-        local PROCESSED_WAV="${OUTPUT_MP4:-$FILE_DIR/processed-audio.wav}"
-        local FINAL_MP4="$FILE_DIR/after-audio-processing.mp4"
-        
-        echo "--- Step 1: Creating temp directory ---"
-        # Guarantee cleanup if any processing step fails later (set -e would
-        # otherwise exit before the 'rm -rf' at the end of this branch).
-        trap "rm -rf $(printf '%q' "$TEMP_DIR")" EXIT
-        
-        echo "--- Step 2: Extracting RAW audio ---"
-        use_existing_raw_wav "$RAW_WAV" || "$SCRIPT_DIR/extract_wav_from_mp4.sh" "$INPUT_MP4" --output-file "$RAW_WAV"
-        
-        echo "--- Step 3: Applying noise reduction (DeepFilterNet) ---"
-        "$SCRIPT_DIR/noise_reduction.sh" "$RAW_WAV" --output-file "$NOISE_REDUCED_WAV"
-        
-        if [ "$IS_PIPELINE_MODE" = "true" ]; then
-            echo "--- Step 4: Applying normalization, exporting processed audio (no video remux) ---"
-            ffmpeg -y -i "$NOISE_REDUCED_WAV" \
-                -af "loudnorm=I=-16:TP=-1.5:LRA=11" -c:a pcm_s24le -ar 48000 "$PROCESSED_WAV" \
-                -hide_banner -loglevel warning
-        else
-            echo "--- Step 4: Applying normalization, exporting processed audio & remuxing video ---"
-            ffmpeg -y -i "$INPUT_MP4" -i "$NOISE_REDUCED_WAV" \
-                -c:v copy -map 0:v:0 -map 1:a:0 \
-                -af "loudnorm=I=-16:TP=-1.5:LRA=11" -c:a aac -b:a 384k -ac 2 "$FINAL_MP4" \
-                -map 1:a:0 -af "loudnorm=I=-16:TP=-1.5:LRA=11" -c:a pcm_s24le -ar 48000 "$PROCESSED_WAV" \
-                -hide_banner -loglevel warning
-        fi
-        
-        # Clean up temp directory
-        rm -rf "$TEMP_DIR"
-        
-        if [ "$IS_PIPELINE_MODE" = "true" ]; then
-            echo "Audio processing pipeline complete (pipeline mode)!"
-            echo "Final processed audio is located at: $PROCESSED_WAV"
-        else
+        PROCESSED_WAV="${OUTPUT:-$FILE_DIR/$STEM-processed.wav}"
+        FINAL_MP4="$FILE_DIR/$STEM-processed.mp4"
+    fi
+
+    echo "--- Step 2: Extracting RAW audio ---"
+    "$SCRIPT_DIR/extract_wav_from_mp4.sh" "$INPUT_MP4" --output-file "$RAW_WAV"
+
+    echo "--- Step 3: Applying noise reduction (DeepFilterNet) ---"
+    "$SCRIPT_DIR/noise_reduction.sh" "$RAW_WAV" --output-file "$NOISE_REDUCED_WAV"
+
+    echo "--- Step 4: Applying normalization ---"
+    ffmpeg -y -i "$NOISE_REDUCED_WAV" \
+        -af "$LOUDNORM" -c:a pcm_s24le -ar 48000 "$PROCESSED_WAV" \
+        -hide_banner -loglevel warning
+
+    if [ "$IS_PIPELINE_MODE" = "true" ]; then
+        echo "Audio processing pipeline complete (pipeline mode)!"
+        echo "Final processed audio is located at: $PROCESSED_WAV"
+    else
+        echo "--- Step 5: Remuxing normalized audio into video ---"
+        ffmpeg -y -i "$INPUT_MP4" -i "$PROCESSED_WAV" \
+            -c:v copy -map 0:v:0 -map 1:a:0 \
+            -c:a aac -b:a 384k -ar 48000 -ac 2 "$FINAL_MP4" \
+            -hide_banner -loglevel warning
+        if [ "$IS_RECURSIVE" != "true" ]; then
             echo "Audio processing pipeline complete!"
             echo "Final processed audio is located at: $PROCESSED_WAV"
             echo "Final combined video is located at: $FINAL_MP4"
         fi
     fi
+
+    rm -rf "$TEMP_DIR"
 }
 
 if [ "$RECURSIVE" = true ]; then
@@ -220,7 +169,7 @@ if [ "$RECURSIVE" = true ]; then
         -iname "*.webm" -o \
         -iname "*.wmv" -o \
         -iname "*.m4v" \
-    \) ! -iname "*after-audio-processing*" | sort)
+    \) ! -iname "*after-audio-processing*" ! -iname "*-processed*" | sort)
 
     if [ ${#VIDEO_FILES[@]} -eq 0 ]; then
         echo "No video files found in directory: $INPUT_PATH"
@@ -243,6 +192,8 @@ if [ "$RECURSIVE" = true ]; then
         # Pipeline mode writes only the processed WAV, so name it .wav
         if [ "$PIPELINE_MODE" = true ]; then
             OUTPUT_FILE="${OUTPUT_FILE%.*}.wav"
+        else
+            OUTPUT_FILE="${OUTPUT_FILE%.*}.mp4"
         fi
         mkdir -p "$(dirname "$OUTPUT_FILE")"
 

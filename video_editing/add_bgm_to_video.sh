@@ -116,10 +116,23 @@ process_video() {
     local TEMP_PROGRESS_FILE
     TEMP_PROGRESS_FILE=$(mktemp)
 
-    # Mix the video's original audio with BGM
-    ffmpeg -loglevel error -threads 0 -i "$VIDEO_FILE" -stream_loop -1 -i "$BGM_FILE" \
-        -filter_complex "[1:a]volume=${VOLUME}/100[music];[0:a][music]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95" \
-        -c:v copy -c:a aac -b:a 256k \
+    # Mix the video's original audio with BGM (clips with no audio get the BGM alone)
+    local FILTER
+    if [ -n "$(ffprobe -v error -select_streams a:0 -show_entries stream=index -of csv=p=0 "$VIDEO_FILE")" ]; then
+        FILTER="[1:a]volume=${VOLUME}/100[music];[0:a][music]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[mix]"
+    else
+        echo "No audio track in the video; using the BGM alone."
+        FILTER="[1:a]volume=${VOLUME}/100,alimiter=limit=0.95[mix]"
+    fi
+    # Copy the video when MP4 can hold the codec; otherwise (vp8/vp9 .webm, wmv, ...) re-encode it
+    local VCODEC_ARGS=(-c:v copy)
+    case "$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 "$VIDEO_FILE")" in
+        h264|hevc|av1|mpeg4) ;;
+        *) VCODEC_ARGS=(-c:v libx264 -crf 18 -preset fast -pix_fmt yuv420p) ;;
+    esac
+    ffmpeg -y -loglevel error -threads 0 -i "$VIDEO_FILE" -stream_loop -1 -i "$BGM_FILE" \
+        -filter_complex "$FILTER" -map 0:v:0 -map "[mix]" \
+        "${VCODEC_ARGS[@]}" -c:a aac -b:a 256k \
         -shortest "$OUTPUT_FILE" -progress "$TEMP_PROGRESS_FILE" &
 
     local FFMPEG_PID=$!
@@ -158,6 +171,7 @@ process_video() {
         return 0
     else
         echo -e "\nError occurred during ffmpeg processing."
+        rm -f "$OUTPUT_FILE"
         return 1
     fi
 }
@@ -201,7 +215,8 @@ if [ -d "$INPUT_PATH" ]; then
         
         ABS_VIDEO_FILE=$(realpath "$VIDEO_FILE")
         REL_PATH=$(realpath --relative-to="$ABS_INPUT_PATH" "$ABS_VIDEO_FILE")
-        OUTPUT_FILE="$OUTPUT_DIR/$REL_PATH"
+        # The audio is re-encoded to AAC, so always write an .mp4 (.webm/.avi can't hold it)
+        OUTPUT_FILE="$OUTPUT_DIR/${REL_PATH%.*}.mp4"
         mkdir -p "$(dirname "$OUTPUT_FILE")"
 
         if process_video "$VIDEO_FILE" "$OUTPUT_FILE"; then

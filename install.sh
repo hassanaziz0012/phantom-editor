@@ -17,6 +17,17 @@ fi
 # Ensure target directory exists
 mkdir -p "$HOME/.local/bin"
 
+# uv is required (it runs everything); the other tools are used by specific commands
+if ! command -v uv >/dev/null 2>&1; then
+    echo "Error: 'uv' is not installed. See https://docs.astral.sh/uv/getting-started/installation/"
+    exit 1
+fi
+for tool in ffmpeg ffprobe deep-filter node rg; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+        echo "Warning: '$tool' was not found on PATH. Some phantom commands need it."
+    fi
+done
+
 # Make sure the source script is executable
 chmod +x "$PHANTOM_SRC"
 
@@ -24,5 +35,8 @@ chmod +x "$PHANTOM_SRC"
 # script take effect without reinstalling.
 echo "Linking $PHANTOM_DEST to $PHANTOM_SRC..."
 ln -sfn "$PHANTOM_SRC" "$PHANTOM_DEST"
+
+echo "Installing Python dependencies (uv sync)..."
+(cd "$SCRIPT_DIR" && unset VIRTUAL_ENV && uv sync)
 
 echo "Successfully installed phantom CLI at $PHANTOM_DEST!"

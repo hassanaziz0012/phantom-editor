@@ -6,7 +6,7 @@ print_usage() {
     echo "Usage: $0 <input_file.wav> [--output-file <output_file.wav>]"
     echo ""
     echo "Options:"
-    echo "  --output-file    Specify the output filename. Default: <input_filename>_filtered.wav"
+    echo "  --output-file    Specify the output filename. Default: <input_filename>_filtered.wav next to the input"
     echo "  -h, --help       Print this help message"
 }
 
@@ -16,6 +16,10 @@ OUTPUT_FILE=""
 while [[ $# -gt 0 ]]; do
     case $1 in
         --output-file|-o)
+            if [[ $# -lt 2 ]]; then
+                echo "Error: $1 requires a path argument."
+                exit 1
+            fi
             OUTPUT_FILE="$2"
             shift 2
             ;;
@@ -52,12 +56,16 @@ if [[ ! -f "$INPUT_FILE" ]]; then
     exit 1
 fi
 
-# Set default output filename if not provided
+# The chunking below works in samples and writes PCM WAV, so only WAV input is correct.
+if [[ "${INPUT_FILE##*.}" != [Ww][Aa][Vv] ]]; then
+    echo "Error: input must be a .wav file (got '$INPUT_FILE'). Extract it first with extract_wav_from_mp4.sh."
+    exit 1
+fi
+
+# Default output goes next to the input file, not into the current folder
 if [[ -z "$OUTPUT_FILE" ]]; then
-    BASENAME=$(basename "$INPUT_FILE")
-    NAME="${BASENAME%.*}"
-    EXT="${BASENAME##*.}"
-    OUTPUT_FILE="${NAME}_filtered.${EXT}"
+    NAME="$(basename "${INPUT_FILE%.*}")"
+    OUTPUT_FILE="$(dirname "$INPUT_FILE")/${NAME}_filtered.wav"
 fi
 
 # Create a temporary directory for deep-filter processing.

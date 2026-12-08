@@ -18,49 +18,30 @@ def compute_aspect_ratio(width: int, height: int) -> str:
     return f"{width // gcd}:{height // gcd}"
 
 def probe_video_stream(video_path: str) -> dict:
-    """Uses ffprobe to gather resolution, aspect ratio, frame rate, and duration."""
+    """Uses one ffprobe call to gather resolution, aspect ratio, frame rate, and duration."""
     cmd = [
         'ffprobe', '-v', 'error',
         '-select_streams', 'v:0',
-        '-show_entries', 'stream=width,height,display_aspect_ratio,sample_aspect_ratio,r_frame_rate,duration',
-        '-of', 'json',
-        video_path
-    ]
-    meta_fallback = {}
-    try:
-        result = subprocess.run(cmd, capture_output=True, text=True, check=True)
-        data = json.loads(result.stdout)
-        if 'streams' in data and len(data['streams']) > 0:
-            stream = data['streams'][0]
-            # Ensure duration is converted to float if present
-            try:
-                stream['duration'] = float(stream['duration'])
-            except (KeyError, ValueError):
-                # MKV/WebM carry no stream-level duration; use the format-level one below
-                stream.pop('duration', None)
-                meta_fallback = stream
-            else:
-                return stream
-    except (subprocess.CalledProcessError, ValueError):
-        # Fall back to the format-level duration below
-        pass
-
-    # Try format-level duration if stream duration wasn't found
-    cmd = [
-        'ffprobe', '-v', 'error',
-        '-show_entries', 'format=duration',
+        '-show_entries', 'stream=width,height,display_aspect_ratio,sample_aspect_ratio,r_frame_rate,duration:format=duration',
         '-of', 'json',
         video_path
     ]
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, check=True)
         data = json.loads(result.stdout)
-        if 'format' in data and 'duration' in data['format']:
-            return {**meta_fallback, 'duration': float(data['format']['duration'])}
     except (subprocess.CalledProcessError, ValueError):
-        pass
+        return {}
 
-    return meta_fallback
+    streams = data.get('streams') or [{}]
+    meta = dict(streams[0])
+    # MKV/WebM carry no stream-level duration; fall back to the container's
+    for raw in (meta.pop('duration', None), (data.get('format') or {}).get('duration')):
+        try:
+            meta['duration'] = float(raw)
+            break
+        except (TypeError, ValueError):
+            continue
+    return meta
 
 def run_inspection(video_path: str, args) -> tuple:
     """Runs ffmpeg blackdetect and freezedetect filters and parses outputs in real time."""
@@ -78,6 +59,7 @@ def run_inspection(video_path: str, args) -> tuple:
         'ffmpeg', '-y',
         '-threads', '0',
         '-i', video_path,
+        '-an',
         '-vf', vf_chain,
         '-f', 'null', '-'
     ]

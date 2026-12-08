@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import numpy as np
 
+from shared.media import is_video_file
 from video_editing.utils import get_video_info
 
 
@@ -176,7 +177,7 @@ def cut_video_with_ffmpeg(input_video, output_video, intervals, fps=30):
 
 def process_video(video_path, output_path, padding, min_silence, threshold):
     print(f"\nDecoding audio from {video_path}...")
-    print(f"Running voice activity detection on decoded audio...")
+    print("Running voice activity detection on decoded audio...")
     intervals = get_speech_intervals(video_path, padding=padding, min_silence=min_silence, threshold=threshold)
 
     print(f"Detected {len(intervals)} speech intervals.")
@@ -221,8 +222,6 @@ if __name__ == "__main__":
 
     args = parser.parse_args()
 
-    VIDEO_EXTENSIONS = ('.mp4', '.mkv', '.avi', '.mov', '.webm', '.flv', '.wmv')
-
     if args.recursive:
         if not os.path.isdir(args.video_path):
             print(f"Error: Specify a valid directory path when using --recursive. '{args.video_path}' is not a directory.", file=sys.stderr)
@@ -239,7 +238,7 @@ if __name__ == "__main__":
         videos_to_process = []
         for root, dirs, files in os.walk(args.video_path):
             for file in files:
-                if file.lower().endswith(VIDEO_EXTENSIONS):
+                if is_video_file(file):
                     videos_to_process.append(os.path.join(root, file))
 
         if not videos_to_process:
