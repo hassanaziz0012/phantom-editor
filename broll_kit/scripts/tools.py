@@ -9,7 +9,7 @@
                                              collect all of a storyboard's anchors in one call)
   python3 scripts/tools.py share             face vs B-roll seconds and % (needs a build: reads scene-list.txt)
   python3 scripts/tools.py snaptimes [BACK]  comma list: each B-roll scene's end - BACK (default 0.6 s), for
-                                             `npx hyperframes snapshot --at ...` (every element should be on screen)
+                                             `hyperframes snapshot --at ...` (every element should be on screen)
   python3 scripts/tools.py check             run `hyperframes check` and print only errors/warnings, one line each
                                              (in a Short's broll/: anchors, build, share, layout, snap in one go;
                                              stops at the first stage with problems; --no-snap skips the snap)
@@ -39,6 +39,11 @@
 """
 import json, os, re, subprocess, sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from plumbing.anchors import read_words  # noqa: E402
+from plumbing.core import probe_length  # noqa: E402
+from plumbing.layout_codes import HARD  # noqa: E402
+
 # the broll folder; BROLL=<project>/broll lets $KIT/scripts/tools.py run before setup.sh has copied the scripts
 ROOT = os.path.abspath(os.environ.get('BROLL') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 # hyperframes check findings that are expected in this kit (verified), so `check` doesn't print them:
@@ -57,11 +62,7 @@ def words():
         time.sleep(1)
     else:
         sys.exit('no %s after 90 s: run setup.sh first' % f)
-    out = []
-    for line in open(f):
-        a, b, w = line.rstrip('\n').split(' ', 2)
-        out.append((float(a), w))
-    return out
+    return [(a, w) for a, _, w in read_words(f)]
 
 
 def scene_rows():
@@ -121,8 +122,7 @@ def switchsheet(args):
     out = opt('--out', os.path.join(ROOT, 'research', 'switch-sheet.jpg'))
     if not os.path.exists(video):
         sys.exit('no %s: compose the Short first (phantom shorts make <project> --only <id>)' % video)
-    dur = float(subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', video],
-                               capture_output=True, text=True, check=True).stdout)
+    dur = probe_length(video)
     kind = lambda r: 'face' if r[2] == 'FACE' else (r[3] if len(r) > 3 else 'stacked')
     rows = [l.split() for l in open(os.path.join(ROOT, 'scene-list.txt')) if l.strip()]
     shots, prev = [], None
@@ -146,10 +146,6 @@ def switchsheet(args):
     finally:
         shutil.rmtree(tmp)
     print('%s  %d frames (pairs: just before / just after each %s)' % (out, len(shots), 'cut' if every else 'layout switch'))
-
-
-LAYOUT_HARD = ('off_canvas', 'text_overlap', 'line_on_text', 'label_spills', 'never_shown', 'under_face',
-               'under_captions', 'under_ui')   # = plumbing/layout.py HARD
 
 
 def check_all(args):
@@ -178,7 +174,7 @@ def check_all(args):
     share = lines[-1]
     rc, out = run(py, os.path.join(here, 'plumbing/layout.py'))
     lines = out.splitlines()
-    hard = [l for l in lines if re.search(r'\b(%s)\b' % '|'.join(LAYOUT_HARD), l)]
+    hard = [l for l in lines if re.search(r'\b(%s)\b' % '|'.join(HARD), l)]
     if rc or hard:
         return fail('layout', '\n'.join(hard or lines))
     print(built.splitlines()[-1] if built else 'build ok')
@@ -255,7 +251,7 @@ def main(argv):
     elif cmd == 'check' and os.path.exists(os.path.join(ROOT, 'research/short.json')):   # a Short's build
         sys.exit(check_all(argv[1:]))
     elif cmd in ('hfcheck', 'check'):
-        r = subprocess.run(['npx', 'hyperframes', 'check', '--json'], cwd=ROOT, capture_output=True, text=True)
+        r = subprocess.run([os.path.join(ROOT, 'scripts/node/node_modules/.bin/hyperframes'), 'check', '--json'], cwd=ROOT, capture_output=True, text=True)
         d = json.loads(r.stdout)
         shown, hidden = [], set()
         for k, v in d.items():
@@ -344,7 +340,8 @@ def main(argv):
         switchsheet(argv[1:])
     elif cmd == 'compare':
         import tempfile
-        log = tempfile.mktemp(suffix='.ssim')
+        fd, log = tempfile.mkstemp(suffix='.ssim')
+        os.close(fd)
         subprocess.run(['ffmpeg', '-nostats', '-v', 'error', '-i', argv[1], '-i', argv[2], '-lavfi',
                         '[0:v]scale=320:180[a];[1:v]scale=320:180[b];[a][b]ssim=stats_file=%s' % log, '-f', 'null', '-'],
                        check=True)

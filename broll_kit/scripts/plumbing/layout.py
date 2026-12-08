@@ -37,13 +37,11 @@ from playwright.async_api import async_playwright
 ROOT = os.getcwd()
 sys.path.insert(0, os.path.join(ROOT, 'scripts'))
 from sketch import PIP_CLEAR  # noqa: E402
+from plumbing.layout_codes import HARD  # noqa: E402
 W, H = 1920, 1080
 SAFE = (96, 54, 1824, 1026)
 MIN_TEXT = 28
-HARD = ('off_canvas', 'text_overlap', 'line_on_text', 'label_spills', 'never_shown', 'under_face', 'under_captions',
-        'under_ui')
 MOVING = 40   # px between two samples (0.5 s apart): faster than any drift or push, slower than a fall
-STROKES = ('arrow', 'line', 'curve', 'poly')   # data-k of strokes that must not run through text
 FACE_BOX = [PIP_CLEAR[0], PIP_CLEAR[1], W, H]   # where the face square sits, plus its gap
 CANVAS = None   # research/canvas.json (Shorts), loaded by scenes()
 
@@ -261,7 +259,7 @@ def analyse(samples, dur, face=False, geo=None):
     # above, a slam): its geometry is judged where it comes to rest, not mid-flight
     nxt = [{(it['kind'], it['id']): it['box'] for it in items} for _, items in samples[1:]] + [{}]
     for (t, items), after in zip(samples, nxt):
-        moving = lambda it: (it['kind'], it['id']) in after and max(
+        moving = lambda it, after=after: (it['kind'], it['id']) in after and max(
             abs(a - b) for a, b in zip(it['box'], after[(it['kind'], it['id'])])) > MOVING
         vis = [it for it in items if it['shown'] > 0.85 and not moving(it)] if t <= dur - 0.55 else []
         for it in items:

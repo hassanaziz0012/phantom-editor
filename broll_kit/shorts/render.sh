@@ -7,10 +7,11 @@
 set -euo pipefail
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 B="$(cd "$1" && pwd)"; cd "$B"
+source "$KIT/lib.sh"
 python3 scripts/build.py | tail -1
-npx hyperframes render -c render.html -o renders/broll.mp4 --quality delivery --crf 14 --quiet \
-    -w "${RENDER_WORKERS:-auto}" > research/render.log 2>&1 \
-  || { echo "RENDER FAILED, see research/render.log"; rg -i "error|fail" research/render.log | tail -5; exit 1; }
+python3 -c "import json,sys; sys.exit(0 if any(k != 'face' for _, _, k in json.load(open('research/render-plan.json'))['beats']) else 1)" \
+  || { echo "no B-roll beats in research/render-plan.json: nothing to render (an all-face Short needs no B-roll)"; exit 0; }
+hf_render render.html renders/broll.mp4 14
 python3 "$KIT/shorts/fx.py"
 D=$(ffprobe -v error -show_entries format=duration -of csv=p=0 renders/broll.mp4)
 echo "broll.mp4: $D s (plan $(python3 -c "import json;print(json.load(open('research/render-plan.json'))['total'])") s)"
@@ -30,8 +31,7 @@ for a, z, kind in p['beats']:
     i += 1
 print('sheet frames', i)
 PY
-N=$(ls research/fin | wc -l); C=$(( N < 6 ? N : 6 )); R=$(( (N + C - 1) / C ))
-ffmpeg -v error -y -pattern_type glob -i 'research/fin/*.png' -vf "tile=${C}x${R}" -frames:v 1 research/final-sheet.jpg
+contact_sheet research/fin 6 research/final-sheet.jpg
 echo "sheet: $B/research/final-sheet.jpg"
 CLIP=$(python3 -c "import json; print(json.load(open('../meta.json')).get('id') or '')" 2>/dev/null || true)
 echo "next: phantom shorts make \"$(cd ../../.. && pwd)\" --only ${CLIP:-$(basename "$(dirname "$B")" | cut -d- -f1)}"

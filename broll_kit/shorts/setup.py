@@ -14,9 +14,18 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 
 KIT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BGM_LIB = os.path.expanduser('~/Videos/Asset Library/BGM/Hello World.mp3')
+REPO = os.path.dirname(KIT)
+sys.path[:0] = [REPO, os.path.join(KIT, 'scripts')]   # this runs from the repo: shared/ and shorts/ are importable
+from plumbing import bgm as bgm_lib  # noqa: E402  (the kit's own BGM lookup: $BGM_DIR aware)
+from plumbing.anchors import read_words  # noqa: E402
+from shared.media import probe_duration  # noqa: E402
+from shorts import plan as plans  # noqa: E402
+
+HF = os.path.join(KIT, 'node/node_modules/.bin/hyperframes')   # the version pinned in node/package.json
 FPS = 30
 
 
@@ -24,26 +33,16 @@ def sh(cmd, **kw):
     subprocess.run(cmd, check=True, **kw)
 
 
-def probe(p):
-    return float(subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', p],
-                                capture_output=True, text=True, check=True).stdout.strip())
-
-
 def load_words(project, parent):
     """Source-time words: the long-form build's words.txt, else converted from trimmed-1word.srt."""
     src = os.path.join(parent, 'research', 'words.txt')
-    if not os.path.exists(src):
-        src = os.path.join('/tmp', 'shorts-words-%d.txt' % os.getpid())
+    if os.path.exists(src):
+        return read_words(src)
+    with tempfile.TemporaryDirectory(prefix='shorts-words-') as tmp:   # private dir, removed also when the convert fails
+        src = os.path.join(tmp, 'words.txt')
         sh([sys.executable, os.path.join(KIT, 'scripts/plumbing/srt_to_words.py'),
             os.path.join(project, 'trimmed-1word.srt'), src], stdout=subprocess.DEVNULL)
-    out = []
-    for line in open(src):
-        if line.strip():
-            a, b, w = line.rstrip('\n').split(' ', 2)
-            out.append((float(a), float(b), w))
-    if src.startswith('/tmp/shorts-words-'):
-        os.remove(src)
-    return out
+        return read_words(src)
 
 
 def _word_run(words, first_last):
@@ -158,7 +157,14 @@ def write_brief(project, B, meta, words, total, rows):
     open(os.path.join(B, 'research/brief.md'), 'w').write('\n'.join(out))
 
 
+def ensure_node():
+    """The pinned HyperFrames (node/package.json + lockfile) installed in the kit."""
+    if not os.path.exists(HF):
+        sh(['npm', 'ci', '--no-audit', '--no-fund'], cwd=os.path.join(KIT, 'node'), stdout=subprocess.DEVNULL)
+
+
 def setup(project, clip_dir):
+    ensure_node()
     meta = json.load(open(os.path.join(clip_dir, 'meta.json')))
     segments = meta['segments']
     parent = os.path.join(project, 'broll')
@@ -172,11 +178,11 @@ def setup(project, clip_dir):
             tmp = os.path.join(clip_dir, '.broll-init')
             shutil.rmtree(tmp, ignore_errors=True)
             os.makedirs(tmp)
-            sh(['npx', '--yes', 'hyperframes', 'init', 'broll', '--example', 'blank'], cwd=tmp, stdout=subprocess.DEVNULL)
+            sh([HF, 'init', 'broll', '--example', 'blank'], cwd=tmp, stdout=subprocess.DEVNULL)
             shutil.copytree(os.path.join(tmp, 'broll'), B, dirs_exist_ok=True)
             shutil.rmtree(tmp)
         else:
-            sh(['npx', '--yes', 'hyperframes', 'init', 'broll', '--example', 'blank'], cwd=clip_dir, stdout=subprocess.DEVNULL)
+            sh([HF, 'init', 'broll', '--example', 'blank'], cwd=clip_dir, stdout=subprocess.DEVNULL)
     for d in ('scripts', 'research', 'renders', 'assets/audio', 'assets/sfx', 'assets/img', 'assets/fonts',
               'assets/video', 'assets/logos'):
         os.makedirs(os.path.join(B, d), exist_ok=True)
@@ -192,8 +198,6 @@ def setup(project, clip_dir):
     shutil.copy(os.path.join(KIT, 'shorts/punch.py'), sc)
     if not os.path.exists(os.path.join(sc, 'scenes.py')):
         shutil.copy(os.path.join(KIT, 'shorts/scenes.py'), os.path.join(sc, 'scenes.py'))
-    if not os.path.isdir(os.path.join(KIT, 'node/node_modules')):
-        sh(['npm', 'i', '--no-audit', '--no-fund'], cwd=os.path.join(KIT, 'node'), stdout=subprocess.DEVNULL)
     link = os.path.join(sc, 'node')
     if os.path.islink(link):
         os.remove(link)
@@ -233,9 +237,10 @@ def setup(project, clip_dir):
             except OSError:
                 shutil.copy(s, dst)
     peaks = os.path.join(B, 'research/sfx-peaks.json')
-    if not os.path.exists(peaks):
-        sh([sys.executable, 'scripts/plumbing/sfx_peaks.py', 'assets/sfx', 'research/sfx-peaks.json'], cwd=B,
-           stdout=subprocess.DEVNULL)
+    if not os.path.exists(peaks):   # the kit ships its sounds measured; only a sound added to this Short is measured
+        shutil.copy(os.path.join(KIT, 'assets/sfx/sfx-peaks.json'), peaks)
+    sh([sys.executable, 'scripts/plumbing/sfx_peaks.py', 'assets/sfx', 'research/sfx-peaks.json'], cwd=B,
+       stdout=subprocess.DEVNULL)
 
     # voice (previews only; make.py cuts the real audio) and BGM, both Short length
     voice = os.path.join(B, 'assets/audio/voice.m4a')
@@ -249,11 +254,11 @@ def setup(project, clip_dir):
         src = os.path.join(parent, 'assets/audio/bgm.m4a')
         start = 0.0
         if os.path.exists(src):   # the long video's BGM at this Short's first source second (already -16 LUFS)
-            start = max(0.0, min(segments[0][0], probe(src) - total - 1))
+            start = max(0.0, min(segments[0][0], probe_duration(src) - total - 1))
             pre = ['-ss', '%.2f' % start, '-i', src]
             norm = ''
         else:
-            pre = ['-stream_loop', '-1', '-i', BGM_LIB]
+            pre = ['-stream_loop', '-1', '-i', bgm_lib.resolve()]
             norm = ',loudnorm=I=-16:TP=-1.5'
         sh(['ffmpeg', '-v', 'error', '-y'] + pre + ['-t', '%.3f' % (total + 0.5), '-af',
             'afade=t=in:d=0.4,afade=t=out:st=%.3f:d=1.2%s' % (max(0.0, total - 1.2), norm), '-c:a', 'aac', '-b:a', '160k', bgm])
@@ -282,24 +287,20 @@ def setup(project, clip_dir):
 
 
 def clip_folder(project, which):
-    """Folder name of a Short given by ID (b45_48h46) or rank (3), through shorts/plan.json."""
+    """Folder name of a Short given by ID (b45_48h46) or rank (3), through shorts/plan.json (shorts.plan)."""
     shorts = os.path.join(project, 'shorts')
-    plan_file = os.path.join(shorts, 'plan.json')
-    plan = json.load(open(plan_file)) if os.path.exists(plan_file) else {}
-    clips = plan.get('clips', []) + plan.get('dropped', [])
+    plan = plans.load_plan(Path(project)) or {}
     if which.isdigit():
         n = int(which)
-        clip = plan['clips'][n - 1] if 1 <= n <= len(plan.get('clips', [])) else {}
+        clips = plan.get('clips', [])
+        clip = clips[n - 1] if 1 <= n <= len(clips) else {}
         legacy = [d for d in os.listdir(shorts) if d.startswith('%02d-' % n)]   # before clip IDs
     else:
-        clip = next((c for c in clips if c.get('id') == which), {'id': which})
+        clip = next((c for _, c in plans.all_clips(plan) if c.get('id') == which), {'id': which})
         legacy = []
-    if clip.get('dir'):
-        return clip['dir']
-    if clip.get('id'):
-        found = sorted(d for d in os.listdir(shorts) if d.startswith(clip['id'] + '-'))
-        if found:
-            return found[0]
+    folder = plans.find_clip_dir(Path(project), clip) if clip else None
+    if folder:
+        return folder.name
     return legacy[0] if len(legacy) == 1 else None
 
 

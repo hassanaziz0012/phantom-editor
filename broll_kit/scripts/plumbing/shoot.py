@@ -89,12 +89,6 @@ async def open_page(ctx, url):
     return p
 
 
-async def browser_context(pw):
-    b = await pw.chromium.launch()
-    ctx = await b.new_context(viewport={'width': VW, 'height': VH}, device_scale_factor=SCALE, locale='en-US', user_agent=UA)
-    return b, ctx
-
-
 def loc(p, sel):
     """'css=.foo' -> CSS selector; anything else -> first element containing that text."""
     return (p.locator(sel[4:]) if sel.startswith('css=') else p.get_by_text(sel, exact=False)).first
@@ -275,6 +269,8 @@ async def shoot_one(b, out, n, t):
 
 
 async def main(out, tg):
+    """Returns the number of targets that failed."""
+    failed = 0
     os.makedirs(out, exist_ok=True)
     async with async_playwright() as pw:
         b = await pw.chromium.launch()
@@ -282,8 +278,10 @@ async def main(out, tg):
             try:
                 await shoot_one(b, out, n, t)
             except Exception as e:
+                failed += 1
                 print('fail', n, str(e).split('\n')[0][:150])
         await b.close()
+    return failed
 
 
 if __name__ == '__main__':
@@ -291,4 +289,6 @@ if __name__ == '__main__':
     sys.argv = [a for a in sys.argv if a != '--boxes-only']
     if len(sys.argv) < 3:
         sys.exit(__doc__)
-    asyncio.run(main(sys.argv[1], targets(sys.argv[2:])))
+    n_failed = asyncio.run(main(sys.argv[1], targets(sys.argv[2:])))
+    if n_failed:
+        sys.exit('%d screenshot(s) failed' % n_failed)

@@ -29,6 +29,13 @@ EASE = """async ([to, ms]) => { const y0 = scrollY, d = to - y0, t0 = performanc
 
 async def main(out, url, steps, vw, vh, fps):
     tmp = tempfile.mkdtemp(prefix='rec-')
+    try:
+        await record(tmp, out, url, steps, vw, vh, fps)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)   # the frames, also when a step or ffmpeg failed
+
+
+async def record(tmp, out, url, steps, vw, vh, fps):
     frames = []
     async with async_playwright() as pw:
         b = await pw.chromium.launch()
@@ -84,6 +91,8 @@ async def main(out, url, steps, vw, vh, fps):
         await cdp.send('Page.stopScreencast')
         await b.close()
     # constant-fps timeline from t0: each output frame shows the latest captured frame
+    if not frames:
+        sys.exit('record: Chrome sent no screencast frames for %s (page did not render?)' % url)
     frames.sort()
     n_out = int(total * fps)
     lst = os.path.join(tmp, 'list.txt')
@@ -98,7 +107,6 @@ async def main(out, url, steps, vw, vh, fps):
     subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', lst, '-r', str(fps),
                     '-c:v', 'libx264', '-preset', 'slow', '-crf', '16', '-pix_fmt', 'yuv420p', '-g', str(fps),
                     '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-an', out], check=True)
-    shutil.rmtree(tmp)
     print('%s  %.2f s, %d captured frames' % (out, total, len(frames)))
     for t, st in log:
         print('  %6.2f  %s' % (t, json.dumps(st)))

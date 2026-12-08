@@ -11,14 +11,16 @@ B="$(cd "$1" && pwd)"; shift
 WAIT=240; FORCE=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --wait) WAIT="${2:-240}"; shift 2 ;;
+    --wait) [ $# -ge 2 ] || { echo "--wait needs a number of seconds"; exit 2; }; WAIT="$2"; shift 2 ;;
     --force) FORCE=1; shift ;;
     *) shift ;;
   esac
 done
 R="$B/research"; PIDF="$R/render.pid"; STAT="$R/render.status"; LOG="$R/render.log"
 SLOTS="${RENDER_SLOTS:-3}"
-cd "$B"
+# slot lock files: a private per-user folder, not a guessable name in the shared /tmp
+LOCKDIR="${XDG_RUNTIME_DIR:-$HOME/.cache/phantom}/render-slots"; mkdir -p "$LOCKDIR"
+cd "$B"; mkdir -p "$R"
 
 newest() { ls -t "$@" 2>/dev/null | head -1; }
 INPUTS=(scripts/scenes.py research/storyboard.md research/words.txt research/short.json scripts/build.py scripts/punch.py scripts/doodles.py scripts/sketch.py scripts/plumbing)
@@ -26,6 +28,8 @@ running() { [ -f "$PIDF" ] && kill -0 "$(cat "$PIDF" 2>/dev/null)" 2>/dev/null; 
 # $1 is older than any input?
 stale() { [ ! -f "$1" ] || [ -n "$(find "${INPUTS[@]}" -newer "$1" ! -path "*__pycache__*" 2>/dev/null | head -1)" ]; }
 
+# Two finish.sh calls at once must not both start a render: the check + start below runs under one lock.
+exec {LK}>"$R/finish.lock"; flock "$LK"
 if ! running; then
   if stale renders/fx.m4a || stale renders/broll.mp4; then
     if [ "$FORCE" = 0 ] && [ -f "$STAT" ] && [ "$(cat "$STAT")" != 0 ] && ! stale "$STAT"; then
@@ -33,21 +37,22 @@ if ! running; then
     else
       rm -f "$STAT"
       setsid nohup bash -c '
-        KIT=$1; B=$2; R=$3; STAT=$4; SLOTS=$5
+        KIT=$1; B=$2; R=$3; STAT=$4; SLOTS=$5; LOCKDIR=$6
         for ((;;)); do
           for i in $(seq 0 $((SLOTS - 1))); do
-            exec {fd}>"/tmp/phantom-render-slot.$i"
+            exec {fd}>"$LOCKDIR/slot.$i"
             if flock -n $fd; then
               bash "$KIT/shorts/render.sh" "$B" > "$R/render.out" 2>&1; echo $? > "$STAT"; exit
             fi
             exec {fd}>&-
           done
           sleep 3
-        done' _ "$KIT" "$B" "$R" "$STAT" "$SLOTS" > /dev/null 2>&1 < /dev/null &
+        done' _ "$KIT" "$B" "$R" "$STAT" "$SLOTS" "$LOCKDIR" > /dev/null 2>&1 < /dev/null {LK}>&- &
       echo $! > "$PIDF"
     fi
   fi
 fi
+flock -u "$LK"
 
 T0=$(stat -c %Y "$PIDF" 2>/dev/null || date +%s)
 for ((i = 0; i < WAIT; i += 2)); do running || break; sleep 2; done
@@ -67,6 +72,7 @@ sj = json.load(open('research/short.json'))
 print(os.path.basename(sj['project'].rstrip('/')) + '\t' + json.load(open('../meta.json'))['id'])
 PY
 )
+[ -n "$PROJECT" ] && [ -n "$CLIP" ] || { echo "cannot read the project and clip ID from research/short.json and ../meta.json"; exit 1; }
 SHORT="$(cd .. && pwd)/short.mp4"
 if [ ! -f "$SHORT" ] || [ "$SHORT" -ot renders/broll.mp4 ] || [ "$SHORT" -ot renders/fx.m4a ]; then
   phantom shorts make "$PROJECT" --only "$CLIP" --no-sheet > "$R/compose.log" 2>&1 \

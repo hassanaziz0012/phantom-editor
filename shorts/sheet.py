@@ -29,6 +29,7 @@ from pathlib import Path
 
 from projects.google_sheet_utils import column_letter, get_sheets_service, get_spreadsheet_id
 from shared.paths import YT_PROJECTS_DIR
+from shared.timecodes import format_timestamp
 from shorts import plan as plans
 
 SHEET_NAME = "Short Videos"
@@ -140,7 +141,8 @@ def read_rows(service, sheet_id: str, headers: list[str]) -> list[tuple[int, dic
 # ---------------------------------------------------------------- rows from plan.json
 
 def _fmt_time(t: float) -> str:
-    return f"{int(t // 60)}:{t % 60:04.1f}"
+    """MM:SS.t (tenths), e.g. 01:00.0."""
+    return format_timestamp(t, decimals=1)
 
 
 def _long_url(project: Path) -> str:
@@ -160,7 +162,7 @@ def _short_path(path: Path) -> str:
 
 def plan_rows(project: Path, plan: dict) -> list[dict]:
     """The sheet values (by header key) for every clip of the plan, in rank order, dropped last."""
-    from shorts.make import _range, build_segments, load_words, split_sentences
+    from shorts.make import build_segments, load_words, split_sentences
 
     words = load_words(project)
     sentences = split_sentences(words)
@@ -172,15 +174,13 @@ def plan_rows(project: Path, plan: dict) -> list[dict]:
         except (ValueError, IndexError):
             segments = []
         try:
-            hook = _range(clip.get("hook"), len(sentences))
+            hook = plans.sentence_range(clip.get("hook"), len(sentences))
         except ValueError:   # bad ranges from the LLM: the row still shows, without a hook
             hook = None
         scores = clip.get("scores") or {}
         folder = plans.find_clip_dir(project, clip)
         short = folder / "short.mp4" if folder else None
-        meta = {}
-        if folder and (folder / "meta.json").is_file():
-            meta = json.loads((folder / "meta.json").read_text())
+        meta = plans.load_meta(folder)
         rendered = bool(short and short.is_file())
         duration = clip.get("duration") or round(sum(s.duration for s in segments), 1)
         rows.append({

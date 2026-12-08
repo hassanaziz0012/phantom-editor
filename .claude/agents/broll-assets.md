@@ -48,7 +48,7 @@ is unclear, read only its docstring: `sed -n 1,30p scripts/plumbing/<tool>.py`.
 - **Local files (skills, scripts, code)**: find the real file with `fd`/`rg` under
   `~/Desktop/programming`, then
   `python3 scripts/plumbing/fileshot.py assets/img name=/path/to/file` (first 36 lines; `LINES=24` for
-  fewer). Command output as a terminal: `--cmd name="phantom --help"`.
+  fewer). Command output as a terminal: `--cmd name="phantom --help"` (no shell: no pipes or redirects; wrap them as `name="bash -c 'a | b'"`).
 - **A local app's UI** (a desktop or web app in one of the user's repos with no live URL, e.g. a
   Wails/Electron/Tauri tray app): first look for real screenshots in the repo (`fd -e png -e jpg` under it,
   README images). If none fit, render the app's own frontend: copy its frontend folder to

@@ -3,13 +3,14 @@
 
 Usage (from the broll/ folder):
   python3 scripts/plumbing/fileshot.py OUT_DIR name=/path/to/file [name2=/path ...]
-  python3 scripts/plumbing/fileshot.py OUT_DIR --cmd name="phantom --help"
+  python3 scripts/plumbing/fileshot.py OUT_DIR --cmd name="phantom --help"   (split with shlex, run WITHOUT a shell:
+                                                no pipes or redirects; for those use name="bash -c 'a | b'")
 Writes OUT_DIR/<name>.png (2000x1250, via shoot.py): the first LINES lines in an editor look (light, or dark
 when research/theme.txt is dark), or the
 command's output in a dark terminal look. Env: LINES=36  TITLE_PARTS=2 (path parts shown in the tab).
 Check the image for secrets before using it.
 """
-import html, os, shutil, subprocess, sys, tempfile, urllib.parse
+import html, os, shlex, shutil, subprocess, sys, tempfile, urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from plumbing import theme  # noqa: E402
@@ -53,8 +54,14 @@ def shoot(out, args, tmp, is_cmd):
     for a in args:
         name, val = a.split('=', 1)
         if is_cmd:
-            r = subprocess.run(val, shell=True, capture_output=True, text=True)
-            page = term(val, r.stdout or r.stderr)
+            # no shell: the command is split like a shell would, but pipes, redirects and `;` are not interpreted
+            # (the text may come from an agent that read untrusted pages). Wrap a pipeline in `bash -c '...'` yourself.
+            try:
+                r = subprocess.run(shlex.split(val), capture_output=True, text=True)
+                text = r.stdout or r.stderr
+            except OSError as e:
+                text = str(e)
+            page = term(val, text)
         else:
             p = os.path.expanduser(val)
             page = editor('/'.join(p.split('/')[-PARTS:]), open(p, errors='replace').read())

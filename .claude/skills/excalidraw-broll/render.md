@@ -61,7 +61,7 @@ Gotchas so the next run inherits the fix.
   keyframes are seconds apart. build.py only puts face
   clips where the face is visible. One long `<video>` hits PLAN_TOO_LARGE (a 2 GB cap that can't be raised
   from the CLI).
-- `npx hyperframes render --start/--end` still extracts all video frames and mixes the whole film's audio.
+- `hyperframes render --start/--end` still extracts all video frames and mixes the whole film's audio.
   Use `render.sh <broll> --test FROM TO` instead: it builds a render.html with only the windows touching
   that span (RENDER_SPAN), so a test costs what its frames cost.
 - The face square is a second set of `<video>` clips (ids `pipNN`, track 3, z-index 3) placed only over

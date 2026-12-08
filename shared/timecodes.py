@@ -24,7 +24,8 @@ def format_timestamp(seconds: float, decimals: int = 0) -> str:
     """``MM:SS``, or ``HH:MM:SS`` from one hour up, with ``decimals`` digits of fractional seconds."""
     seconds = max(0.0, seconds)
     if decimals:
-        whole, secs = divmod(seconds, 60)
+        # Round first so 59.97 at one decimal carries into the minute ("01:00.0", not "00:60.0")
+        whole, secs = divmod(round(seconds, decimals), 60)
         hours, minutes = divmod(int(whole), 60)
         secs_str = f"{secs:0{decimals + 3}.{decimals}f}"
     else:

@@ -3,7 +3,7 @@
     python3 scripts/build.py            # everything
     python3 scripts/build.py s07 s12    # rewrite only these scene files (index is always rewritten)
 Never hand-edit compositions/ or index.html."""
-import math, os, subprocess, sys
+import math, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -15,18 +15,13 @@ ROOT = os.path.abspath(os.path.join(HERE, '..'))
 FPS = 30
 
 
-def probe(p):
-    return float(subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', p],
-                                capture_output=True, text=True, check=True).stdout.strip())
-
-
 # The face-only video: final-face.mp4 once render.sh has delivered a B-roll cut as final.mp4.
 FACE_SRC = os.path.join(ROOT, '../final-face.mp4')
 if not os.path.exists(FACE_SRC):
     FACE_SRC = os.path.join(ROOT, '../final.mp4')
 
 # One frame shorter than the shorter of voice / face so the film never ends on a black frame.
-TOTAL = (math.floor(min(probe(os.path.join(ROOT, 'assets/audio/voice.m4a')), probe(FACE_SRC)) * FPS) - 1) / FPS
+TOTAL = (math.floor(min(core.probe_length(os.path.join(ROOT, 'assets/audio/voice.m4a')), core.probe_length(FACE_SRC)) * FPS) - 1) / FPS
 
 core.setup(
     root=ROOT, total=round(TOTAL, 3), fps=FPS,

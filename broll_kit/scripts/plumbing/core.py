@@ -156,7 +156,7 @@ window.__timelines["main"] = tl;
 
 
 def _audio_clips():
-    total, fps = CFG['total'], CFG['fps']
+    total = CFG['total']
     out = ['<audio id="voice" class="clip" src="%s" data-start="0" data-duration="%.3f" data-track-index="10" data-volume="%.2f"></audio>'
            % (CFG['voice'], total, CFG['voice_volume'])]
     if CFG['bgm']:
@@ -164,17 +164,29 @@ def _audio_clips():
                    'data-volume="%.2f" data-fade-in="%.2f"></audio>' % (CFG['bgm'], total, CFG['bgm_volume'], CFG['bgm_fade_in']))
     if not SFX:
         return out
+    lanes = []
+    for k, file, start, slot, vol in _sfx_placed():
+        out.append('<audio id="sfx%03d" class="clip" src="%s" data-start="%.3f" data-duration="%.3f" data-track-index="%d" data-volume="%.2f"></audio>'
+                   % (k, file, start, slot, 12 + _lane(lanes, start, start + slot), vol))
+    return out
+
+
+def _sfx_placed():
+    """Every SFX with its place on the timeline: [(k, file, start, slot, vol)], in time order. The one formula for
+    both the preview audio clips and the ffmpeg mix: the peak lands on the hit, the slot is the file's real
+    length in whole frames. k numbers the sfx in time order (skipped ones keep their number)."""
+    if not SFX:
+        return []
+    total, fps = CFG['total'], CFG['fps']
     peaks = json.load(open(path(CFG['peaks'])))
     nudge = 1.0 / fps if CFG['sfx_nudge'] is None else CFG['sfx_nudge']
-    lanes = []
+    out = []
     for k, (name, hit, vol) in enumerate(sorted(SFX, key=lambda x: x[1])):
         p = peaks[name]
         start = max(0.0, hit - p['peak'] + nudge)
-        slot = min(math.floor(p['duration'] * fps) / fps, total - start)  # real file length, whole frames
-        if slot <= 0:
-            continue
-        out.append('<audio id="sfx%03d" class="clip" src="%s" data-start="%.3f" data-duration="%.3f" data-track-index="%d" data-volume="%.2f"></audio>'
-                   % (k, p['file'], start, slot, 12 + _lane(lanes, start, start + slot), vol))
+        slot = min(math.floor(p['duration'] * fps) / fps, total - start)
+        if slot > 0:
+            out.append((k, p['file'], start, slot, vol))
     return out
 
 
@@ -231,18 +243,11 @@ def _host(sid, start, dur, label):
 def audio_events():
     """Everything the film's soundtrack needs, for mixing it with ffmpeg instead of in the browser:
     {'total', 'voice': [file, vol], 'bgm': [file, vol, fade_in] or None, 'sfx': [[file, start, slot, vol], ...]}"""
-    total, fps = CFG['total'], CFG['fps']
+    total = CFG['total']
     ev = dict(total=total, voice=[CFG['voice'], CFG['voice_volume']],
               bgm=[CFG['bgm'], CFG['bgm_volume'], CFG['bgm_fade_in']] if CFG['bgm'] else None, sfx=[])
-    if SFX:
-        peaks = json.load(open(path(CFG['peaks'])))
-        nudge = 1.0 / fps if CFG['sfx_nudge'] is None else CFG['sfx_nudge']
-        for name, hit, vol in sorted(SFX, key=lambda x: x[1]):
-            p = peaks[name]
-            start = max(0.0, hit - p['peak'] + nudge)
-            slot = min(math.floor(p['duration'] * fps) / fps, total - start)
-            if slot > 0:
-                ev['sfx'].append([p['file'], round(start, 3), round(slot, 3), vol])
+    for _, file, start, slot, vol in _sfx_placed():
+        ev['sfx'].append([file, round(start, 3), round(slot, 3), vol])
     return ev
 
 

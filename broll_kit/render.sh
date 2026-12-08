@@ -25,12 +25,9 @@ PLAN=research/render-plan.json; [ -n "$TEST" ] && PLAN=research/render-plan.test
 export RENDER_PLAN="$PLAN"
 SRC=../final.mp4; [ -f ../final-face.mp4 ] && SRC=../final-face.mp4   # the face-only video
 
-# Kit-owned scripts (never scenes.py): projects set up before the packed render lack assemble.py.
-if [ ! -f scripts/plumbing/assemble.py ] || ! rg -q "render-plan.test" scripts/build.py; then
-  rm -rf scripts/plumbing
-  cp -r "$KIT/scripts/plumbing" "$KIT"/scripts/{sketch.py,doodles.py,blocks.py,build.py,tools.py} scripts/
-  echo "updated kit scripts in $B/scripts (scenes.py untouched)"
-fi
+source "$KIT/lib.sh"
+# Kit-owned scripts (never scenes.py): re-copied whenever the kit's differ from the project's copy (lib.sh).
+refresh_kit_scripts
 
 TIMES=(); CUR=""; T0=0; START=$(date +%s)
 stage() {
@@ -72,9 +69,7 @@ HAVE=$( [ -f "$PK" ] && ffprobe -v error -show_entries format=duration -of csv=p
 if [ "${REUSE_PACKED:-}" = 1 ] && python3 -c "import sys;sys.exit(abs($HAVE-$PACKED)>0.2)"; then
   echo "reusing $PK ($HAVE s)"
 else
-  npx hyperframes render -c render.html -o "$PK" --quality delivery --crf 12 --quiet \
-      -w "${RENDER_WORKERS:-auto}" > research/render.log 2>&1 \
-    || { echo "RENDER FAILED, see research/render.log"; rg -i "error|fail" research/render.log | tail -5; exit 1; }
+  hf_render render.html "$PK" 12
 fi
 
 stage assemble
@@ -85,7 +80,7 @@ kill $PROG 2>/dev/null || true
 stage verify
 D=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$OUT")
 echo "duration $D s (expected $FILM s; face-only video: $(ffprobe -v error -show_entries format=duration -of csv=p=0 "$SRC") s)"
-ffmpeg -nostats -i "$OUT" -af ebur128=peak=true -f null - 2>&1 | rg -A14 Summary | rg "I:|Peak:"
+ffmpeg -nostats -i "$OUT" -af ebur128=peak=true -f null - 2>&1 | rg -A14 Summary | rg "I:|Peak:" || true   # informational: never throw away a finished render
 
 stage qc
 QC=0; python3 "$KIT/scripts/plumbing/qc.py" "$OUT" || QC=$?
@@ -102,7 +97,7 @@ for i in range(24):
                     "scale=480:-1,drawtext=text='%.1f':x=8:y=8:fontsize=22:fontcolor=red" % (t + off),
                     'research/fin/%02d.png' % i], check=True)
 EOF
-ffmpeg -v error -y -pattern_type glob -i 'research/fin/*.png' -vf tile=4x6 -frames:v 1 "$SHEET"
+contact_sheet research/fin 4 "$SHEET"
 
 if [ -n "$TEST" ]; then
   report

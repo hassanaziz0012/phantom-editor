@@ -28,7 +28,7 @@ MIN_SHOT = 5          # face shots shorter than this many frames are flashes (5 
 W, H = 90, 160        # analysis size (9:16)
 
 
-def _layout_times(meta: dict) -> list[tuple[float, float, str]]:
+def layout_times(meta: dict) -> list[tuple[float, float, str]]:
     """(Short start, Short end, layout) per piece. Older meta.json has no "at": rebuilt from the segments."""
     layout = meta["layout"]
     if all("at" in p for p in layout):
@@ -85,7 +85,7 @@ def check_clip(clip_dir: Path) -> list[dict] | None:
     video, meta_path = clip_dir / "short.mp4", clip_dir / "meta.json"
     if not (video.is_file() and meta_path.is_file()):
         return None
-    return find_flashes(video, _layout_times(json.loads(meta_path.read_text())))
+    return find_flashes(video, layout_times(json.loads(meta_path.read_text())))
 
 
 def describe(flashes: list[dict]) -> str:

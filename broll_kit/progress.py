@@ -16,14 +16,18 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "scripts"))
+from plumbing.core import probe_length  # noqa: E402
+
 FPS = 30
 TAIL_MIN = 2.0   # audio mux, loudness pass, contact sheet, delivery (minutes)
 
 
 def duration(path):
-    out = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', path],
-                         capture_output=True, text=True).stdout.strip()
-    return float(out) if out else None
+    try:
+        return probe_length(path)
+    except (subprocess.CalledProcessError, ValueError):   # a file still being written
+        return None
 
 
 def birth(path):

@@ -1,0 +1,72 @@
+{
+ "chime": {
+  "file": "assets/sfx/chime.mp3",
+  "duration": 2.5,
+  "peak": 0.568
+ },
+ "click-soft": {
+  "file": "assets/sfx/click-soft.mp3",
+  "duration": 0.366,
+  "peak": 0.073
+ },
+ "click": {
+  "file": "assets/sfx/click.mp3",
+  "duration": 0.366,
+  "peak": 0.073
+ },
+ "impact-bass-1": {
+  "file": "assets/sfx/impact-bass-1.mp3",
+  "duration": 2.032,
+  "peak": 0.073
+ },
+ "key-press": {
+  "file": "assets/sfx/key-press.mp3",
+  "duration": 0.4,
+  "peak": 0.076
+ },
+ "pop-low": {
+  "file": "assets/sfx/pop-low.mp3",
+  "duration": 0.871,
+  "peak": 0.145
+ },
+ "pop": {
+  "file": "assets/sfx/pop.mp3",
+  "duration": 0.72,
+  "peak": 0.12
+ },
+ "riser": {
+  "file": "assets/sfx/riser.mp3",
+  "duration": 9.964,
+  "peak": 2.464
+ },
+ "sparkle": {
+  "file": "assets/sfx/sparkle.mp3",
+  "duration": 1.802,
+  "peak": 0.027
+ },
+ "typing": {
+  "file": "assets/sfx/typing.mp3",
+  "duration": 1.5,
+  "peak": 0.457
+ },
+ "whoosh-high": {
+  "file": "assets/sfx/whoosh-high.mp3",
+  "duration": 0.513,
+  "peak": 0.144
+ },
+ "whoosh-low": {
+  "file": "assets/sfx/whoosh-low.mp3",
+  "duration": 0.653,
+  "peak": 0.184
+ },
+ "whoosh-short": {
+  "file": "assets/sfx/whoosh-short.mp3",
+  "duration": 0.575,
+  "peak": 0.162
+ },
+ "whoosh": {
+  "file": "assets/sfx/whoosh.mp3",
+  "duration": 0.575,
+  "peak": 0.162
+ }
+}

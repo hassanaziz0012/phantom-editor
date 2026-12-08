@@ -59,7 +59,6 @@ DEFAULT_EVERY = 1
 MAX_TITLE = 100
 LINK_TRIES = 8        # Studio may not take the link until the upload is processed as a Short
 LINK_WAIT = 15        # seconds between tries
-VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
 
 @dataclass
@@ -98,11 +97,10 @@ class Short:
 
 def parse_video_id(text: str) -> str:
     """A video ID from an ID or any youtube.com / youtu.be URL."""
-    text = text.strip()
-    m = re.search(r"(?:v=|youtu\.be/|shorts/|/video/)([A-Za-z0-9_-]{11})", text)
-    vid = m.group(1) if m else text
-    if not VIDEO_ID_RE.match(vid):
-        raise ValueError(f"not a YouTube video ID or URL: {text!r}")
+    from youtube_api.video_id import video_id_or_none
+    vid = video_id_or_none(text)
+    if not vid:
+        raise ValueError(f"not a YouTube video ID or URL: {text.strip()!r}")
     return vid
 
 
@@ -129,18 +127,6 @@ def store_long_video_id(project: Path, video_id: str) -> None:
     path.write_text(json.dumps(data, indent=4, ensure_ascii=False) + "\n")
 
 
-def find_folder(project: Path, clip_id: str) -> Path | None:
-    try:   # the plan's clip["dir"] also covers legacy NN-slug folders
-        plan = plans.load_plan(project)
-    except (OSError, ValueError):
-        plan = None
-    for _, clip in plans.all_clips(plan) if plan else []:
-        if clip.get("id") == clip_id and (folder := plans.find_clip_dir(project, clip)):
-            return folder
-    found = sorted((project / "shorts").glob(f"{clip_id}-*"))
-    return next((f for f in found if f.is_dir()), None)
-
-
 def _rank(text: str) -> int:
     try:
         return int(float(text))
@@ -155,8 +141,8 @@ def load_queue(rows: list[tuple[int, dict]], only: set[str] | None) -> list[Shor
         if r.get("status") != APPROVED or (only and r.get("project") not in only):
             continue
         project = sheets.resolve_project(r["project"])
-        folder = find_folder(project, r["clip id"])
-        meta = json.loads((folder / "meta.json").read_text()) if folder and (folder / "meta.json").is_file() else {}
+        folder = plans.find_folder(project, r["clip id"])
+        meta = plans.load_meta(folder)
         out.append(Short(n, project, r["clip id"], _rank(r.get("rank", "")), folder,
                          (r.get("title") or meta.get("title") or "").strip(), meta))
     return sorted(out, key=lambda s: (s.project.name, s.rank))
@@ -240,11 +226,16 @@ def problems(s: Short, long_ids: dict[Path, str | None], long_issues: dict[Path,
         out.append(f"title is {len(s.title)} chars (max {MAX_TITLE})")
     if not s.meta.get("description"):
         out.append("meta.json has no description")
-    if not long_ids.get(s.project):
-        out.append("no long video ID (metadata.json videoId, else the ID in its url): pass --long-video <id|url>")
-    elif s.project in long_issues:
-        out.append(long_issues[s.project])
+    if issue := long_problem(s, long_ids, long_issues):
+        out.append(issue)
     return out
+
+
+def long_problem(s: Short, long_ids: dict[Path, str | None], long_issues: dict[Path, str]) -> str | None:
+    """Why this Short can't be linked to / written against its long video (missing ID, or a problem Studio reported)."""
+    if not long_ids.get(s.project):
+        return "no long video ID (metadata.json videoId, else the ID in its url): pass --long-video <id|url>"
+    return long_issues.get(s.project)
 
 
 # ---------------------------------------------------------------- YouTube / Studio
@@ -392,8 +383,8 @@ def main() -> None:
     for n, r in rows:
         if r.get("status") == SCHEDULED and (not only or r.get("project") in only):
             project = sheets.resolve_project(r["project"])
-            folder = find_folder(project, r["clip id"])
-            meta = json.loads((folder / "meta.json").read_text()) if folder and (folder / "meta.json").is_file() else {}
+            folder = plans.find_folder(project, r["clip id"])
+            meta = plans.load_meta(folder)
             yt = meta.get("youtube") or {}
             if yt.get("video_id") and not yt.get("related_linked"):
                 unlinked.append(Short(n, project, r["clip id"], _rank(r.get("rank", "")), folder, r.get("title", ""), meta))
@@ -461,7 +452,8 @@ def main() -> None:
 
     # ---------------------------------------------------------------- real run
     blocked = {s.clip_id: problems(s, long_ids, long_issues) for s in queue}
-    blocked.update({s.clip_id: [long_issues[s.project]] for s in resumed + unlinked if s.project in long_issues})
+    # a resumed / unlinked Short writes the long video's URL into the sheet: never with a missing ID (youtu.be/None)
+    blocked.update({s.clip_id: [issue] for s in resumed + unlinked if (issue := long_problem(s, long_ids, long_issues))})
     if any(blocked.values()):
         for cid, issues in blocked.items():
             for i in issues:
@@ -534,8 +526,8 @@ def reschedule(args, service, sheet_id, headers, rows, only, windows) -> None:
         t = publish_time(r)
         if r.get("status") == SCHEDULED and t and t > now and (not only or r.get("project") in only):
             project = sheets.resolve_project(r["project"])
-            folder = find_folder(project, r["clip id"])
-            meta = json.loads((folder / "meta.json").read_text()) if folder and (folder / "meta.json").is_file() else {}
+            folder = plans.find_folder(project, r["clip id"])
+            meta = plans.load_meta(folder)
             s = Short(n, project, r["clip id"], _rank(r.get("rank", "")), folder, r.get("title", ""), meta)
             vid = s.youtube.get("video_id") or parse_video_id(r.get("posted urls") or "")
             pending.append((t, s, vid))

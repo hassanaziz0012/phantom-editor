@@ -69,13 +69,16 @@ def scale_expr(a, z):
     return "if(lt(t,%.3f),0.35+0.65*%s,1-0.6*pow(%s,3))" % (to, back, q)
 
 
-def audio_graph(ev, first_input):
-    """Inputs and filter lines for the soundtrack; returns (input args, filter lines, out label)."""
-    args, lines, labels = ['-i', ev['voice'][0]], [], []
+def audio_inputs(ev, first_input, voice=True):
+    """Inputs and filter lines for the soundtrack's parts: (input args, filter lines, labels to mix). Shared with
+    shorts/fx.py (a Short's fx.m4a is the same mix without the voice). Several uses of one SFX file share one input."""
+    args, lines, labels = [], [], []
     k = first_input
-    lines.append('[%d:a]volume=%.3f[av]' % (k, ev['voice'][1]))
-    labels.append('[av]')
-    k += 1
+    if voice:
+        args += ['-i', ev['voice'][0]]
+        lines.append('[%d:a]volume=%.3f[av]' % (k, ev['voice'][1]))
+        labels.append('[av]')
+        k += 1
     if ev['bgm']:
         f, vol, fade = ev['bgm']
         args += ['-i', f]
@@ -93,6 +96,12 @@ def audio_graph(ev, first_input):
             lines.append('[x%d_%d]atrim=0:%.3f,volume=%.3f,adelay=%d:all=1%s' % (k, j, slot, vol, round(start * 1000), lab))
             labels.append(lab)
         k += 1
+    return args, lines, labels
+
+
+def audio_graph(ev, first_input):
+    """Inputs and filter lines for the film's soundtrack; returns (input args, filter lines, out label)."""
+    args, lines, labels = audio_inputs(ev, first_input)
     lines.append('%samix=inputs=%d:normalize=0:dropout_transition=0,atrim=0:%.3f,'
                  'alimiter=limit=0.9:level=disabled:attack=5:release=50,aresample=48000,'
                  'aformat=channel_layouts=mono,pan=stereo|c0=c0|c1=c0[aout]'   # mono voice on both sides, as HyperFrames did

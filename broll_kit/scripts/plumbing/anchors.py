@@ -16,12 +16,20 @@ def _norm(word):
     return re.sub(r"[^a-z0-9%$]", '', word.lower())
 
 
+def read_words(path):
+    """Parse words.txt (`start end word` per line, seconds) into [(start, end, word)]. The one parser for it."""
+    out = []
+    with open(path, encoding='utf-8') as f:
+        for line in f:
+            if line.strip():
+                a, b, w = line.rstrip('\n').split(' ', 2)
+                out.append((float(a), float(b), w))
+    return out
+
+
 def load(path):
     W.clear()
-    for line in open(path, encoding='utf-8'):
-        if line.strip():
-            a, b, w = line.rstrip('\n').split(' ', 2)
-            W.append((float(a), float(b), _norm(w)))
+    W.extend((a, b, _norm(w)) for a, b, w in read_words(path))
     return W
 
 

@@ -111,6 +111,37 @@ def find_clip_dir(project: Path, clip: dict) -> Path | None:
     return None
 
 
+def find_folder(project: Path, clip_id: str) -> Path | None:
+    """The folder of the clip with this ID: through the plan (its ``dir`` also covers legacy NN-slug folders), else by name."""
+    try:
+        plan = load_plan(project)
+    except (OSError, ValueError):
+        plan = None
+    for _, clip in all_clips(plan) if plan else []:
+        if clip.get("id") == clip_id and (folder := find_clip_dir(project, clip)):
+            return folder
+    found = sorted((project / "shorts").glob(f"{clip_id}-*"))
+    return next((f for f in found if f.is_dir()), None)
+
+
+def load_meta(folder: Path | None) -> dict:
+    """The folder's meta.json, or {} when there is no folder or file yet."""
+    path = folder / "meta.json" if folder else None
+    return json.loads(path.read_text()) if path and path.is_file() else {}
+
+
+def sentence_range(value, n: int) -> tuple[int, int] | None:
+    """A clip's ``body`` / ``hook`` ([first] or [first, last] sentence numbers) clamped to n sentences; None if empty.
+    Raises ValueError on anything else (bad ranges from the LLM)."""
+    if not value:
+        return None
+    if (not isinstance(value, (list, tuple)) or len(value) not in (1, 2)
+            or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and v == int(v) for v in value)):
+        raise ValueError(f"expected a list of 1-2 sentence numbers, got {value!r}")
+    a, b = int(value[0]), int(value[-1])
+    return (max(0, min(a, b)), min(n - 1, max(a, b)))
+
+
 def clip_dir(project: Path, clip: dict) -> Path:
     """Where the clip renders: its existing folder, else ``shorts/<id>-<slug>``."""
     slug = slugify(clip.get("title") or clip.get("idea"))

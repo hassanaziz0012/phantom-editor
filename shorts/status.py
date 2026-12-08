@@ -18,7 +18,7 @@ import sys
 
 from projects.google_sheet_utils import get_sheets_service, get_spreadsheet_id
 from shorts import sheet
-from shorts.post import find_folder
+from shorts.plan import find_folder, load_meta
 
 
 def _ids(text: str | None) -> list[str]:
@@ -73,11 +73,12 @@ def main() -> None:
         data.append({"range": f"'{sheet.SHEET_NAME}'!{sheet.column_letter(status_col)}{n}", "values": [[new]]})
         folder = find_folder(project, cid)
         meta_path = folder / "meta.json" if folder else None
-        if meta_path and meta_path.is_file() and not args.dry_run:
-            meta = json.loads(meta_path.read_text())
+        has_meta = bool(meta_path and meta_path.is_file())
+        if has_meta and not args.dry_run:
+            meta = load_meta(folder)
             meta["status"] = new.lower()
             meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False))
-        elif not (meta_path and meta_path.is_file()):
+        elif not has_meta:
             print(f"   (no meta.json for {cid}: sheet only)")
     if data and not args.dry_run:
         service.spreadsheets().values().batchUpdate(

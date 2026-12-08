@@ -17,6 +17,7 @@ SPEED = 2.0   # drawing / writing runs this much faster than long-form
 sketch.configure(w=1080, h=1920, transition='cut', speed=SPEED, pip=False)
 
 from plumbing import core, theme  # noqa: E402
+from plumbing.anchors import read_words  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(HERE, '..'))
 FPS = 30
@@ -68,10 +69,9 @@ def hook_end():
     if SHORT.get('hook') and len(SHORT['segments']) > 1:
         a, z = SHORT['segments'][0]
         return z - a
-    for line in open(os.path.join(ROOT, 'research/words.txt')):
-        a, b, w = line.rstrip('\n').split(' ', 2)
+    for a, b, w in read_words(os.path.join(ROOT, 'research/words.txt')):
         if w.rstrip('"\')').endswith(('.', '?', '!')):
-            return float(b)
+            return b
     return 3.0
 
 

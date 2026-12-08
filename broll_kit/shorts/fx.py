@@ -1,21 +1,13 @@
 #!/usr/bin/env python3
 """Mix a Short's SFX + BGM (no voice) into renders/fx.m4a from research/render-plan.json. Run from the Short's broll/.
-make.py lays it under the voice."""
-import json, subprocess, sys
+make.py lays it under the voice. The inputs and filters are plumbing/assemble.py's (the long-form soundtrack's mix)."""
+import json, os, subprocess, sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'scripts'))
+from plumbing.assemble import audio_inputs  # noqa: E402
 
 ev = json.load(open('research/render-plan.json'))['audio']
-args, lines, labels, k = [], [], [], 0
-if ev['bgm']:
-    f, vol, fade = ev['bgm']
-    args += ['-i', f]
-    lines.append('[%d:a]volume=%.3f,afade=t=in:st=0:d=%.2f[ab]' % (k, vol, fade))
-    labels.append('[ab]')
-    k += 1
-for j, (f, start, slot, vol) in enumerate(ev['sfx']):
-    args += ['-i', f]
-    lines.append('[%d:a]atrim=0:%.3f,volume=%.3f,adelay=%d:all=1[s%d]' % (k, slot, vol, round(start * 1000), j))
-    labels.append('[s%d]' % j)
-    k += 1
+args, lines, labels = audio_inputs(ev, 0, voice=False)
 if not labels:
     args, labels = ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo'], ['[0:a]']
 lines.append('%samix=inputs=%d:normalize=0:dropout_transition=0,apad,atrim=0:%.3f,aresample=48000,'

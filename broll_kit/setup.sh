@@ -7,19 +7,19 @@
 set -euo pipefail
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 P="$(cd "$1" && pwd)"
-BGM_SRC="$HOME/Videos/Asset Library/BGM/${2:-Hello World.mp3}"
 B="$P/broll"
 SRC="$P/final.mp4"; [ -f "$P/final-face.mp4" ] && SRC="$P/final-face.mp4"
 for f in final.mp4 trimmed-1word.srt; do [ -f "$P/$f" ] || { echo "missing $P/$f"; exit 1; }; done
 
-if [ ! -f "$B/index.html" ]; then (cd "$P" && npx --yes hyperframes init broll --example blank >/dev/null); fi
+source "$KIT/lib.sh"
+# the pinned HyperFrames (broll_kit/node/package.json), never a fresh `npx` download
+[ -x "$HF" ] || (cd "$KIT/node" && npm ci --no-audit --no-fund >/dev/null)
+if [ ! -f "$B/index.html" ]; then (cd "$P" && "$HF" init broll --example blank >/dev/null); fi
 mkdir -p "$B"/{scripts,research,renders,assets/{audio,sfx,img,fonts,video,logos}}
 
 # kit code (always refreshed) + this video's scenes.py (only if missing)
-rm -rf "$B/scripts/plumbing"
-cp -r "$KIT/scripts/plumbing" "$KIT"/scripts/{sketch.py,doodles.py,blocks.py,build.py,tools.py} "$B/scripts/"
+refresh_kit_scripts force
 [ -f "$B/scripts/scenes.py" ] || cp "$KIT/scripts/scenes.py" "$B/scripts/scenes.py"
-[ -d "$KIT/node/node_modules" ] || (cd "$KIT/node" && npm i --no-audit --no-fund >/dev/null)
 ln -sfn "$KIT/node" "$B/scripts/node"
 # transcript first: tools.py plan/find work from here on, while the media steps below still run (~2 min)
 python3 "$B/scripts/plumbing/srt_to_words.py" "$P/trimmed-1word.srt" "$B/research/words.txt" >/dev/null
@@ -61,24 +61,11 @@ fi
 [ -f "$B/assets/audio/voice.m4a" ] || ffmpeg -y -v error -i "$SRC" -vn -c:a aac -b:a 192k "$B/assets/audio/voice.m4a"
 
 # BGM looped with crossfades to the video length, faded out, -16 LUFS (played at volume 0.08 in build.py)
-if [ ! -f "$B/assets/audio/bgm.m4a" ]; then
-  python3 - "$BGM_SRC" "$DUR" "$B/assets/audio/bgm.m4a" <<'EOF'
-import math, subprocess, sys
-src, dur, out = sys.argv[1], float(sys.argv[2]), sys.argv[3]
-L = float(subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', src],
-                         capture_output=True, text=True).stdout)
-n = max(1, math.ceil((dur + 2) / (L - 4)))
-ins = sum([['-i', src] for _ in range(n)], [])
-chain, last = [], '[0]'
-for i in range(1, n):
-    chain.append('%s[%d]acrossfade=d=4[x%d]' % (last, i, i)); last = '[x%d]' % i
-chain.append('%satrim=0:%.2f,afade=t=out:st=%.2f:d=6,loudnorm=I=-16:TP=-1.5[o]' % (last, dur + 1, dur - 5))
-subprocess.run(['ffmpeg', '-y', '-v', 'error'] + ins + ['-filter_complex', ';'.join(chain), '-map', '[o]',
-                '-c:a', 'aac', '-b:a', '160k', out], check=True)
-EOF
-fi
+[ -f "$B/assets/audio/bgm.m4a" ] || python3 "$B/scripts/plumbing/bgm.py" "${2:-Hello World.mp3}" "$DUR" "$B/assets/audio/bgm.m4a"
 
-[ -f "$B/research/sfx-peaks.json" ] || (cd "$B" && python3 scripts/plumbing/sfx_peaks.py assets/sfx research/sfx-peaks.json >/dev/null)
+# SFX peaks: the kit ships them measured; only a sound added to this project's assets/sfx is measured here
+[ -f "$B/research/sfx-peaks.json" ] || cp "$KIT/assets/sfx/sfx-peaks.json" "$B/research/sfx-peaks.json"
+(cd "$B" && python3 scripts/plumbing/sfx_peaks.py assets/sfx research/sfx-peaks.json >/dev/null)
 
 if [ ! -f "$B/HANDOFF.md" ]; then cat > "$B/HANDOFF.md" <<EOF
 # Excalidraw B-roll build: $(basename "$P")

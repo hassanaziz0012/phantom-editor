@@ -3,11 +3,12 @@
 #   bash snap.sh "<project>/broll" [OUT_NAME] [TIMES]   TIMES = comma list to override (e.g. seam checks)
 # Prints the contact sheet paths: Read those (4-5 images), not the single frames.
 set -euo pipefail
+KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; source "$KIT/lib.sh"
 B="$(cd "$1" && pwd)"; OUT="$B/research/${2:-snap}"
 cd "$B"
 python3 scripts/build.py >/dev/null
 TIMES="${3:-$(python3 scripts/tools.py snaptimes)}"
 rm -rf "$OUT"
-npx hyperframes snapshot --at "$TIMES" --no-end -o "$OUT" > research/snap.log 2>&1 \
+"$HF" snapshot --at "$TIMES" --no-end -o "$OUT" > research/snap.log 2>&1 \
   || { echo "snapshot failed (research/snap.log):"; tail -8 research/snap.log; exit 1; }
 ls "$OUT"/contact-sheet*.jpg

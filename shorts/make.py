@@ -53,6 +53,7 @@ from PIL import Image
 import metadata.utils as utils
 from shorts import plan as plans
 from shorts import qc
+from shared.media import probe_duration
 from shared.paths import YT_PROJECTS_DIR
 from shared.srt import parse_srt
 from shorts.captions import DEFAULT_STYLE, STYLES, CaptionWord, Piece, build_ass, subtitles_filter
@@ -257,17 +258,6 @@ def print_ranking(plan: dict) -> None:
         print(f"     + {len(plan['dropped'])} dropped (see plan.json \"dropped\")")
 
 
-def _range(value, n: int) -> tuple[int, int] | None:
-    if not value:
-        return None
-    if (not isinstance(value, (list, tuple)) or len(value) not in (1, 2)
-            or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and v == int(v) for v in value)):
-        raise ValueError(f"expected a list of 1-2 sentence numbers, got {value!r}")
-    a, b = int(value[0]), int(value[-1])
-    a, b = max(0, min(a, b)), min(n - 1, max(a, b))
-    return (a, b)
-
-
 class Loudness:
     """10 ms RMS frames of a video's audio, to find the real pause between two words."""
     STEP = 0.01
@@ -397,10 +387,10 @@ def build_segments(clip: dict, sentences: list[Sentence], all_words: list[Word],
     (planning, the sheet) the transcript's word times are used, which can put a cut inside a neighbouring word.
     """
     n = len(sentences)
-    body = _range(clip.get("body"), n)
+    body = plans.sentence_range(clip.get("body"), n)
     if body is None:
         raise ValueError("clip has no body")
-    hook = _range(clip.get("hook"), n)
+    hook = plans.sentence_range(clip.get("hook"), n)
 
     groups: list[list[int]] = []
     if hook:
@@ -743,14 +733,6 @@ def render_clip(project: Path, segments: list[Segment], scenes, out: Path, face_
 
 # ---------------------------------------------------------------- main
 
-def probe_duration(path: Path) -> float:
-    out = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
-        capture_output=True, text=True, check=True,
-    )
-    return float(out.stdout.strip())
-
-
 def sync_sheet(project: Path, plan: dict) -> None:
     """Best effort: a sheet problem never stops a render."""
     from shorts.sheet import print_summary, sync_project
@@ -818,15 +800,17 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
         return
 
     final = project / "final.mp4"
-    scenes = load_broll_scenes(project, probe_duration(final))
-    bg = sample_broll_background(final, scenes)
-    broll = BrollSource(project)
+    scenes = bg = broll = loud = None
+    if not args.plan_only:   # planning needs no B-roll scenes, background sample or audio decode (cuts are approximate)
+        scenes = load_broll_scenes(project, probe_duration(final))
+        bg = sample_broll_background(final, scenes)
+        broll = BrollSource(project)
+        loud = Loudness(final)
     video_id = None
     meta_path = project / "metadata.json"
     if meta_path.is_file():
         video_id = json.loads(meta_path.read_text()).get("videoId")
 
-    loud = Loudness(final)
     rendered = 0
     flashed: list[str] = []
     for n, clip in chosen:
@@ -836,7 +820,7 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
             print(f"⚠️  Clip {clip['id']}: skipped ({e})")
             continue
         length = sum(s.duration for s in segments)
-        hook = _range(clip.get("hook"), len(sentences))
+        hook = plans.sentence_range(clip.get("hook"), len(sentences))
         hook_text = " ".join(sentences[i].text for i in range(hook[0], hook[1] + 1)) if hook else None
         score = f"score {clip['score']} {clip.get('verdict', '')}, " if "score" in clip else ""
         rank = f"{n:02d}" if n else "--"
@@ -884,7 +868,7 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
             "status": "pending_review",
         }
         # Independent check of the rendered file: a face shot a few frames long (shorts/qc.py).
-        flashes = qc.find_flashes(clip_dir / "short.mp4", qc._layout_times(meta))
+        flashes = qc.find_flashes(clip_dir / "short.mp4", qc.layout_times(meta))
         meta["qc"] = {"flashes": flashes}
         (clip_dir / "meta.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False))
         plans.save_plan(project, plan)

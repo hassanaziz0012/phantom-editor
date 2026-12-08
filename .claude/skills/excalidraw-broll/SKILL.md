@@ -41,7 +41,7 @@ to this video. The reference build is in `reference/`.
 - Don't load the `hyperframes*` skills or open the kit source. `tools.py api [names]` prints every
   scene-API signature, `tools.py api --src NAME` one function's source. (Exception: render.md, *When
   something breaks*.)
-- Don't read `reference/idle-agents-scenes.py` top to bottom: `grep -n "def s_"` it and read one or two
+- Don't read `reference/idle-agents-scenes.py` top to bottom: `rg -n "def s_"` it and read one or two
   scenes for the pattern. Look at `reference/look-1.jpg` once.
 - Read the transcript once with `tools.py plan`, plus `outline.md` if it exists. Get all anchors in one
   call: `tools.py find "phrase 1" "phrase 2" ...`. `tools.py words FROM TO` only for a gap you can't
