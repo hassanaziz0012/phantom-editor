@@ -3,7 +3,7 @@ Reddit Post Sentiment and Engagement Analyzer.
 
 Uses Playwright (via `reddit.scrape_reddit_post`) to extract post engagement metrics
 (upvote count, view count, top comments) from a Reddit post URL, and analyzes the community
-sentiment and reception using Groq's openai/gpt-oss-120b model with structured outputs.
+sentiment and reception using Groq's gpt-oss-120b model with structured outputs.
 
 Usage:
     phantom research reddit analyze "https://www.reddit.com/r/..."
@@ -23,6 +23,7 @@ from shared.paths import REPO_ROOT
 from agentic.ask_groq import ask_groq
 from reddit.scrape_reddit_post import ScrapedPostData, scrape_reddit_post
 
+GROQ_MODEL = "openai/gpt-oss-120b"
 PROMPT_PATH = os.path.join(REPO_ROOT, "agentic", "prompts", "analyse_reddit_post_sentiment.md")
 
 
@@ -61,7 +62,7 @@ class RedditPostAnalysis(BaseModel):
 # -----------------------------------------------------------------------------
 def analyze_scraped_data(data: ScrapedPostData, quiet: bool = False) -> RedditPostAnalysis:
     """
-    Sends scraped Reddit post details to Groq with openai/gpt-oss-120b
+    Sends scraped Reddit post details to Groq (GROQ_MODEL)
     and returns a structured sentiment & rating analysis.
     """
     if not os.path.exists(PROMPT_PATH):
@@ -99,12 +100,12 @@ Evaluate the sentiment, rate the post out of 10, and determine if it was positiv
 """
 
     if not quiet:
-        print("\n[*] Sending scraped data to Groq (model: openai/gpt-oss-120b)...")
+        print(f"\n[*] Sending scraped data to Groq (model: {GROQ_MODEL})...")
     analysis_result = ask_groq(
         system_prompt=system_prompt,
         user_prompt=user_prompt,
         schema=RedditPostAnalysis,
-        model="openai/gpt-oss-120b",
+        model=GROQ_MODEL,
         schema_name="reddit_post_sentiment_analysis",
         temperature=0.2,
         strict=True,
@@ -207,7 +208,7 @@ async def main():
         print("==================================================")
         print(f"Target URL:     {target_url}")
         print(f"Headful Mode:   {not args.headless}")
-        print(f"Groq Model:     openai/gpt-oss-120b")
+        print(f"Groq Model:     {GROQ_MODEL}")
         print("==================================================")
 
     # 1. Scrape post data with Playwright

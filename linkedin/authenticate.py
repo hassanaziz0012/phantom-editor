@@ -1,14 +1,13 @@
 import os
-import json
 import secrets
 import time
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 import requests
 
+from shared.jsonio import read_json, write_json_atomic
+
 # --- Configuration ---
-CLIENT_ID = os.getenv("LINKEDIN_CLIENT_ID")
-CLIENT_SECRET = os.getenv("LINKEDIN_CLIENT_SECRET")
 REDIRECT_URI = "http://localhost:8080"
 LINKEDIN_API_VERSION = os.getenv("LINKEDIN_API_VERSION", "202604")
 REQUEST_TIMEOUT = 30  # seconds
@@ -16,6 +15,18 @@ REQUEST_TIMEOUT = 30  # seconds
 # Dynamic path to save the token file in the script's directory
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 TOKEN_FILE = os.path.join(SCRIPT_DIR, "linkedin_tokens.json")
+
+def client_credentials():
+    """The LinkedIn app's (client ID, client secret) from the environment; fails fast if either is missing."""
+    client_id, client_secret = os.getenv("LINKEDIN_CLIENT_ID"), os.getenv("LINKEDIN_CLIENT_SECRET")
+    missing = [name for name, value in (("LINKEDIN_CLIENT_ID", client_id), ("LINKEDIN_CLIENT_SECRET", client_secret)) if not value]
+    if missing:
+        raise RuntimeError(
+            f"Missing {' and '.join(missing)} in .env. Create a LinkedIn app at https://www.linkedin.com/developers/apps "
+            "and copy its client ID and secret from the Auth tab."
+        )
+    return client_id, client_secret
+
 
 def parse_redirect(value, expected_state):
     """
@@ -39,14 +50,17 @@ def initialize_tokens():
     Step 1 & 2: Handles the initial 3-legged OAuth flow using the OpenID
     and member social scopes to capture your 60-day access token.
     """
+    client_id, client_secret = client_credentials()
     print("--- LinkedIn API Authorization Setup ---")
-    
+
     state = secrets.token_urlsafe(16)
-    auth_url = (
-        f"https://www.linkedin.com/oauth/v2/authorization?"
-        f"response_type=code&client_id={CLIENT_ID}&"
-        f"redirect_uri={REDIRECT_URI}&state={state}&scope=openid%20profile%20w_member_social%20email"
-    )
+    auth_url = "https://www.linkedin.com/oauth/v2/authorization?" + urlencode({
+        "response_type": "code",
+        "client_id": client_id,
+        "redirect_uri": REDIRECT_URI,
+        "state": state,
+        "scope": "openid profile w_member_social email",
+    })
     
     print(f"\n1. Open this URL in your browser and authorize the app:\n{auth_url}\n")
     auth_code = parse_redirect(input("2. Paste the full redirected URL (or just its 'code' parameter): "), state)
@@ -55,8 +69,8 @@ def initialize_tokens():
         "grant_type": "authorization_code",
         "code": auth_code,
         "redirect_uri": REDIRECT_URI,
-        "client_id": CLIENT_ID,
-        "client_secret": CLIENT_SECRET
+        "client_id": client_id,
+        "client_secret": client_secret,
     }
     headers = {"Content-Type": "application/x-www-form-urlencoded"}
     
@@ -73,10 +87,7 @@ def initialize_tokens():
         }
         
         # An access token for your account: keep it owner-only (0600)
-        fd = os.open(TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        os.chmod(TOKEN_FILE, 0o600)
-        with os.fdopen(fd, "w") as f:
-            json.dump(token_data, f, indent=4)
+        write_json_atomic(TOKEN_FILE, token_data, indent=4, mode=0o600)
         print(f"Success! Access token securely saved to {TOKEN_FILE}.")
         return token_data
     else:
@@ -97,8 +108,7 @@ def get_valid_access_token():
             )
         return token_data["access_token"]
 
-    with open(TOKEN_FILE, "r") as f:
-        tokens = json.load(f)
+    tokens = read_json(TOKEN_FILE)
 
     current_time = time.time()
     remaining_days = (tokens["access_token_expires_at"] - current_time) / 86400
@@ -119,16 +129,22 @@ def get_valid_access_token():
 
 def get_member_urn(access_token):
     """
-    Fetches the profile info via the /v2/userinfo OpenID endpoint to identify the user URN.
+    The member URN for the stored token. Fetched once from the /v2/userinfo OpenID endpoint, then cached
+    in the token file (it belongs to the token's account, and a new login rewrites the file).
     """
+    tokens = read_json(TOKEN_FILE, {})
+    if tokens.get("access_token") == access_token and tokens.get("member_urn"):
+        return tokens["member_urn"]
     headers = {
         "Authorization": f"Bearer {access_token}",
         "X-Restli-Protocol-Version": "2.0.0"
     }
     response = requests.get("https://api.linkedin.com/v2/userinfo", headers=headers, timeout=REQUEST_TIMEOUT)
     if response.status_code == 200:
-        member_id = response.json().get("sub")
-        return f"urn:li:person:{member_id}"
+        member_urn = f"urn:li:person:{response.json().get('sub')}"
+        if tokens.get("access_token") == access_token:
+            write_json_atomic(TOKEN_FILE, {**tokens, "member_urn": member_urn}, indent=4, mode=0o600)
+        return member_urn
     else:
         raise Exception(f"Failed to fetch user URN: {response.status_code} - {response.text}")
 
@@ -136,4 +152,5 @@ if __name__ == "__main__":
     if not os.path.exists(TOKEN_FILE):
         initialize_tokens()
     else:
-        print("Tokens already exist and are valid!")
+        # Raises if the token has expired, and prints how long it has left
+        get_valid_access_token()

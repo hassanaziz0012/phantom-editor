@@ -3,7 +3,7 @@ Skool Post Scraper using Playwright & Chrome DevTools Protocol (CDP).
 
 Scrapes post details (author, date posted, body, attached images, likes count,
 comments count) from any Skool post URL by attaching to a persistent native Google
-Chrome instance via CDP. Threaded comments/replies come from Skool's comments API,
+Chrome instance via CDP, reading the page's embedded JSON. Threaded comments/replies come from Skool's comments API,
 called with the same logged-in browser session.
 
 Usage:
@@ -20,14 +20,11 @@ import re
 from pathlib import Path
 from typing import List, Optional
 
-from playwright.async_api import Error as PlaywrightError, async_playwright
+from playwright.async_api import Error as PlaywrightError
 from pydantic import BaseModel, Field
 
-from browser.cdp import CDP_PORT, PROFILE_DIR, get_cdp_browser_context, get_clean_page
-
-# ==============================================================================
-# Configuration & Constants
-# ==============================================================================
+from browser.cdp import CDP_PORT, PROFILE_DIR, scraper_page
+from browser.cli import run_cli
 
 # ==============================================================================
 # Pydantic Schemas for Scraped Skool Post Data
@@ -59,18 +56,44 @@ COMMENTS_PAGE_SIZE = 25  # the API rejects larger limits
 
 
 async def get_post_meta(page) -> dict:
-    """Reads the post's ids and untruncated content from the page's __NEXT_DATA__."""
-    raw = await page.eval_on_selector("#__NEXT_DATA__", "e => e.textContent")
-    post = json.loads(raw)["props"]["pageProps"]["postTree"]["post"]
+    """Reads the post's ids, author, date, images and untruncated content from the page's __NEXT_DATA__."""
+    try:
+        raw = await page.eval_on_selector("#__NEXT_DATA__", "e => e.textContent")
+        post = json.loads(raw)["props"]["pageProps"]["postTree"]["post"]
+    except (PlaywrightError, KeyError, TypeError, ValueError) as e:
+        raise RuntimeError(
+            "Couldn't read the post from the page (is the URL a Skool post, and is Chrome logged in to Skool?)"
+        ) from e
     meta = post.get("metadata") or {}
+    user = post.get("user") or {}
+    author = f"{user.get('firstName', '')} {user.get('lastName', '')}".strip() or user.get("name") or "Unknown"
     title, content = meta.get("title") or "", _clean_text(meta.get("content"))
     return {
         "id": post["id"],
         "groupId": post["groupId"],
+        "author": author,
+        "date_posted": post.get("createdAt") or "Unknown",
+        "attached_images": _image_urls(meta.get("attachmentsData")),
         "body": f"{title}\n\n{content}".strip() if content else title,
         "likes_count": str(meta.get("upvotes", 0)),
         "comments_count": str(meta.get("comments", 0)),
     }
+
+
+def _image_urls(attachments_data: Optional[str]) -> List[str]:
+    """Full-size URLs of the post's image attachments (attachmentsData is a JSON string)."""
+    try:
+        attachments = json.loads(attachments_data or "[]")
+    except ValueError:
+        return []
+    urls = []
+    for attachment in attachments:
+        meta = attachment.get("metadata") or {}
+        if str(meta.get("content_type", "")).startswith("image/"):
+            url = meta.get("read_url") or meta.get("image_md_url")
+            if url and url not in urls:
+                urls.append(url)
+    return urls
 
 
 def _clean_text(text: Optional[str]) -> str:
@@ -98,7 +121,7 @@ async def fetch_comments(context, post_id: str, group_id: str, max_comments: int
     session. Fetches every comment when sort is "top", so ranking is over the whole thread.
     """
     base = f"{COMMENTS_API.format(post_id=post_id)}?group-id={group_id}&limit={COMMENTS_PAGE_SIZE}"
-    nodes, url = [], base
+    nodes, url, cursor = [], base, None
     while True:
         resp = await context.request.get(url)
         if not resp.ok:
@@ -111,7 +134,11 @@ async def fetch_comments(context, post_id: str, group_id: str, max_comments: int
             break
         if sort != "top" and total >= max_comments:
             break
-        url = f"{base}&created-gt={data['last']}"
+        if data["last"] == cursor:
+            # The API handed back the cursor it was just given: stop instead of looping forever
+            break
+        cursor = data["last"]
+        url = f"{base}&created-gt={cursor}"
 
     comments = [_to_comment(n) for n in nodes]
     if sort == "top":
@@ -144,7 +171,7 @@ async def scrape_skool_post(
 ) -> ScrapedSkoolPost:
     """
     Scrapes post details and threaded comments from a Skool post URL using Playwright via Chrome CDP.
-    Uses role and accessibility-based locators to expand content and parse data reliably.
+    The post and its comments both come from Skool's own JSON (the page's __NEXT_DATA__ and the comments API).
 
     Args:
         url: URL of the Skool post.
@@ -162,158 +189,38 @@ async def scrape_skool_post(
     if not quiet:
         print(f"[*] Connecting to Chrome via CDP on port {port} (profile: {profile_path})...")
 
-    async with async_playwright() as p:
-        context = await get_cdp_browser_context(
-            playwright=p,
-            profile_path=profile_path,
-            port=port,
-            headless=headless,
+    async with scraper_page(headless=headless, port=port, profile_dir=profile_path, reuse_blank=True) as page:
+        if not quiet:
+            print(f"[*] Navigating to: {url}")
+        await page.goto(url, wait_until="domcontentloaded")
+        try:
+            await page.wait_for_selector("#__NEXT_DATA__", state="attached", timeout=15000)
+        except PlaywrightError:
+            raise RuntimeError(f"Skool page didn't load: {url}")
+
+        post_meta = await get_post_meta(page)
+        if not quiet:
+            print(f"[*] Fetching comments up to {max_comments}...")
+        comments_data = await fetch_comments(
+            page.context, post_meta["id"], post_meta["groupId"], max_comments, sort
         )
 
-        page = await get_clean_page(context, reuse_blank=True)
-        try:
-            if not quiet:
-                print(f"[*] Navigating to: {url}")
-            await page.goto(url, wait_until="domcontentloaded")
+        post_obj = ScrapedSkoolPost(
+            url=url,
+            author=post_meta["author"],
+            date_posted=post_meta["date_posted"],
+            body=post_meta["body"],
+            attached_images=post_meta["attached_images"],
+            likes_count=post_meta["likes_count"],
+            comments_count=post_meta["comments_count"],
+            comments=comments_data,
+        )
 
-            # Wait for main post element to be visible
-            try:
-                await page.wait_for_selector("div[data-post-id], button:has-text('Like')", timeout=15000)
-            except Exception:
-                if not quiet:
-                    print("[!] Warning: Timed out waiting for post selector, continuing with available DOM...")
+        if not quiet:
+            total_comments_extracted = sum(1 + len(c.replies) for c in post_obj.comments)
+            print(f"[✓] Successfully scraped post by {post_obj.author} with {total_comments_extracted} comments/replies.")
 
-            await asyncio.sleep(1.5)
-
-            # ------------------------------------------------------------------
-            # 1. Expand Post "See more" text if truncated
-            # ------------------------------------------------------------------
-            try:
-                see_more_post = page.get_by_text("See more", exact=True)
-                if await see_more_post.count() > 0:
-                    await see_more_post.first.click(timeout=2000)
-                    await asyncio.sleep(0.3)
-            except PlaywrightError:
-                pass
-
-            # ------------------------------------------------------------------
-            # 2. Extract Structured Post Data
-            # ------------------------------------------------------------------
-            if not quiet:
-                print("[*] Extracting structured post details...")
-
-            extracted = await page.evaluate("""() => {
-                const data = {};
-                
-                // --- 1. POST DETAILS ---
-                const postRoot = document.querySelector('div[data-post-id]');
-                if (!postRoot) return { error: "Post container not found on page" };
-
-                // Author
-                const postAuthorLink = Array.from(postRoot.querySelectorAll('a[href*="/@"]')).find(a => {
-                    return a.innerText && /[a-zA-Z]/.test(a.innerText.trim()) && !a.innerText.trim().startsWith('@');
-                });
-                data.author = postAuthorLink ? postAuthorLink.innerText.trim().replace(/\\u00a0/g, ' ') : "Unknown";
-
-                // Date Posted
-                let postDate = "Unknown";
-                if (postAuthorLink) {
-                    const header = postAuthorLink.closest('div[class*="sc-58b51d96"]') || postAuthorLink.parentElement.parentElement.parentElement;
-                    if (header) {
-                        const m = header.innerText.match(/(\\d+[smhdwy]|yesterday|just now|\\d+\\s+(?:hours?|days?|months?|years?|minutes?)\\s+ago)/i);
-                        if (m) postDate = m[1];
-                    }
-                }
-                data.date_posted = postDate;
-
-                // Title & Body
-                const titleEl = postRoot.querySelector('div[class*="ckeDPS"], span[class*="iliBBR"]');
-                const title = titleEl ? titleEl.innerText.trim() : "";
-                
-                const bodyEl = postRoot.querySelector('div[class*="gMFF"], div[class*="ProseMirror"]');
-                let bodyText = bodyEl ? bodyEl.innerText.trim() : "";
-
-                if (title && bodyText) {
-                    data.body = title + "\\n\\n" + bodyText;
-                } else if (title) {
-                    data.body = title;
-                } else {
-                    data.body = bodyText;
-                }
-
-                // Attached Images
-                const attachedImages = [];
-                const attachmentsContainer = postRoot.querySelector('.skool-attachments-root, [class*="attachments"]');
-                if (attachmentsContainer) {
-                    const els = Array.from(attachmentsContainer.querySelectorAll('.skool-attachment, [class*="attachment"], div[style*="background-image"], img'));
-                    for (const el of els) {
-                        if (el.tagName === 'IMG' && el.src) {
-                            attachedImages.push(el.src);
-                        } else if (el.style && el.style.backgroundImage) {
-                            const m = el.style.backgroundImage.match(/url\\(["']?(.*?)["']?\\)/);
-                            if (m && m[1]) attachedImages.push(m[1]);
-                        }
-                    }
-                }
-                data.attached_images = Array.from(new Set(attachedImages));
-
-                // Likes Count
-                let likesCount = "0";
-                const likeBtns = Array.from(postRoot.querySelectorAll('button')).filter(b => b.innerText && b.innerText.includes('Like'));
-                if (likeBtns.length > 0 && likeBtns[0].parentElement) {
-                    const txt = likeBtns[0].parentElement.innerText;
-                    const m = txt.match(/Like\\s*\\n?\\s*(\\d+[kKmM]?)/i) || txt.match(/(\\d+[kKmM]?)/);
-                    if (m) likesCount = m[1];
-                }
-                data.likes_count = likesCount;
-
-                // Comments Count
-                let commentsCount = "0";
-                const commentCountEl = Array.from(postRoot.querySelectorAll('*')).find(el => el.innerText && /^\\d+\\s+comments$/i.test(el.innerText.trim()) && el.children.length === 0);
-                if (commentCountEl) {
-                    const m = commentCountEl.innerText.match(/(\\d+)/);
-                    if (m) commentsCount = m[1];
-                }
-                data.comments_count = commentsCount;
-
-                return data;
-            }""")
-
-            if "error" in extracted:
-                raise RuntimeError(extracted["error"])
-
-            # ------------------------------------------------------------------
-            # 3. Fetch Comments from Skool's comments API
-            # ------------------------------------------------------------------
-            if not quiet:
-                print(f"[*] Fetching comments up to {max_comments}...")
-            post_meta = await get_post_meta(page)
-            comments_data = await fetch_comments(
-                context, post_meta["id"], post_meta["groupId"], max_comments, sort
-            )
-
-            post_obj = ScrapedSkoolPost(
-                url=url,
-                author=extracted.get("author", "Unknown"),
-                date_posted=extracted.get("date_posted", "Unknown"),
-                # Page data has the full text; the DOM body can stay cut off at "See more"
-                body=post_meta["body"] or extracted.get("body", ""),
-                attached_images=extracted.get("attached_images", []),
-                likes_count=post_meta["likes_count"],
-                comments_count=post_meta["comments_count"],
-                comments=comments_data,
-            )
-
-            if not quiet:
-                total_comments_extracted = sum(1 + len(c.replies) for c in post_obj.comments)
-                print(f"[✓] Successfully scraped post by {post_obj.author} with {total_comments_extracted} comments/replies.")
-
-            return post_obj
-
-        finally:
-            if not quiet:
-                print("[*] Closing scraper page tab...")
-            await page.close()
+        return post_obj
 
 
 # ==============================================================================
@@ -398,19 +305,21 @@ def parse_args():
 async def main():
     args = parse_args()
 
-    scraped = await scrape_skool_post(
-        url=args.url,
-        headless=args.headless,
-        max_comments=args.max_comments,
-        port=args.port,
-        quiet=args.json,
-        sort=args.sort,
-    )
+    async def work():
+        scraped = await scrape_skool_post(
+            url=args.url,
+            headless=args.headless,
+            max_comments=args.max_comments,
+            port=args.port,
+            quiet=args.json,
+            sort=args.sort,
+        )
+        if args.json:
+            print(json.dumps(scraped.model_dump(), indent=2, ensure_ascii=False))
+        else:
+            print_formatted_post(scraped)
 
-    if args.json:
-        print(json.dumps(scraped.model_dump(), indent=2, ensure_ascii=False))
-    else:
-        print_formatted_post(scraped)
+    await run_cli(work, json_mode=args.json, action="scrape Skool post", error_fields={"url": args.url})
 
 
 if __name__ == "__main__":

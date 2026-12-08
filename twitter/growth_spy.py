@@ -27,14 +27,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
-from playwright.async_api import async_playwright
-
-from browser.cdp import get_cdp_browser_context, get_clean_page
+from browser.cdp import scraper_page
 from shared.paths import REPO_ROOT
-from twitter.feed import X_TIME_FORMAT, _unwrap, parse_tweet
+from twitter.feed import X_TIME_FORMAT, _unwrap, my_handle, parse_tweet, wait_for_x_page
 
 SPY_DIR = REPO_ROOT / "data" / "x" / "growth-spy"
-MY_HANDLE = "nothassanaziz"
 
 
 # ── Parsing ───────────────────────────────────────────────────────────────────
@@ -139,46 +136,47 @@ async def _collect(page, url: str, ops: tuple[str, ...], max_posts: int, max_scr
             pending.append(asyncio.ensure_future(read(response)))
 
     page.on("response", on_response)
-    await page.goto(url, wait_until="domcontentloaded")
-    await page.wait_for_selector("[data-testid='primaryColumn']", timeout=30000)
-    if "/login" in page.url or "/i/flow" in page.url:
-        raise RuntimeError("X isn't logged in on the p9222 Chrome profile. Log in there and retry.")
-    await page.wait_for_timeout(3500)
-    stalled = 0
-    for _ in range(max_scrolls if max_posts else 0):
-        if len(posts) >= max_posts:
-            break
-        before = len(posts)
-        await page.mouse.wheel(0, 6000)
-        await page.wait_for_timeout(2000)
+    try:
+        await page.goto(url, wait_until="domcontentloaded")
+        await wait_for_x_page(page)
+        await page.wait_for_timeout(3500)
+        stalled = 0
+        for _ in range(max_scrolls if max_posts else 0):
+            if len(posts) >= max_posts:
+                break
+            before = len(posts)
+            await page.mouse.wheel(0, 6000)
+            await page.wait_for_timeout(2000)
+            await asyncio.gather(*pending)
+            stalled = stalled + 1 if len(posts) == before else 0
+            if stalled >= 4:
+                break
         await asyncio.gather(*pending)
-        stalled = stalled + 1 if len(posts) == before else 0
-        if stalled >= 4:
-            break
-    await asyncio.gather(*pending)
-    page.remove_listener("response", on_response)
+    finally:
+        page.remove_listener("response", on_response)
     if limited and not posts and not users:
         raise RateLimited(limited[-1])
+    if limited:
+        print(f"warning: X rate limited this page; returning {len(posts)} posts, possibly fewer than asked for", file=sys.stderr)
     return posts, users
 
 
-async def profiles(handles: list[str]) -> list[dict]:
+async def _profiles_on(page, handles: list[str]) -> list[dict]:
     out = []
-    async with async_playwright() as p:
-        context = await get_cdp_browser_context(p)
-        page = await get_clean_page(context)
+    for handle in handles:
+        handle = handle.lstrip("@")
         try:
-            for handle in handles:
-                handle = handle.lstrip("@")
-                try:
-                    _, users = await _collect(page, f"https://x.com/{handle}", ("/UserByScreenName",), 0)
-                    out.append(parse_user(users[0]) if users and users[0] else {"handle": handle, "error": "not found"})
-                except Exception as e:
-                    out.append({"handle": handle, "error": str(e)})
-                await page.wait_for_timeout(1500)
-        finally:
-            await page.close()
+            _, users = await _collect(page, f"https://x.com/{handle}", ("/UserByScreenName",), 0)
+            out.append(parse_user(users[0]) if users and users[0] else {"handle": handle, "error": "not found"})
+        except Exception as e:
+            out.append({"handle": handle, "error": str(e)})
+        await page.wait_for_timeout(1500)
     return out
+
+
+async def profiles(handles: list[str]) -> list[dict]:
+    async with scraper_page() as page:
+        return await _profiles_on(page, handles)
 
 
 async def search(query: str, max_posts: int, top: bool = True) -> list[dict]:
@@ -187,18 +185,13 @@ async def search(query: str, max_posts: int, top: bool = True) -> list[dict]:
     if not top:
         params["f"] = "live"
     url = "https://x.com/search?" + urllib.parse.urlencode(params)
-    async with async_playwright() as p:
-        context = await get_cdp_browser_context(p)
-        page = await get_clean_page(context)
-        try:
-            posts, _ = await with_backoff(lambda: _collect(page, url, ("/SearchTimeline",), max_posts, max_scrolls=15))
-        finally:
-            await page.close()
+    async with scraper_page() as page:
+        posts, _ = await with_backoff(lambda: _collect(page, url, ("/SearchTimeline",), max_posts, max_scrolls=15))
     return list(posts.values())
 
 
-async def search_posts(handle: str, since: Optional[str], until: Optional[str], max_posts: int,
-                       replies: bool = False) -> list[dict]:
+async def _search_posts_on(page, handle: str, since: Optional[str], until: Optional[str], max_posts: int,
+                           replies: bool = False) -> list[dict]:
     query = f"from:{handle.lstrip('@')}"
     if since:
         query += f" since:{since}"
@@ -207,16 +200,25 @@ async def search_posts(handle: str, since: Optional[str], until: Optional[str], 
     if not replies:
         query += " -filter:replies"
     url = "https://x.com/search?" + urllib.parse.urlencode({"q": query, "src": "typed_query", "f": "live"})
-    async with async_playwright() as p:
-        context = await get_cdp_browser_context(p)
-        page = await get_clean_page(context)
-        try:
-            posts, _ = await with_backoff(lambda: _collect(page, url, ("/SearchTimeline",), max_posts))
-        finally:
-            await page.close()
+    posts, _ = await with_backoff(lambda: _collect(page, url, ("/SearchTimeline",), max_posts))
     wanted = handle.lstrip("@").lower()
     kept = [p for p in posts.values() if p["author"].lower() == wanted]
     return sorted(kept, key=lambda p: p["created_at"])
+
+
+async def search_posts(handle: str, since: Optional[str], until: Optional[str], max_posts: int,
+                       replies: bool = False) -> list[dict]:
+    async with scraper_page() as page:
+        return await _search_posts_on(page, handle, since, until, max_posts, replies)
+
+
+async def my_profile_and_posts(since: str, max_posts: int, replies: bool) -> tuple[dict, list[dict]]:
+    """Your profile and your posts since a date, in one browser connection."""
+    handle = my_handle()
+    async with scraper_page() as page:
+        profile = (await _profiles_on(page, [handle]))[0]
+        posts = await _search_posts_on(page, handle, since, None, max_posts, replies)
+    return profile, posts
 
 
 # ── Weekly rule check ─────────────────────────────────────────────────────────
@@ -283,9 +285,10 @@ def scorecard(metrics: dict, profile: dict, prev_followers: Optional[int]) -> st
         ok = value >= target if op == ">=" else value <= target
         passed += ok
         lines.append(f"| {name} | {value} | {op} {target} | {'✅' if ok else '❌'} |")
-    gained = "" if prev_followers is None else f" ({profile['followers'] - prev_followers:+d} this week)"
+    followers = profile["followers"]
+    gained = "" if prev_followers is None or followers is None else f" ({followers - prev_followers:+d} this week)"
     head = [
-        f"**Followers:** {profile['followers']}{gained}",
+        f"**Followers:** {followers if followers is not None else 'unknown'}{gained}",
         f"**Measurable rules passed:** {passed}/{len(lines) - 2 - sum('n/a' in l for l in lines)}",
         f"**Originals:** {metrics['originals']}, median {metrics['median_views']} views / {metrics['median_likes']} likes",
         "",
@@ -294,15 +297,33 @@ def scorecard(metrics: dict, profile: dict, prev_followers: Optional[int]) -> st
     return "\n".join(head + lines + tops)
 
 
+def log_followers(log: Path, today: str, followers: Optional[int]) -> Optional[int]:
+    """
+    Records today's follower count in the CSV (replacing an earlier run's row for today) and returns the
+    count from the latest earlier day to compare against. A missing count (X hid it) is never written.
+    """
+    rows = log.read_text().splitlines() if log.exists() else []
+    header, data = ["date,followers"], [r for r in rows if r and r != "date,followers"]
+    prev = None
+    for row in data:
+        day, _, count = row.partition(",")
+        if day < today and count.strip().isdigit():
+            prev = int(count)
+    if followers is not None:
+        data = [r for r in data if not r.startswith(today + ",")] + [f"{today},{followers}"]
+    log.write_text("\n".join(header + data) + "\n")
+    return prev
+
+
 def weekly_check(days: int) -> str:
     """Pulls your last `days` days, saves them to weekly/, logs followers, and returns the markdown scorecard."""
     weekly = SPY_DIR / "weekly"
     weekly.mkdir(parents=True, exist_ok=True)
     since = (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat()
-    profile = asyncio.run(profiles([MY_HANDLE]))[0]
+    handle = my_handle()
+    profile, posts = asyncio.run(my_profile_and_posts(since, 400, True))
     if "error" in profile:
-        raise RuntimeError(f"couldn't read @{MY_HANDLE}: {profile['error']}")
-    posts = asyncio.run(search_posts(MY_HANDLE, since, None, 400, replies=True))
+        raise RuntimeError(f"couldn't read @{handle}: {profile['error']}")
 
     history: list[dict] = []
     for f in sorted(weekly.glob("*.json")) + [SPY_DIR / "mine-baseline.json"]:
@@ -311,12 +332,7 @@ def weekly_check(days: int) -> str:
 
     today = datetime.now().date().isoformat()
     (weekly / f"{today}.json").write_text(json.dumps({"profile": profile, "since": since, "posts": posts}, indent=1, ensure_ascii=False))
-    log = SPY_DIR / "followers.csv"
-    rows = log.read_text().splitlines() if log.exists() else ["date,followers"]
-    prev = int(rows[-1].split(",")[1]) if len(rows) > 1 else None
-    if not rows[-1].startswith(today):
-        rows.append(f"{today},{profile['followers']}")
-    log.write_text("\n".join(rows) + "\n")
+    prev = log_followers(SPY_DIR / "followers.csv", today, profile["followers"])
 
     card = scorecard(week_metrics(posts, history), profile, prev)
     (weekly / f"{today}.md").write_text(card + "\n")
@@ -359,11 +375,8 @@ def main() -> None:
         result = asyncio.run(search(args.query, args.max, top=not args.latest))
     else:
         since = (datetime.now(timezone.utc) - timedelta(days=args.days)).date().isoformat()
-        result = {
-            "profile": asyncio.run(profiles([MY_HANDLE]))[0],
-            "since": since,
-            "posts": asyncio.run(search_posts(MY_HANDLE, since, None, 200, args.replies)),
-        }
+        profile, posts = asyncio.run(my_profile_and_posts(since, 200, args.replies))
+        result = {"profile": profile, "since": since, "posts": posts}
 
     text = json.dumps(result, indent=2, ensure_ascii=False)
     out = getattr(args, "out", None)

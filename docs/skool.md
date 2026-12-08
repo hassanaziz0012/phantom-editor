@@ -5,7 +5,7 @@ Scrapes Skool community posts and comments with Playwright over Chrome DevTools 
 ## Scripts
 
 ### [scrape_post.py](../skool/scrape_post.py)
-Scrapes one post: author, date, body, attached images, likes and comment counts, and the threaded comments and replies (read from Skool's comments API with the same logged-in session).
+Scrapes one post: author, date (ISO timestamp), body, attached images, likes and comment counts, and the threaded comments and replies. The post comes from the page's embedded `__NEXT_DATA__` JSON and the comments from Skool's comments API, both with the same logged-in session. With `--json`, errors print as `{"error": ...}` and exit 1.
 
 * **CLI Command**: `phantom research skool post <url> [--max-comments <int>] [--sort <oldest|top>] [--headless] [--json] [--port <int>]`
 * **Options**: `--max-comments` is the maximum number of comments including replies (default: `100`). `--sort` is `oldest` (thread order, default) or `top` (most liked first). `--headless` runs Chrome headless. `--json` prints only the raw JSON. `--port` is the Chrome CDP port (default: `9222`).

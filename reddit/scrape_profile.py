@@ -36,7 +36,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from playwright.async_api import async_playwright
 from pydantic import BaseModel, Field
 
 from reddit.reddit_json import (
@@ -51,13 +50,13 @@ from reddit.reddit_json import (
     post_type,
     relative_age,
 )
-from browser.cdp import CDP_PORT, PROFILE_DIR, get_cdp_browser_context, get_clean_page
-from reddit.serve import HOME_URL, RedditFetcher
+from browser.cdp import CDP_PORT, PROFILE_DIR, scraper_page
+from browser.cli import run_cli
+from reddit.fetcher import HOME_URL, RedditFetcher
 
 # ==============================================================================
 # Configuration & Constants
 # ==============================================================================
-# The Chrome profile on port 9222 that has the logged-in Reddit account; only used if Chrome isn't running yet
 
 REDDIT = "https://www.reddit.com"
 SORT_OPTIONS = ["new", "hot", "top", "controversial"]
@@ -695,12 +694,10 @@ async def scrape_profile(
     log(f"[*] Profile: {profile_url}", quiet)
     log(f"[*] Connecting to Chrome via CDP on port {port} (profile: {profile_path})...", quiet)
 
-    async with async_playwright() as p:
-        context = await get_cdp_browser_context(playwright=p, profile_path=profile_path, port=port, headless=headless)
-        page = await get_clean_page(context)
+    async with scraper_page(headless=headless, port=port, profile_dir=profile_path) as page:
+        await page.goto(HOME_URL, wait_until="domcontentloaded", timeout=30000)
+        fetcher = RedditFetcher(page)
         try:
-            await page.goto(HOME_URL, wait_until="domcontentloaded", timeout=30000)
-            fetcher = RedditFetcher(page)
 
             # The account lookup and "who am I" don't depend on each other, so they go out together
             about_url = json_url(f"{REDDIT}/user/{username}/about")
@@ -826,8 +823,7 @@ async def scrape_profile(
                 comments=comments,
             )
         finally:
-            log("[*] Closing scraper tab...", quiet)
-            await page.close()
+            await fetcher.close()
 
 
 # ==============================================================================
@@ -994,7 +990,7 @@ def parse_arguments():
 async def main():
     args = parse_arguments()
 
-    try:
+    async def work():
         scraped_data = await scrape_profile(
             user=args.user,
             max_posts=args.posts,
@@ -1007,18 +1003,12 @@ async def main():
             port=args.port,
             quiet=args.json,
         )
-
         if args.json:
             print(json.dumps(scraped_data.model_dump(), indent=2, ensure_ascii=False))
         else:
             print_scraped_profile_data(scraped_data)
-    except Exception as e:
-        if args.json:
-            print(json.dumps({"error": f"Failed to scrape profile: {e}", "user": args.user}))
-            sys.exit(1)
-        else:
-            print(f"[!] Error scraping profile: {e}", file=sys.stderr)
-            sys.exit(1)
+
+    await run_cli(work, json_mode=args.json, action="scrape profile", error_fields={"user": args.user})
 
 
 if __name__ == "__main__":

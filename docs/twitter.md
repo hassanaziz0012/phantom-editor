@@ -5,7 +5,7 @@ This directory contains automation scripts to post tweets and read the X feed us
 ## Scripts
 
 ### [post_tweet.py](../twitter/post_tweet.py)
-Automates tweeting by attaching Playwright to the shared Chrome profile (see [browser/cdp.py](../browser/cdp.py)). Supports attaching an image from the clipboard (`--image`, read with `wl-paste`/`xclip`) or from a file (`--image-file <path>`) and cross-posting to Substack Notes.
+Automates tweeting by attaching Playwright to the shared Chrome profile (see [browser/cdp.py](../browser/cdp.py)). Supports attaching an image from the clipboard (`--image`, read with `wl-paste`/`xclip`) or from a file (`--image-file <path>`) and cross-posting to Substack Notes (with the tweet's image). The text goes in with a single paste-style insert, and error toasts are matched by wording, so an unrelated pop-up isn't treated as a rejection. If X never confirms the post, the script looks at the top of your profile: found means success (with the link), not found means failure (safe to retry), and if it can't tell it exits 2 saying the tweet may have posted. If the tweet posts but the Substack note fails, the error says so, so don't re-run the whole command; post the note alone with `phantom publish substack`.
 
 * **Usage**: `phantom publish x [--image | --image-file <path>] [--substack] "tweet content"`
 
@@ -23,7 +23,7 @@ Reads your X home feed for `phantom ideas from-x`. It attaches to the logged-in 
 * `phantom research x spy profile <handle>...`: followers, following, post count, join date and bio.
 * `phantom research x spy posts <handle> [--since <date>] [--until <date>] [--max <int>] [--replies]`: an account's posts from a date window (the Latest search walks backwards from `--until`, so keep windows short for prolific accounts).
 * `phantom research x spy search "<query>" [--latest]`: search results with each author's followers and join date, used to find accounts in a niche.
-* `phantom research x spy mine [--days 7]`: your own recent posts.
-* `phantom research x spy check`: scores your last 7 days against the measured rules in `data/x/growth-spy/rules.md`, saves `weekly/<date>.json/.md` and logs followers to `followers.csv`. A Monday 9am scheduled task (`x-growth-spy-monday`) runs it, judges the remaining rules and files a Todoist task in "business".
+* `phantom research x spy mine [--days 7]`: your own recent posts. Your handle comes from `X_HANDLE` in `.env` (default `nothassanaziz`).
+* `phantom research x spy check`: scores your last 7 days against the measured rules in `data/x/growth-spy/rules.md`, saves `weekly/<date>.json/.md` and logs followers to `followers.csv` (a re-run on the same day replaces that day's row, and the change is measured against the latest earlier day; a follower count X hides is never saved). A Monday 9am scheduled task (`x-growth-spy-monday`) runs it, judges the remaining rules and files a Todoist task in "business".
 
 The research (accounts studied, findings) is in `data/x/growth-spy/report.md`, and their early posts are in `data/x/growth-spy/early-posts/`.

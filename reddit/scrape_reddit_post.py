@@ -15,17 +15,16 @@ Usage:
 import argparse
 import asyncio
 import json
-import sys
 from pathlib import Path
 from typing import List, Optional
 from urllib.parse import urlsplit
 
-from playwright.async_api import async_playwright
 from pydantic import BaseModel, Field
 
-from browser.cdp import CDP_PORT, PROFILE_DIR, get_cdp_browser_context, get_clean_page
-from reddit.navigate import goto_with_retries
-from reddit.reddit_json import check_post_data, decode_response, json_url, post_fields
+from browser.cdp import CDP_PORT, PROFILE_DIR, scraper_page
+from browser.cli import run_cli
+from reddit.fetcher import HOME_URL, RedditFetcher
+from reddit.reddit_json import check_post_data, json_url, post_fields
 
 # -----------------------------------------------------------------------------
 # Pydantic Schemas for Scraped Post Data
@@ -62,7 +61,7 @@ async def scrape_reddit_post(
 ) -> ScrapedPostData:
     """
     Scrapes post details and top comments from Reddit using Playwright attached to Chrome via CDP.
-    Always uses role/accessibility-based selectors and semantic attributes.
+    Reads the post's .json through the shared RedditFetcher (retries, blocked-page fallback).
 
     Args:
         url: Reddit post URL.
@@ -79,38 +78,26 @@ async def scrape_reddit_post(
     if not quiet:
         print(f"[*] Connecting to Chrome via CDP on port {port} (profile: {profile_path})...")
 
-    async with async_playwright() as p:
-        context = await get_cdp_browser_context(
-            playwright=p,
-            profile_path=profile_path,
-            port=port,
-            headless=headless,
-        )
-
-        page = await get_clean_page(context)
+    async with scraper_page(headless=headless, port=port, profile_dir=profile_path) as page:
+        post_url = url
+        if "/comments/" not in urlsplit(url).path:
+            # Share links (/r/<sub>/s/<id>, redd.it/<id>) only redirect to the post, so follow
+            # the redirect first and fetch the .json of the post it lands on
+            await page.goto(url, wait_until="commit", timeout=30000)
+            post_url = page.url
+        await page.goto(HOME_URL, wait_until="domcontentloaded", timeout=30000)
+        fetcher = RedditFetcher(page)
         try:
-            post_url = url
-            if "/comments/" not in urlsplit(url).path:
-                # Share links (/r/<sub>/s/<id>, redd.it/<id>) only redirect to the post, so follow
-                # the redirect first and fetch the .json of the post it lands on
-                await page.goto(url, wait_until="commit", timeout=30000)
-                post_url = page.url
             target_url = json_url(post_url)
             if not quiet:
-                print(f"[*] Navigating to: {target_url}")
-
-            response = await goto_with_retries(page, target_url, quiet=quiet)
-
-            data = check_post_data(url, decode_response(url, response.status, await response.text()))
-            scraped = ScrapedPostData(**post_fields(url, data, max_comments))
+                print(f"[*] Fetching: {target_url}")
+            data = check_post_data(post_url, await fetcher.get_json(target_url))
+            scraped = ScrapedPostData(**post_fields(post_url, data, max_comments))
             if not quiet:
                 print(f"[✓] Successfully scraped post metrics and {len(scraped.top_comments)} comments.")
             return scraped
-
         finally:
-            if not quiet:
-                print("[*] Closing scraper tab...")
-            await page.close()
+            await fetcher.close()
 
 
 def print_scraped_post_data(data: ScrapedPostData):
@@ -186,7 +173,7 @@ def parse_arguments():
 async def main():
     args = parse_arguments()
 
-    try:
+    async def work():
         scraped_data = await scrape_reddit_post(
             url=args.url,
             headless=args.headless,
@@ -194,18 +181,12 @@ async def main():
             port=args.port,
             quiet=args.json,
         )
-
         if args.json:
             print(json.dumps(scraped_data.model_dump(), indent=2))
         else:
             print_scraped_post_data(scraped_data)
-    except Exception as e:
-        if args.json:
-            print(json.dumps({"error": f"Failed to scrape post: {e}", "url": args.url}))
-            sys.exit(1)
-        else:
-            print(f"[!] Error scraping post: {e}", file=sys.stderr)
-            sys.exit(1)
+
+    await run_cli(work, json_mode=args.json, action="scrape post", error_fields={"url": args.url})
 
 
 if __name__ == "__main__":

@@ -20,10 +20,11 @@ from pathlib import Path
 from typing import List, Optional, Set
 from urllib.parse import urljoin, urlparse
 
-from playwright.async_api import Page, TimeoutError as PlaywrightTimeoutError, async_playwright
+from playwright.async_api import Page, TimeoutError as PlaywrightTimeoutError
 from pydantic import BaseModel, Field
 
-from browser.cdp import CDP_PORT, PROFILE_DIR, get_cdp_browser_context, get_clean_page
+from browser.cdp import CDP_PORT, PROFILE_DIR, scraper_page
+from browser.cli import run_cli
 
 # ==============================================================================
 # Configuration & Constants
@@ -96,10 +97,7 @@ FEED_WAIT_MS = 2000
 
 
 async def wait_for_feed(page: Page, community_slug: str, previous: Optional[str]) -> None:
-    """Wait until the feed lists posts, and a different first post than ``previous``, for at most FEED_WAIT_MS.
-
-    The old fixed 2 s pause was the most this ever needed; usually the posts are already there.
-    """
+    """Wait until the feed lists posts, and a different first post than ``previous``, for at most FEED_WAIT_MS."""
     try:
         await page.wait_for_function(
             f"([slug, previous]) => {{ const first = ({FIRST_POST_JS})(slug); return first && first !== previous; }}",
@@ -138,8 +136,6 @@ async def scrape_community(
 ) -> ScrapedCommunityPosts:
     """
     Scrapes post titles and URLs from a Skool community page across pagination.
-    Uses Playwright's role and accessibility-based locators to navigate pages
-    and extract data reliably.
 
     Args:
         url: URL of the Skool community (e.g. 'https://www.skool.com/maker-zero').
@@ -160,141 +156,128 @@ async def scrape_community(
         print(f"[*] Target Community: {base_url} (Slug: {community_slug})")
         print(f"[*] Target Limit: {limit} posts")
 
-    async with async_playwright() as p:
-        context = await get_cdp_browser_context(
-            playwright=p,
-            profile_path=profile_path,
-            port=port,
-            headless=headless,
-        )
+    async with scraper_page(headless=headless, port=port, profile_dir=profile_path, reuse_blank=True) as page:
+        if not quiet:
+            print(f"[*] Navigating to: {base_url}")
+        await page.goto(base_url, wait_until="domcontentloaded")
 
-        page = await get_clean_page(context, reuse_blank=True)
-        try:
+        # Wait (up to FEED_WAIT_MS) for post feed links to render
+        await wait_for_feed(page, community_slug, previous=None)
+
+        collected_posts: List[PostItem] = []
+        seen_urls: Set[str] = set()
+        page_num = 1
+        max_pages = max(50, (limit // 20) + 10)
+
+        while len(collected_posts) < limit and page_num <= max_pages:
             if not quiet:
-                print(f"[*] Navigating to: {base_url}")
-            await page.goto(base_url, wait_until="domcontentloaded")
+                print(f"[*] Scraping Page {page_num} (Collected so far: {len(collected_posts)}/{limit})...")
 
-            # Wait (up to FEED_WAIT_MS) for post feed links to render
-            await wait_for_feed(page, community_slug, previous=None)
+            # Read every visible link's href and text in one round trip; asking per
+            # link cost two CDP calls each, and a feed page has well over 100 links
+            links = await page.evaluate(VISIBLE_LINKS_JS)
 
-            collected_posts: List[PostItem] = []
-            seen_urls: Set[str] = set()
-            page_num = 1
-            max_pages = max(50, (limit // 20) + 10)
-
-            while len(collected_posts) < limit and page_num <= max_pages:
-                if not quiet:
-                    print(f"[*] Scraping Page {page_num} (Collected so far: {len(collected_posts)}/{limit})...")
-
-                # Read every visible link's href and text in one round trip; asking per
-                # link cost two CDP calls each, and a feed page has well over 100 links
-                links = await page.evaluate(VISIBLE_LINKS_JS)
-
-                new_on_page = 0
-                for link in links:
-                    if len(collected_posts) >= limit:
-                        break
-
-                    href = link["href"]
-                    if not href:
-                        continue
-
-                    # Resolve absolute URL
-                    full_url = urljoin("https://www.skool.com", href)
-                    parsed = urlparse(full_url)
-
-                    # Must match /<community_slug>/<post_slug>
-                    parts = [seg for seg in parsed.path.split("/") if seg]
-                    if len(parts) != 2 or parts[0].lower() != community_slug.lower():
-                        continue
-
-                    slug = parts[1].lower()
-                    if slug in NON_POST_SLUGS or slug.startswith("-") or slug.startswith("@"):
-                        continue
-
-                    # Exclude comment links (?p=...) or sidebar referral links (?utm_...)
-                    if parsed.query:
-                        continue
-
-                    canonical_post_url = f"https://www.skool.com/{parts[0]}/{parts[1]}"
-                    if canonical_post_url in seen_urls:
-                        continue
-
-                    title = (link["text"] or "").strip()
-
-                    # Filter out empty texts or metadata labels (e.g. comment timestamps)
-                    if not title or title.startswith("New comment") or title.startswith("Last comment") or title.startswith("View ") or title.isdigit():
-                        continue
-
-                    # Record unique post
-                    seen_urls.add(canonical_post_url)
-                    collected_posts.append(PostItem(title=title, url=canonical_post_url))
-                    new_on_page += 1
-
-                    if not quiet:
-                        print(f"    [{len(collected_posts):>3}] {title} -> {canonical_post_url}")
-
-                if not quiet:
-                    print(f"[*] Added {new_on_page} posts from Page {page_num} (Total: {len(collected_posts)}/{limit})")
-
+            new_on_page = 0
+            for link in links:
                 if len(collected_posts) >= limit:
                     break
 
-                # If no new posts were found on this page, stop to prevent infinite pagination
-                if new_on_page == 0:
-                    if not quiet:
-                        print("[*] No new posts detected on this page. Reached end of feed.")
-                    break
+                href = link["href"]
+                if not href:
+                    continue
 
-                # Locate Next pagination button using role-based selector
-                next_button = page.get_by_role("button", name=re.compile(r"^Next", re.I))
-                btn_count = await next_button.count()
-                if btn_count == 0:
-                    if not quiet:
-                        print("[*] No 'Next' pagination button found. Reached last page.")
-                    break
+                # Resolve absolute URL
+                full_url = urljoin("https://www.skool.com", href)
+                parsed = urlparse(full_url)
 
-                first_post_url = await page.evaluate(FIRST_POST_JS, community_slug)
-                first_next = next_button.first
-                is_enabled = await first_next.is_enabled()
-                is_visible = await first_next.is_visible()
+                # Must match /<community_slug>/<post_slug>
+                parts = [seg for seg in parsed.path.split("/") if seg]
+                if len(parts) != 2 or parts[0].lower() != community_slug.lower():
+                    continue
 
-                if not is_enabled or not is_visible:
-                    if not quiet:
-                        print("[*] 'Next' pagination button is disabled or not visible. Reached last page.")
-                    break
+                slug = parts[1].lower()
+                if slug in NON_POST_SLUGS or slug.startswith("-") or slug.startswith("@"):
+                    continue
+
+                # Exclude comment links (?p=...) or sidebar referral links (?utm_...)
+                if parsed.query:
+                    continue
+
+                canonical_post_url = f"https://www.skool.com/{parts[0]}/{parts[1]}"
+                if canonical_post_url in seen_urls:
+                    continue
+
+                title = (link["text"] or "").strip()
+
+                # Filter out empty texts or metadata labels (e.g. comment timestamps)
+                if not title or title.startswith("New comment") or title.startswith("Last comment") or title.startswith("View ") or title.isdigit():
+                    continue
+
+                # Record unique post
+                seen_urls.add(canonical_post_url)
+                collected_posts.append(PostItem(title=title, url=canonical_post_url))
+                new_on_page += 1
 
                 if not quiet:
-                    print("[*] Navigating to next page...")
-
-                try:
-                    await first_next.scroll_into_view_if_needed()
-                    await first_next.click(timeout=5000)
-                except Exception as click_err:
-                    if not quiet:
-                        print(f"[!] Could not click Next button ({click_err}). Stopping pagination.")
-                    break
-
-                page_num += 1
-                # Wait (up to FEED_WAIT_MS) for the feed to show the next page's posts
-                await wait_for_feed(page, community_slug, previous=first_post_url)
-
-            result = ScrapedCommunityPosts(
-                community_url=base_url,
-                community_slug=community_slug,
-                total_scraped=len(collected_posts),
-                posts=collected_posts,
-            )
+                    print(f"    [{len(collected_posts):>3}] {title} -> {canonical_post_url}")
 
             if not quiet:
-                print(f"\n[✓] Successfully scraped {len(result.posts)} posts from {base_url}.")
+                print(f"[*] Added {new_on_page} posts from Page {page_num} (Total: {len(collected_posts)}/{limit})")
 
-            return result
+            if len(collected_posts) >= limit:
+                break
 
-        finally:
+            # If no new posts were found on this page, stop to prevent infinite pagination
+            if new_on_page == 0:
+                if not quiet:
+                    print("[*] No new posts detected on this page. Reached end of feed.")
+                break
+
+            # Locate Next pagination button using role-based selector
+            next_button = page.get_by_role("button", name=re.compile(r"^Next", re.I))
+            btn_count = await next_button.count()
+            if btn_count == 0:
+                if not quiet:
+                    print("[*] No 'Next' pagination button found. Reached last page.")
+                break
+
+            first_post_url = await page.evaluate(FIRST_POST_JS, community_slug)
+            first_next = next_button.first
+            is_enabled = await first_next.is_enabled()
+            is_visible = await first_next.is_visible()
+
+            if not is_enabled or not is_visible:
+                if not quiet:
+                    print("[*] 'Next' pagination button is disabled or not visible. Reached last page.")
+                break
+
             if not quiet:
-                print("[*] Closing scraper page tab...")
-            await page.close()
+                print("[*] Navigating to next page...")
+
+            try:
+                await first_next.scroll_into_view_if_needed()
+                await first_next.click(timeout=5000)
+            except Exception as click_err:
+                if not quiet:
+                    print(f"[!] Could not click Next button ({click_err}). Stopping pagination.")
+                break
+
+            page_num += 1
+            # Wait (up to FEED_WAIT_MS) for the feed to show the next page's posts
+            await wait_for_feed(page, community_slug, previous=first_post_url)
+
+        result = ScrapedCommunityPosts(
+            community_url=base_url,
+            community_slug=community_slug,
+            total_scraped=len(collected_posts),
+            posts=collected_posts,
+        )
+
+        if not quiet:
+            print(f"\n[✓] Successfully scraped {len(result.posts)} posts from {base_url}.")
+
+        return result
+
 
 
 # ==============================================================================
@@ -364,26 +347,28 @@ def parse_args():
 async def main():
     args = parse_args()
 
-    scraped = await scrape_community(
-        url=args.url,
-        limit=args.limit,
-        headless=args.headless,
-        port=args.port,
-        quiet=args.json,
-    )
+    async def work():
+        scraped = await scrape_community(
+            url=args.url,
+            limit=args.limit,
+            headless=args.headless,
+            port=args.port,
+            quiet=args.json,
+        )
 
-    if args.output:
-        out_path = Path(args.output)
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(out_path, "w", encoding="utf-8") as f:
-            f.write(json.dumps(scraped.model_dump(), indent=2, ensure_ascii=False))
-        if not args.json:
-            print(f"[✓] Saved {scraped.total_scraped} posts to {out_path.resolve()}")
+        if args.output:
+            out_path = Path(args.output)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(json.dumps(scraped.model_dump(), indent=2, ensure_ascii=False), encoding="utf-8")
+            if not args.json:
+                print(f"[✓] Saved {scraped.total_scraped} posts to {out_path.resolve()}")
 
-    if args.json:
-        print(json.dumps(scraped.model_dump(), indent=2, ensure_ascii=False))
-    else:
-        print_formatted_results(scraped)
+        if args.json:
+            print(json.dumps(scraped.model_dump(), indent=2, ensure_ascii=False))
+        else:
+            print_formatted_results(scraped)
+
+    await run_cli(work, json_mode=args.json, action="scrape Skool community", error_fields={"url": args.url})
 
 
 if __name__ == "__main__":

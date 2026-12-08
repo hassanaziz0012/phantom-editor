@@ -12,14 +12,13 @@ import json
 import os
 import shutil
 import subprocess
-import tempfile
 import time
 import urllib.request
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from playwright.async_api import BrowserContext, Page
+from playwright.async_api import BrowserContext, Page, async_playwright
 
 # The logged-in Chrome profile every browser automation shares. PHANTOM_CDP_PROFILE overrides it.
 PROFILE_DIR = Path(os.environ.get("PHANTOM_CDP_PROFILE") or Path.home() / "Desktop" / "browser-profiles" / "p9222").expanduser()
@@ -155,7 +154,11 @@ def cleanup_stale_locks(profile_path: Path) -> None:
 def _launch_lock(profile_path: Path):
     """An exclusive flock per profile, so scrapers starting together launch one Chrome between them."""
     name = hashlib.sha1(str(profile_path).encode()).hexdigest()[:12]
-    with open(Path(tempfile.gettempdir()) / f"phantom-chrome-{name}.lock", "w") as f:
+    # Per-user directory, not the shared /tmp, so another account can't pre-create or hijack the lock file
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR")
+    lock_dir = Path(runtime_dir) if runtime_dir and os.access(runtime_dir, os.W_OK) else Path.home() / ".cache" / "phantom"
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    with open(lock_dir / f"phantom-chrome-{name}.lock", "w") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         try:
             yield
@@ -255,3 +258,29 @@ async def get_clean_page(context: BrowserContext, reuse_blank: bool = False) -> 
             if page.url in BLANK_PAGE_URLS:
                 return page
     return await context.new_page()
+
+
+@asynccontextmanager
+async def scraper_page(
+    headless: bool = False,
+    port: int = CDP_PORT,
+    profile_dir: Optional[Path] = None,
+    reuse_blank: bool = False,
+):
+    """
+    Playwright attached to the shared Chrome, yielding one tab for the caller's work. The tab is
+    closed afterwards (even on errors) and Chrome is left running.
+    """
+    async with async_playwright() as playwright:
+        context = await get_cdp_browser_context(
+            playwright, profile_path=profile_dir or PROFILE_DIR, port=port, headless=headless
+        )
+        page = await get_clean_page(context, reuse_blank=reuse_blank)
+        try:
+            yield page
+        finally:
+            try:
+                await page.close()
+            except Exception:
+                # The tab or browser is already gone
+                pass

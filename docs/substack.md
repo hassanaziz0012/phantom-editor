@@ -8,7 +8,7 @@ Follows the persistent Chrome CDP standard:
 - Attaches to Google Chrome via CDP on port `9222`.
 - Shares the central browser profile (`~/Desktop/browser-profiles/p9222`), keeping sessions and cookies intact.
 - Uses role and accessibility-based selectors for reliability.
-- Injects stealth scripts to mask automation flags and grants clipboard permissions to retrieve direct post URLs.
+- Injects stealth scripts to mask automation flags. It needs no clipboard access.
 
 ## Scripts
 
@@ -46,7 +46,7 @@ Automates publishing short-form Substack Notes with optional image or video atta
   ```
 
 * **Options**:
-  - `text` *(positional)*: Text content of the note or path to a text file.
+  - `text` *(positional)*: Text content of the note. Always treated as text, never as a file path; use `-f` for a file.
   - `-f, --file`: Path to a text file containing the note content.
   - `-t, --text`: Alternative flag for note text content.
   - `-i, --image, --images`: One or more paths to image files (`.png`, `.jpg`, `.jpeg`, `.webp`).
@@ -61,4 +61,4 @@ Automates publishing short-form Substack Notes with optional image or video atta
   - Types the note text into the rich-text composer.
   - Monitors the *"Post"* button until uploads finish processing and clicks to publish.
   - Waits for Substack's "Note sent" toast (or the composer closing). Fails on a "Failed to send note" toast, or if neither happens within 30 seconds.
-  - Finds the new note on your own profile (`substack.com/@<handle>`, from the `SUBSTACK_HANDLE` env var or the logged-in user's `/api/v1/user/profile/self`) and prints its URL. If it can't find your note, it prints a warning instead of a guessed link.
+  - Finds the new note on your own profile (the one that wasn't there before posting) (`substack.com/@<handle>`, from the `SUBSTACK_HANDLE` env var or the logged-in user's `/api/v1/user/profile/self`) and prints its URL. If it can't find your note, it prints a warning instead of a guessed link.

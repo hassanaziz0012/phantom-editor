@@ -11,17 +11,38 @@ from __future__ import annotations
 
 import asyncio
 import math
+import os
 import sys
 from datetime import datetime, timezone
 from typing import Optional
 
-from playwright.async_api import async_playwright
+from browser.cdp import scraper_page
 
-from browser.cdp import get_cdp_browser_context, get_clean_page
+DEFAULT_HANDLE = "nothassanaziz"
+
+
+def my_handle() -> str:
+    """Your own X handle, without the @ (X_HANDLE in .env)."""
+    return (os.environ.get("X_HANDLE") or DEFAULT_HANDLE).lstrip("@")
+
 
 HOME_URL = "https://x.com/home"
 TIMELINE_OPS = ("/HomeTimeline", "/HomeLatestTimeline")
 X_TIME_FORMAT = "%a %b %d %H:%M:%S %z %Y"
+
+
+LOGGED_OUT_MESSAGE = "X isn't logged in on the p9222 Chrome profile. Log in there and retry."
+
+# True once the page shows X's content, or X has sent a logged-out browser to its login flow
+_PAGE_SETTLED_JS = """() => /\\/(login|i\\/flow)/.test(location.pathname)
+    || !!document.querySelector("[data-testid='primaryColumn']")"""
+
+
+async def wait_for_x_page(page, timeout_ms: int = 30000) -> None:
+    """Waits for an X page to show its content, failing at once with a clear error if X wants a login."""
+    await page.wait_for_function(_PAGE_SETTLED_JS, timeout=timeout_ms)
+    if "/login" in page.url or "/i/flow" in page.url:
+        raise RuntimeError(LOGGED_OUT_MESSAGE)
 
 
 # ── Parsing ───────────────────────────────────────────────────────────────────
@@ -148,28 +169,28 @@ async def scrape_feed(target_posts: int = 200, following: bool = False, max_scro
     posts: dict[str, dict] = {}
     pending: list[asyncio.Task] = []
 
-    async with async_playwright() as p:
-        context = await get_cdp_browser_context(p)
-        page = await get_clean_page(context)
+    limited: list = []
 
-        async def read(response):
-            try:
-                for tweet in tweets_from_timeline(await response.json()):
-                    post = parse_tweet(tweet, now)
-                    posts[post["id"]] = post
-            except Exception as e:  # one bad response shouldn't stop the scroll
-                print(f"warning: skipped a timeline response ({e})", file=sys.stderr)
+    async def read(response):
+        if response.status == 429:
+            limited.append(response)
+            return
+        try:
+            for tweet in tweets_from_timeline(await response.json()):
+                post = parse_tweet(tweet, now)
+                posts[post["id"]] = post
+        except Exception as e:  # one bad response shouldn't stop the scroll
+            print(f"warning: skipped a timeline response ({e})", file=sys.stderr)
 
-        def on_response(response):
-            if "/graphql/" in response.url and any(op in response.url for op in TIMELINE_OPS):
-                pending.append(asyncio.ensure_future(read(response)))
+    def on_response(response):
+        if "/graphql/" in response.url and any(op in response.url for op in TIMELINE_OPS):
+            pending.append(asyncio.ensure_future(read(response)))
 
+    async with scraper_page() as page:
         page.on("response", on_response)
         try:
             await page.goto(HOME_URL, wait_until="domcontentloaded")
-            await page.wait_for_selector("[data-testid='primaryColumn']", timeout=30000)
-            if "/login" in page.url or "/i/flow" in page.url:
-                raise RuntimeError("X isn't logged in on the p9222 Chrome profile. Log in there and retry.")
+            await wait_for_x_page(page)
             if following:
                 await page.get_by_role("tab", name="Following").click()
             await page.wait_for_timeout(4000)
@@ -187,8 +208,11 @@ async def scrape_feed(target_posts: int = 200, following: bool = False, max_scro
                     break
             await asyncio.gather(*pending)
         finally:
-            await page.close()
+            page.remove_listener("response", on_response)
 
+    if limited:
+        print(f"warning: X rate limited the feed; returning {len(posts)} posts, fewer than the {target_posts} asked for",
+              file=sys.stderr)
     return list(posts.values())
 
 

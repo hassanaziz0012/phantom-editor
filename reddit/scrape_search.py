@@ -31,19 +31,17 @@ Usage:
 import argparse
 import asyncio
 import json
-import sys
 import urllib.parse
 from datetime import datetime
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from playwright.async_api import async_playwright
 from pydantic import BaseModel, Field
 
-from browser.cdp import CDP_PORT, PROFILE_DIR, get_cdp_browser_context, get_clean_page
-from reddit.navigate import goto_with_retries
+from browser.cdp import CDP_PORT, PROFILE_DIR, scraper_page
+from browser.cli import run_cli
 from reddit.reddit_json import relative_age
-from reddit.serve import HOME_URL, RedditFetcher
+from reddit.fetcher import HOME_URL, RedditFetcher
 
 # ==============================================================================
 # Configuration & Constants
@@ -202,18 +200,10 @@ async def scrape_search(
         print(f"[*] Target URL: {search_url}")
         print(f"[*] Connecting to Chrome via CDP on port {port} (profile: {profile_path})...")
 
-    async with async_playwright() as p:
-        context = await get_cdp_browser_context(
-            playwright=p,
-            profile_path=profile_path,
-            port=port,
-            headless=headless,
-        )
-
-        page = await get_clean_page(context)
+    async with scraper_page(headless=headless, port=port, profile_dir=profile_path) as page:
+        await page.goto(HOME_URL, wait_until="domcontentloaded", timeout=30000)
+        fetcher = RedditFetcher(page)
         try:
-            await goto_with_retries(page, HOME_URL, quiet=quiet)
-            fetcher = RedditFetcher(page)
 
             scraped_items: List[SearchPostItem] = []
             seen_ids = set()
@@ -249,9 +239,7 @@ async def scrape_search(
             )
 
         finally:
-            if not quiet:
-                print("[*] Closing scraper tab...")
-            await page.close()
+            await fetcher.close()
 
 
 # ==============================================================================
@@ -340,7 +328,7 @@ async def main():
     args = parse_arguments()
     query = " ".join(args.query)
 
-    try:
+    async def work():
         scraped_data = await scrape_search(
             query=query,
             sort=args.sort,
@@ -350,18 +338,13 @@ async def main():
             port=args.port,
             quiet=args.json,
         )
-
         if args.json:
             print(json.dumps(scraped_data.model_dump(), indent=2))
         else:
             print_scraped_search_data(scraped_data)
-    except Exception as e:
-        if args.json:
-            print(json.dumps({"error": f"Failed to scrape search results: {e}", "query": query, "posts": []}))
-            sys.exit(1)
-        else:
-            print(f"[!] Error scraping search results: {e}", file=sys.stderr)
-            sys.exit(1)
+
+    await run_cli(work, json_mode=args.json, action="scrape search results",
+                  error_fields={"query": query, "posts": []})
 
 
 if __name__ == "__main__":

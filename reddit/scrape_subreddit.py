@@ -25,16 +25,15 @@ import argparse
 import asyncio
 import json
 import re
-import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from playwright.async_api import async_playwright, Page
 from pydantic import BaseModel, Field
 
-from browser.cdp import CDP_PORT, PROFILE_DIR, get_cdp_browser_context, get_clean_page
-from reddit.navigate import goto_with_retries
-from reddit.reddit_json import collect_feed_items, decode_response, listing_data
+from browser.cdp import CDP_PORT, PROFILE_DIR, scraper_page
+from browser.cli import run_cli
+from reddit.fetcher import HOME_URL, RedditFetcher
+from reddit.reddit_json import collect_feed_items, listing_data
 
 # ==============================================================================
 # Configuration & Constants
@@ -116,15 +115,6 @@ class ScrapedSubredditData(BaseModel):
 # ==============================================================================
 # Scraper Implementation
 # ==============================================================================
-async def fetch_listing(page: Page, url: str, quiet: bool = False) -> Dict[str, Any]:
-    """
-    Loads one page of a feed's .json listing in the tab and returns its "data" object
-    (posts under "children", the next page's cursor under "after").
-    """
-    response = await goto_with_retries(page, url, quiet=quiet)
-    return listing_data(url, decode_response(url, response.status, await response.text()))
-
-
 async def scrape_subreddit(
     subreddit_input: str,
     feed_type: str = "best",
@@ -158,20 +148,17 @@ async def scrape_subreddit(
         print(f"[*] Target URL: {feed_url}")
         print(f"[*] Connecting to Chrome via CDP on port {port} (profile: {profile_path})...")
 
-    async with async_playwright() as p:
-        context = await get_cdp_browser_context(
-            playwright=p,
-            profile_path=profile_path,
-            port=port,
-            headless=headless,
-        )
-
-        page = await get_clean_page(context)
+    async with scraper_page(headless=headless, port=port, profile_dir=profile_path) as page:
+        await page.goto(HOME_URL, wait_until="domcontentloaded", timeout=30000)
+        fetcher = RedditFetcher(page)
         try:
             if not quiet:
-                print(f"[*] Navigating to: {feed_url}")
+                print(f"[*] Fetching: {feed_url}")
 
-            items = await collect_feed_items(lambda u: fetch_listing(page, u, quiet), feed_url, limit)
+            async def fetch_listing(url: str) -> Dict[str, Any]:
+                return listing_data(url, await fetcher.get_json(url))
+
+            items = await collect_feed_items(fetch_listing, feed_url, limit)
             scraped_items = [SubredditPostItem(**item) for item in items]
 
             if not quiet:
@@ -184,11 +171,8 @@ async def scrape_subreddit(
                 total_scraped=len(scraped_items),
                 posts=scraped_items,
             )
-
         finally:
-            if not quiet:
-                print("[*] Closing scraper tab...")
-            await page.close()
+            await fetcher.close()
 
 
 # ==============================================================================
@@ -346,7 +330,7 @@ async def main():
     args = parse_arguments()
     feed_type = args.feed or "best"
 
-    try:
+    async def work():
         scraped_data = await scrape_subreddit(
             subreddit_input=args.subreddit,
             feed_type=feed_type,
@@ -355,18 +339,13 @@ async def main():
             port=args.port,
             quiet=args.json,
         )
-
         if args.json:
             print(json.dumps(scraped_data.model_dump(), indent=2))
         else:
             print_scraped_subreddit_data(scraped_data)
-    except Exception as e:
-        if args.json:
-            print(json.dumps({"error": f"Failed to scrape subreddit feed: {e}", "subreddit": args.subreddit, "posts": []}))
-            sys.exit(1)
-        else:
-            print(f"[!] Error scraping subreddit feed: {e}", file=sys.stderr)
-            sys.exit(1)
+
+    await run_cli(work, json_mode=args.json, action="scrape subreddit feed",
+                  error_fields={"subreddit": args.subreddit, "posts": []})
 
 
 if __name__ == "__main__":

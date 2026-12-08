@@ -47,7 +47,7 @@ COMMANDS=(
     "publish;x,tweet,twitter;r;py twitter.post_tweet;[--image | --image-file <path>] [--substack] <tweet_content>"
     "publish;substack;;py substack.post_note;[<text>] [-f <file>] [-i <images>...] [-v <video>] [--headless]"
     "publish;linkedin;;py linkedin.new_post;[<text>] [-f <file>] [-i <images>...] [--url <url>] [--title <title>] [--description <text>] [--thumbnail <image>]"
-    "publish;devto;;py devto.post;<markdown_file> [-t <title>] [--tags <tags>...] [-c <cover>] [--canonical-url <url>] [--series <name>] [--schedule \"YYYY-MM-DD HH:MM\"] [--draft]"
+    "publish;devto;;py devto.post;<markdown_file> [-t <title>] [--tags <tags>...] [-c <cover_image_url>] [--canonical-url <url>] [--series <name>] [--schedule \"YYYY-MM-DD HH:MM\"] [--draft]"
     "publish;email,emails;;py emails.resend_broadcast;--title <title> --description <desc> --url <url> [arguments]"
     "publish;yap;;py content.yap_to_post;--platform <linkedin|substack> [-f <file> | -t <text>] [--no-sheet] [--sheet-id <id>]"
 

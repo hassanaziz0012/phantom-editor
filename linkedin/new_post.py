@@ -1,6 +1,8 @@
 import argparse
 import sys
-from pathlib import Path
+import time
+from urllib.parse import quote
+
 import requests
 
 from linkedin.authenticate import (
@@ -9,6 +11,10 @@ from linkedin.authenticate import (
     get_valid_access_token,
     get_member_urn,
 )
+from shared.posting import read_post_text, validate_media
+
+# A post that just went through shows up in your recent posts with a timestamp inside this window
+RECENT_POST_SECONDS = 15 * 60
 
 _LITTLE_RESERVED = set('\\|{}@[]()<>#*_~')
 
@@ -113,14 +119,56 @@ def create_post(text_content, image_paths=None, link_details=None):
     
     # Publish the post
     post_url = "https://api.linkedin.com/v2/posts"
-    response = requests.post(post_url, json=payload, headers=headers, timeout=REQUEST_TIMEOUT)
-    
+    try:
+        response = requests.post(post_url, json=payload, headers=headers, timeout=REQUEST_TIMEOUT)
+    except requests.RequestException as e:
+        # The request may have reached LinkedIn before the connection failed
+        return resolve_unclear_post(headers, author_urn, text_content, f"no answer from LinkedIn ({e})")
+
     if response.status_code == 201:
+        post_id = response.headers.get("x-linkedin-id")
         print("Post created successfully!")
-        return response.headers.get("x-linkedin-id")
-    else:
-        print(f"Failed to create post: {response.status_code} - {response.text}")
-        return None
+        if post_id:
+            print(f"Link: {post_link(post_id)}")
+        return post_id
+    if response.status_code >= 500:
+        return resolve_unclear_post(headers, author_urn, text_content, f"LinkedIn answered HTTP {response.status_code}")
+    print(f"Failed to create post: {response.status_code} - {response.text}")
+    return None
+
+
+def post_link(post_id):
+    return f"https://www.linkedin.com/feed/update/{post_id}/"
+
+
+def resolve_unclear_post(headers, author_urn, text_content, why):
+    """
+    After an unclear outcome, looks for the post among your latest ones. Found: success with its link.
+    Not found: failure. Can't tell (the API may not let this app read posts): says the post may exist.
+    """
+    print(f"Unclear whether the post went through: {why}. Checking your recent posts...", file=sys.stderr)
+    try:
+        response = requests.get(
+            f"https://api.linkedin.com/rest/posts?author={quote(author_urn, safe='')}&q=author&count=10",
+            headers={k: v for k, v in headers.items() if k != "Content-Type"},
+            timeout=REQUEST_TIMEOUT,
+        )
+        response.raise_for_status()
+        elements = response.json().get("elements", [])
+    except (requests.RequestException, ValueError) as e:
+        print(f"Could not check ({e}). The post may have posted: check your LinkedIn profile before retrying.", file=sys.stderr)
+        raise SystemExit(2)
+
+    wanted = " ".join(escape_little_text(text_content).split())[:60]
+    cutoff_ms = (time.time() - RECENT_POST_SECONDS) * 1000
+    for post in elements:
+        if " ".join((post.get("commentary") or "").split()).startswith(wanted) and post.get("createdAt", 0) >= cutoff_ms:
+            print("Post found on your profile, so it did go through.")
+            print(f"Link: {post_link(post['id'])}")
+            return post["id"]
+    print("The post is not on your profile, so it was not posted. Safe to retry.")
+    return None
+
 
 def main():
     parser = argparse.ArgumentParser(description="Publish a post to LinkedIn.")
@@ -134,18 +182,22 @@ def main():
 
     args = parser.parse_args()
 
-    text = args.text
-    if not text and args.file:
-        file_path = Path(args.file)
-        if not file_path.exists():
-            print(f"Error: File not found: {args.file}", file=sys.stderr)
-            sys.exit(1)
-        text = file_path.read_text(encoding="utf-8").strip()
-    elif not text and not sys.stdin.isatty():
-        text = sys.stdin.read().strip()
+    try:
+        text = read_post_text(args.text, file=args.file)
+    except FileNotFoundError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
 
     if not text:
         parser.error("Must provide post text as argument, via -f/--file, or via stdin.")
+
+    # Check the files before anything is uploaded
+    try:
+        image_paths = [str(p) for p in validate_media(args.images, "image")]
+        thumbnail = str(validate_media([args.thumbnail], "image")[0]) if args.thumbnail else None
+    except (FileNotFoundError, ValueError) as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
 
     link_details = None
     if args.url and args.images:
@@ -156,10 +208,10 @@ def main():
             "title": args.title,
             "description": args.description,
         }
-        if args.thumbnail:
-            link_details["thumbnail_path"] = args.thumbnail
+        if thumbnail:
+            link_details["thumbnail_path"] = thumbnail
 
-    post_id = create_post(text_content=text, image_paths=args.images, link_details=link_details)
+    post_id = create_post(text_content=text, image_paths=image_paths or None, link_details=link_details)
     if not post_id:
         sys.exit(1)
 

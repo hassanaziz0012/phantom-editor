@@ -11,6 +11,8 @@ All Reddit scraping workflows attach to a persistent native Google Chrome instan
 * **Browser Profile**: `~/Desktop/browser-profiles/p9222`, or `PHANTOM_CDP_PROFILE` if set (preserves active sessions, logins, and cookies).
 * **Anti-Bot Stealth**: Injects stealth scripts to mask `navigator.webdriver`, authenticates `window.chrome`, and strips automation signatures.
 * **CLI Wrapper**: Main subcommands are integrated directly into the `phantom research reddit` CLI.
+* **One fetch engine**: `post`, `sub`, `search`, `profile` and `serve` all read Reddit through `RedditFetcher` in [fetcher.py](../reddit/fetcher.py), which falls back to old.reddit.com pages when Reddit blocks `.json`.
+* **Retries**: a 429 rate limit waits until Reddit's window resets (4 minutes if its headers don't say) and pauses every request; network failures and 5xx responses retry after 5, 15 and 45 seconds; anything else (a mistyped subreddit's 404, say) fails at once. With `--json`, errors print as `{"error": ...}` and exit 1.
 
 ---
 

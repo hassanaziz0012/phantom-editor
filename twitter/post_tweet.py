@@ -1,17 +1,20 @@
 import argparse
 import asyncio
 import os
+import re
 import sys
 import shutil
 import subprocess
 import tempfile
-from pathlib import Path
+from datetime import datetime, timezone
 from typing import Optional
 
-from playwright.async_api import Error as PlaywrightError, async_playwright
+from playwright.async_api import Error as PlaywrightError
 
-from browser.cdp import CDP_PORT, PROFILE_DIR, get_cdp_browser_context, get_clean_page
+from browser.cdp import scraper_page
+from shared.posting import validate_media
 from substack.post_note import post_substack_note
+from twitter.feed import my_handle
 
 CLIPBOARD = "clipboard"
 
@@ -51,99 +54,158 @@ def _clipboard_image_to_file() -> str:
     raise RuntimeError("No image found in the clipboard (tried wl-paste, xclip). Copy an image first.")
 
 
-async def _run_post_tweet(content: str, image: Optional[str] = None):
-    async with async_playwright() as p:
-        # Attach to (or launch) a headful Chrome on the shared profile via CDP.
-        # Chrome is left running afterwards; only our tab is closed.
-        context = await get_cdp_browser_context(p, profile_path=PROFILE_DIR, port=CDP_PORT, headless=False)
-        page = await get_clean_page(context)
-        temp_image_path = None
-        try:
-            await page.goto("https://x.com/intent/post")
+# Toast texts that mean X refused the post. Any other toast (e.g. "Your post was sent", or an
+# unrelated notification) isn't treated as a rejection.
+ERROR_TOAST = re.compile(
+    r"something went wrong|failed|couldn.?t|could not|unable|try again|already said that|over the (daily )?limit|rate limit",
+    re.IGNORECASE,
+)
+# A posted tweet shows up on your profile with a timestamp inside this window
+RECENT_TWEET_SECONDS = 15 * 60
 
-            # Check if redirect to login page occurs
-            await page.wait_for_timeout(2000)
+_LOGIN_OR_COMPOSER_JS = """() => /\\/(login|i\\/flow)/.test(location.pathname)
+    || !!document.querySelector('div[data-testid="tweetTextarea_0"]')"""
 
-            tweet_box = page.locator('div[data-testid="tweetTextarea_0"]').first
-            if "login" in page.url or "i/flow/login" in page.url:
-                print("\n" + "="*80)
-                print("🔑 MANUAL ACTION REQUIRED: Please log in in the opened browser window.")
-                print("Solve any CAPTCHAs, verification puzzles, or 2FA prompts.")
-                print("Once logged in, you should be redirected to the tweet composer automatically.")
-                print("="*80 + "\n")
 
-                # Wait up to 5 minutes for user login and redirect
-                await tweet_box.wait_for(state="visible", timeout=300000)
-            else:
-                await tweet_box.wait_for(state="visible", timeout=30000)
+class UnclearOutcome(RuntimeError):
+    """The Post button was clicked but X never confirmed or rejected the tweet."""
 
-            # 1. Type the content
-            await tweet_box.click()
-            await page.keyboard.type(content, delay=50)
 
-            # 2. Attach the image (clipboard or file) through the composer's file input
-            if image:
-                temp_image_path = None
-                if image == CLIPBOARD:
-                    image_path = temp_image_path = _clipboard_image_to_file()
-                else:
-                    image_path = str(Path(image).expanduser().resolve())
-                    if not os.path.isfile(image_path):
-                        raise FileNotFoundError(f"Image file not found: {image_path}")
-                file_input = page.locator('input[data-testid="fileInput"], input[type="file"]').first
-                await file_input.set_input_files(image_path)
-                # Wait for the preview to show up and the upload to finish
-                await page.locator('[data-testid="attachments"] img, [data-testid="attachments"] video').first.wait_for(
-                    state="visible", timeout=30000)
-                print("Attached image.")
+def _normalize(text: str) -> str:
+    return " ".join(text.split())
 
-            # 3. Click Post once it is enabled (disabled while an upload is in progress)
-            post_button = page.locator('button[data-testid="tweetButton"]').first
-            for _ in range(120):
-                if await post_button.is_enabled():
-                    break
-                await page.wait_for_timeout(500)
-            else:
-                raise RuntimeError("The Post button stayed disabled (image upload not finished or text rejected).")
-            await post_button.click()
 
-            # 4. Confirm: the composer closes or a "sent" toast appears; an error toast is a failure
-            deadline = 20
-            for _ in range(deadline * 2):
-                await page.wait_for_timeout(500)
-                try:
-                    toasts = await page.locator('[data-testid="toast"]').all_inner_texts()
-                except PlaywrightError:
-                    toasts = []  # page navigated away mid-query
-                for t in toasts:
-                    if "sent" in t.lower():
-                        print(f"Tweet posted: {content}")
-                        return
-                    raise RuntimeError(f"X rejected the post: {t.strip()}")
-                try:
-                    composer_open = await tweet_box.is_visible()
-                except PlaywrightError:
-                    composer_open = False
-                if not composer_open:
+async def _find_posted_tweet(page, content: str) -> Optional[str]:
+    """
+    Looks for the just-posted tweet at the top of your own profile. Returns its link, "" if it is
+    there but its link couldn't be read, or None if it isn't there.
+    """
+    await page.goto(f"https://x.com/{my_handle()}", wait_until="domcontentloaded")
+    await page.locator('article [data-testid="tweetText"]').first.wait_for(state="attached", timeout=20000)
+    wanted = _normalize(content)[:60]
+    for article in await page.locator("article").all():
+        text_node = article.locator('[data-testid="tweetText"]').first
+        if await text_node.count() == 0 or not _normalize(await text_node.inner_text()).startswith(wanted):
+            continue
+        stamp = article.locator("time").first
+        if await stamp.count() == 0:
+            continue
+        posted = datetime.fromisoformat((await stamp.get_attribute("datetime") or "").replace("Z", "+00:00"))
+        if (datetime.now(timezone.utc) - posted).total_seconds() > RECENT_TWEET_SECONDS:
+            continue
+        href = await stamp.locator("xpath=ancestor::a").first.get_attribute("href")
+        return f"https://x.com{href}" if href else ""
+    return None
+
+
+async def _resolve_unclear(page, content: str) -> None:
+    """After an unclear outcome, checks the profile: found means posted, not found means failed."""
+    try:
+        link = await _find_posted_tweet(page, content)
+    except Exception as e:
+        raise UnclearOutcome(
+            f"The tweet may have posted, but I couldn't check ({e}). Check https://x.com/{my_handle()} before retrying."
+        ) from e
+    if link is None:
+        raise RuntimeError("The tweet was not posted: X didn't confirm it and it isn't on your profile. Safe to retry.")
+    print(f"Tweet posted (found on your profile{': ' + link if link else ''}): {content}")
+
+
+async def _run_post_tweet(content: str, image_path: Optional[str] = None):
+    # Attaches to (or launches) a headful Chrome on the shared profile via CDP; only our tab is closed.
+    async with scraper_page(headless=False) as page:
+        await page.goto("https://x.com/intent/post")
+
+        # Wait for the composer, or for X to send a logged-out browser to its login flow
+        tweet_box = page.locator('div[data-testid="tweetTextarea_0"]').first
+        await page.wait_for_function(_LOGIN_OR_COMPOSER_JS, timeout=30000)
+        if "login" in page.url or "i/flow/login" in page.url:
+            print("\n" + "="*80)
+            print("MANUAL ACTION REQUIRED: Please log in in the opened browser window.")
+            print("Solve any CAPTCHAs, verification puzzles, or 2FA prompts.")
+            print("Once logged in, you should be redirected to the tweet composer automatically.")
+            print("="*80 + "\n")
+
+            # Wait up to 5 minutes for user login and redirect
+            await tweet_box.wait_for(state="visible", timeout=300000)
+        else:
+            await tweet_box.wait_for(state="visible", timeout=30000)
+
+        # 1. Insert the content in one go (typing it letter by letter is slow)
+        await tweet_box.click()
+        await page.keyboard.insert_text(content)
+
+        # 2. Attach the image through the composer's file input
+        if image_path:
+            file_input = page.locator('input[data-testid="fileInput"], input[type="file"]').first
+            await file_input.set_input_files(image_path)
+            # Wait for the preview to show up and the upload to finish
+            await page.locator('[data-testid="attachments"] img, [data-testid="attachments"] video').first.wait_for(
+                state="visible", timeout=30000)
+            print("Attached image.")
+
+        # 3. Click Post once it is enabled (disabled while an upload is in progress, or when the text is
+        # rejected, e.g. over X's own length limit)
+        post_button = page.locator('button[data-testid="tweetButton"]').first
+        for _ in range(120):
+            if await post_button.is_enabled():
+                break
+            await page.wait_for_timeout(500)
+        else:
+            raise RuntimeError("The Post button stayed disabled (image upload not finished or text rejected).")
+        await post_button.click()
+
+        # 4. Confirm: the composer closes or a "sent" toast appears; an error toast is a failure
+        for _ in range(40):
+            await page.wait_for_timeout(500)
+            try:
+                toasts = await page.locator('[data-testid="toast"]').all_inner_texts()
+            except PlaywrightError:
+                toasts = []  # page navigated away mid-query
+            for t in toasts:
+                if "sent" in t.lower():
                     print(f"Tweet posted: {content}")
                     return
-            raise RuntimeError("The tweet composer did not close after clicking Post; the tweet was probably not posted.")
+                if ERROR_TOAST.search(t):
+                    raise RuntimeError(f"X rejected the post: {t.strip()}")
+            try:
+                composer_open = await tweet_box.is_visible()
+            except PlaywrightError:
+                composer_open = False
+            if not composer_open:
+                print(f"Tweet posted: {content}")
+                return
+        await _resolve_unclear(page, content)
 
-        finally:
-            await page.close()
-            if temp_image_path and os.path.exists(temp_image_path):
-                try:
-                    os.remove(temp_image_path)
-                except OSError:
-                    pass
 
 async def post_tweet(content: str, image: Optional[str] = None, substack: bool = False):
-    await _run_post_tweet(content, image)
+    temp_image_path = None
+    try:
+        image_path = None
+        if image == CLIPBOARD:
+            image_path = temp_image_path = _clipboard_image_to_file()
+        elif image:
+            image_path = str(validate_media([image])[0])
 
-    if substack:
-        note_url = await post_substack_note(text=content)
-        if not note_url:
-            print("Warning: Substack note was posted but its link could not be verified.", file=sys.stderr)
+        await _run_post_tweet(content, image_path)
+
+        if substack:
+            try:
+                note_url = await post_substack_note(text=content, image_paths=[image_path] if image_path else None)
+            except Exception as e:
+                raise RuntimeError(
+                    f"The tweet WAS posted, but the Substack note failed: {e}\n"
+                    "Do not re-run this command (it would tweet again). Post the note alone with: "
+                    "phantom publish substack \"<text>\""
+                ) from e
+            if not note_url:
+                print("Warning: Substack note was posted but its link could not be verified.", file=sys.stderr)
+    finally:
+        if temp_image_path and os.path.exists(temp_image_path):
+            try:
+                os.remove(temp_image_path)
+            except OSError:
+                pass
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Post a tweet via Playwright.")
@@ -168,6 +230,9 @@ if __name__ == "__main__":
         asyncio.run(post_tweet(tweet_content, image=args.image_file or (CLIPBOARD if args.image else None), substack=args.substack))
     except KeyboardInterrupt:
         sys.exit(130)
+    except UnclearOutcome as e:
+        print(f"Warning: {e}", file=sys.stderr)
+        sys.exit(2)
     except Exception as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
