@@ -1,5 +1,44 @@
 # Codebase Audit — Issues Ranked by ROI
 
+> **Status (2026-12-08): fixed.** Every issue below was verified, then fixed and tested with synthetic media, temp copies and mocks. Read-only live checks were run against Studio, the YouTube API, Reddit, X and Substack. Nothing was posted, uploaded, emailed or written to your sheets.
+>
+> **Your decisions that shaped the fixes:**
+> - **Cleanup:** asks first and has a `--yes` flag.
+> - **Video shape:** non-16:9 recordings are refused.
+> - **Pipeline re-runs:** only the affected steps are redone.
+> - **48-hour check:** counted from the publish time.
+> - **Email and posts:** retry-safe.
+> - **Cross-post:** the tweet's image goes to Substack.
+> - **Substack text:** always posted as text.
+> - **Email links:** YouTube links only.
+> - **dev.to:** posts through the official API.
+> - **Chapters:** validated, with up to 3 re-asks.
+> - **Long titles:** titles over 100 characters are dropped.
+> - **Ideas:** duplicates are skipped.
+> - **Step numbers:** renumbered to match run order.
+> - **Manual audio output:** named `<video>-processed.*`.
+> - **Studio login:** narrowed and locked.
+>
+> **Also done outside the code:**
+> - `.env` is now owner-only, with 16 unused keys removed. A backup is in `~/.local/share/phantom-backups/`.
+> - `auth.json` is deleted, and `~/.config/phantom` is now owner-only.
+> - A dev.to API key ("phantom-cli") was created and saved as `DEVTO_API_KEY`.
+>
+> **Found and fixed during the work:** Reddit search returned no results, because Reddit's markup changed.
+>
+> **Deliberately left as they are:**
+> - **#74:** the kit's frame QC must stay copyable into projects, and the "duplicates" check different things.
+> - **#82 (`trim_silences`):** one ffmpeg run per segment is intentional, to avoid keyframe lead-in that drops words.
+> - **#84 (Reddit profile insights):** Reddit has no batch endpoint.
+> - **#90:** the `tools.py` if/elif chain stays (risk without payoff).
+> - **#69:** the BGM lookup is still duplicated between `projects/pipeline/ffmpeg.py` and `add_bgm_to_video.sh`.
+> - **#70:** the ASS timestamp helper in `shorts/captions.py` stays, since `shared/` has no ASS equivalent.
+>
+> **Behaviour changes to know about:**
+> - `phantom publish devto --cover` now needs an image **URL**, because the API can't upload local files.
+> - `projects/pipeline` treats existing projects as complete on their first run after this change.
+> - The recommendation embeddings re-embed once, because the cache format changed.
+
 Audit date: 2026-12-08. This covers every tracked file: the `phantom` CLI, all Python packages, the shell scripts, `broll_kit`, the skills' helper scripts, dependencies and config.
 
 **How it was done**
