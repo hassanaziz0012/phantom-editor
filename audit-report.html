@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phantom, recut: audit and fixes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,300..900&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --paper: #EEF1F4;
+    --panel: #E1E6EB;
+    --ink: #17212B;
+    --muted: #5B6875;
+    --rule: #C7D0D9;
+    --pipeline: #2F8F8B;
+    --edit: #D9A12B;
+    --yt: #4C5FB8;
+    --ai: #9A4F8F;
+    --social: #C9445E;
+    --broll: #5E9B3F;
+    --base: #7D8A96;
+    --add: #3E8E5A;
+    --del: #C9445E;
+    --font: "Archivo", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--paper); color: var(--ink); }
+  body {
+    margin: 0;
+    font-family: var(--font);
+    font-stretch: 100%;
+    font-size: 17px;
+    line-height: 1.45;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 28px; }
+  code { font-family: inherit; font-weight: 650; }
+  a:focus-visible, button:focus-visible { outline: 3px solid var(--yt); outline-offset: 3px; }
+
+  /* ---------- hero ---------- */
+  header { padding: 64px 0 28px; }
+  h1 {
+    margin: 0;
+    font-stretch: 125%;
+    font-weight: 850;
+    font-size: clamp(56px, 10vw, 128px);
+    line-height: .88;
+    letter-spacing: -.035em;
+  }
+  .lede {
+    margin: 18px 0 0;
+    max-width: 46ch;
+    font-size: 20px;
+    color: var(--muted);
+  }
+  .tally { display: flex; flex-wrap: wrap; gap: 10px 36px; margin-top: 34px; }
+  .tally div { display: flex; align-items: baseline; gap: 10px; }
+  .tally b { font-stretch: 112%; font-weight: 800; font-size: 44px; line-height: 1; letter-spacing: -.02em; }
+  .tally span { color: var(--muted); font-size: 15px; }
+  .tally .plus b { color: var(--add); }
+  .tally .minus b { color: var(--del); }
+
+  /* ---------- timeline ---------- */
+  .timeline {
+    position: relative;
+    margin: 40px 0 0;
+    background: var(--panel);
+    border-radius: 14px;
+    padding: 18px 18px 14px 18px;
+    overflow-x: auto;
+  }
+  .tl-inner { position: relative; min-width: 680px; }
+  .ruler {
+    display: grid;
+    grid-template-columns: 150px 1fr;
+    font-size: 12px;
+    color: var(--muted);
+    margin-bottom: 8px;
+  }
+  .ticks {
+    height: 16px;
+    background-image: repeating-linear-gradient(90deg, var(--rule) 0 1px, transparent 1px 10%);
+    border-bottom: 1px solid var(--rule);
+    position: relative;
+  }
+  .ticks i { position: absolute; top: -2px; font-style: normal; transform: translateX(4px); }
+  .track {
+    display: grid;
+    grid-template-columns: 150px 1fr;
+    align-items: center;
+    min-height: 44px;
+    border-bottom: 1px solid var(--rule);
+  }
+  .track:last-of-type { border-bottom: 0; }
+  .tname { font-weight: 650; font-size: 14px; padding-right: 12px; display: flex; align-items: center; gap: 8px; }
+  .tname::before { content: ""; width: 10px; height: 10px; border-radius: 3px; background: var(--c); flex: none; }
+  .lane { position: relative; height: 34px; }
+  .clip {
+    position: absolute; top: 2px; bottom: 2px;
+    border-radius: 6px;
+    background: var(--c);
+    display: flex;
+    color: #fff; font-size: 12px; font-weight: 600;
+  }
+  .clip .add { flex: var(--a); border-radius: 6px 0 0 6px; }
+  .clip .del {
+    flex: var(--d);
+    border-radius: 0 6px 6px 0;
+    background: repeating-linear-gradient(135deg, rgba(0,0,0,.18) 0 4px, transparent 4px 8px);
+  }
+  .clip em {
+    position: absolute; left: 8px; top: 50%; transform: translateY(-50%);
+    font-style: normal; white-space: nowrap; text-shadow: 0 1px 0 rgba(0,0,0,.25);
+  }
+  .clip.narrow em { left: calc(100% + 6px); color: var(--ink); text-shadow: none; }
+  .playhead {
+    position: absolute; top: 4px; bottom: 0; left: 150px; width: 2px;
+    background: var(--ink); pointer-events: none;
+    animation: sweep 2.6s cubic-bezier(.6,.05,.3,1) .3s both;
+  }
+  .playhead::before {
+    content: ""; position: absolute; top: -6px; left: -6px;
+    border: 7px solid transparent; border-top-color: var(--ink);
+  }
+  @keyframes sweep { from { left: 150px; } to { left: calc(100% - 2px); } }
+  .legend { display: flex; gap: 18px; margin-top: 10px; font-size: 13px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .sw { width: 22px; height: 10px; border-radius: 3px; background: var(--base); display: inline-block; }
+  .sw.h { background: var(--base) repeating-linear-gradient(135deg, rgba(0,0,0,.22) 0 4px, transparent 4px 8px); }
+
+  /* ---------- sections ---------- */
+  section { padding: 64px 0 0; }
+  h2 {
+    margin: 0 0 22px;
+    font-stretch: 118%;
+    font-weight: 800;
+    font-size: clamp(30px, 4.4vw, 46px);
+    letter-spacing: -.02em;
+    line-height: 1;
+  }
+
+  /* before / after as a diff gutter */
+  .diff { border-top: 2px solid var(--ink); }
+  .row {
+    display: grid;
+    grid-template-columns: 210px 1fr 1fr;
+    gap: 0 24px;
+    padding: 14px 0;
+    border-bottom: 1px solid var(--rule);
+    align-items: start;
+  }
+  .row h3 { margin: 0; font-size: 17px; font-weight: 700; display: flex; gap: 10px; align-items: center; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--c); flex: none; }
+  .was, .now { margin: 0; padding-left: 26px; position: relative; font-size: 16px; }
+  .was { color: var(--muted); }
+  .was::before, .now::before {
+    position: absolute; left: 0; top: -1px;
+    width: 18px; height: 22px; border-radius: 4px;
+    display: grid; place-items: center;
+    font-weight: 800; font-size: 15px; color: #fff;
+  }
+  .was::before { content: "−"; background: var(--del); }
+  .now::before { content: "+"; background: var(--add); }
+  .diffhead { display: grid; grid-template-columns: 210px 1fr 1fr; gap: 0 24px; padding: 10px 0; font-size: 14px; color: var(--muted); }
+
+  /* decisions filmstrip */
+  .strip {
+    display: flex; flex-wrap: wrap; gap: 10px;
+    padding: 18px; border-radius: 14px;
+    background:
+      radial-gradient(circle at 10px 8px, var(--paper) 3.5px, transparent 4px) 0 0 / 26px 100% repeat-x,
+      radial-gradient(circle at 10px calc(100% - 8px), var(--paper) 3.5px, transparent 4px) 0 0 / 26px 100% repeat-x,
+      var(--ink);
+    padding: 30px 18px;
+  }
+  .strip span {
+    background: #26323E; color: #EEF1F4;
+    border-radius: 6px; padding: 8px 12px; font-size: 15px;
+    border-left: 4px solid var(--c);
+  }
+
+  /* trio */
+  .trio { display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; }
+  .trio div { border-top: 2px solid var(--ink); padding-top: 14px; }
+  .trio svg { width: 34px; height: 34px; }
+  .trio p { margin: 10px 0 0; font-size: 16px; }
+  .trio strong { display: block; font-size: 19px; font-stretch: 110%; }
+
+  /* heads up */
+  .heads { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 32px; }
+  .heads p { margin: 0; padding: 14px 0 14px 34px; border-bottom: 1px solid var(--rule); position: relative; font-size: 16px; }
+  .heads p::before {
+    content: "!"; position: absolute; left: 0; top: 13px;
+    width: 22px; height: 22px; border-radius: 50%;
+    background: var(--edit); color: var(--ink); font-weight: 800; display: grid; place-items: center; font-size: 14px;
+  }
+  .heads b { font-weight: 700; }
+
+  /* left alone */
+  .alone { display: flex; flex-wrap: wrap; gap: 8px; }
+  .alone span {
+    font-size: 14px; color: var(--muted);
+    border: 1.5px dashed var(--base); border-radius: 6px; padding: 7px 11px;
+  }
+
+  /* tokens */
+  .tokens { display: grid; grid-template-columns: 1fr auto; gap: 18px 24px; align-items: center; }
+  .bar { display: flex; height: 46px; border-radius: 8px; overflow: hidden; }
+  .bar div { display: flex; align-items: center; padding-left: 12px; color: #fff; font-weight: 650; font-size: 14px; white-space: nowrap; }
+  .bar .audit { background: var(--yt); flex: 1.099; }
+  .bar .fix { background: var(--pipeline); flex: 1.258; }
+  .total { font-stretch: 120%; font-weight: 850; font-size: 44px; line-height: 1; letter-spacing: -.02em; }
+  .total small { display: block; font-size: 14px; font-weight: 500; font-stretch: 100%; color: var(--muted); letter-spacing: 0; margin-top: 4px; }
+  .note { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 14px; }
+
+  footer { padding: 64px 0 48px; color: var(--muted); font-size: 14px; }
+  footer code { font-family: inherit; font-weight: 650; color: var(--ink); }
+
+  @media (max-width: 820px) {
+    .row, .diffhead { grid-template-columns: 1fr; gap: 8px; }
+    .diffhead { display: none; }
+    .trio, .heads { grid-template-columns: 1fr; }
+    .tokens { grid-template-columns: 1fr; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .playhead { animation: none; left: calc(100% - 2px); }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <h1>Phantom,<br>recut.</h1>
+    <p class="lede">Your CLI was audited, then fixed area by area. Every fix was checked on fake videos and copies first. Nothing was posted, uploaded or emailed.</p>
+    <div class="tally" role="list">
+      <div role="listitem"><b>90</b><span>issues found</span></div>
+      <div role="listitem"><b>84</b><span>fixed</span></div>
+      <div role="listitem"><b>6</b><span>left on purpose</span></div>
+      <div role="listitem" class="plus"><b>+4,488</b><span>lines</span></div>
+      <div role="listitem" class="minus"><b>−3,882</b><span>lines</span></div>
+    </div>
+
+    <figure class="timeline" aria-label="Edit timeline: each clip is one commit, sized by lines changed" tabindex="0">
+      <div class="tl-inner">
+      <div class="ruler"><span>Area</span><div class="ticks"><i style="left:0">start</i><i style="left:92%">pushed</i></div></div>
+      <!-- clip left/width are % of the lane: cumulative lines touched (total 8,370) -->
+      <div class="track" style="--c:var(--base)"><div class="tname">Shared helpers</div>
+        <div class="lane"><div class="clip narrow" style="--c:var(--base);left:0%;width:2.7%;--a:162;--d:63"><span class="add"></span><span class="del"></span><em>225</em></div></div></div>
+      <div class="track" style="--c:var(--edit)"><div class="tname">Editing &amp; deps</div>
+        <div class="lane"><div class="clip" style="--c:var(--edit);left:2.7%;width:7.1%;--a:261;--d:331"><span class="add"></span><span class="del"></span><em>592</em></div></div></div>
+      <div class="track" style="--c:var(--yt)"><div class="tname">YouTube &amp; email</div>
+        <div class="lane"><div class="clip" style="--c:var(--yt);left:9.8%;width:10.8%;--a:485;--d:417"><span class="add"></span><span class="del"></span><em>902</em></div></div></div>
+      <div class="track" style="--c:var(--broll)"><div class="tname">B-roll &amp; Shorts</div>
+        <div class="lane"><div class="clip" style="--c:var(--broll);left:20.6%;width:7.8%;--a:389;--d:264"><span class="add"></span><span class="del"></span><em>653</em></div></div></div>
+      <div class="track" style="--c:var(--ai)"><div class="tname">AI metadata &amp; ideas</div>
+        <div class="lane"><div class="clip" style="--c:var(--ai);left:28.4%;width:25%;--a:984;--d:1105"><span class="add"></span><span class="del"></span><em>2,089</em></div></div></div>
+      <div class="track" style="--c:var(--social)"><div class="tname">Social &amp; scrapers</div>
+        <div class="lane">
+          <div class="clip" style="--c:var(--social);left:53.4%;width:32.9%;--a:1374;--d:1376"><span class="add"></span><span class="del"></span><em>2,750 incl. dev.to API</em></div>
+          <div class="clip narrow" style="--c:var(--social);left:86.3%;width:.8%;--a:44;--d:16"><span class="add"></span><span class="del"></span><em>60, search fix</em></div>
+        </div></div>
+      <div class="track" style="--c:var(--pipeline)"><div class="tname">Video pipeline</div>
+        <div class="lane"><div class="clip" style="--c:var(--pipeline);left:86.9%;width:13.1%;--a:789;--d:310"><span class="add"></span><span class="del"></span><em>1,099</em></div></div></div>
+      <div class="playhead" aria-hidden="true"></div>
+      </div>
+      <div class="legend"><span><i class="sw"></i>lines added</span><span><i class="sw h"></i>lines removed</span></div>
+    </figure>
+  </header>
+
+  <section aria-labelledby="saves">
+    <h2 id="saves">What it stops</h2>
+    <div class="diffhead"><span></span><span>Before</span><span>Now</span></div>
+    <div class="diff">
+      <div class="row"><h3><i class="dot" style="--c:var(--pipeline)"></i>Cleanup</h3><p class="was">Moved files out, then asked</p><p class="now">Asks first; “no” touches nothing</p></div>
+      <div class="row"><h3><i class="dot" style="--c:var(--pipeline)"></i>Interrupted runs</h3><p class="was">Half-written audio made a short video</p><p class="now">Unfinished files are never trusted</p></div>
+      <div class="row"><h3><i class="dot" style="--c:var(--pipeline)"></i>Changed music</h3><p class="was">Ignored unless you forced a full redo</p><p class="now">Redoes only the affected steps</p></div>
+      <div class="row"><h3><i class="dot" style="--c:var(--yt)"></i>Newsletter</h3><p class="was">A retry could email everyone twice</p><p class="now">Never sends the same email twice</p></div>
+      <div class="row"><h3><i class="dot" style="--c:var(--social)"></i>Posts</h3><p class="was">Slow sites reported as failed</p><p class="now">Checks your feed before saying it failed</p></div>
+      <div class="row"><h3><i class="dot" style="--c:var(--ai)"></i>AI browser</h3><p class="was">Could hang forever</p><p class="now">Gives up after 15 minutes</p></div>
+      <div class="row"><h3><i class="dot" style="--c:var(--ai)"></i>Recommendations</h3><p class="was">Re-embedded all 176 videos each run</p><p class="now">Only new or edited videos</p></div>
+      <div class="row"><h3><i class="dot" style="--c:var(--social)"></i>Reddit</h3><p class="was">Hung ~12 minutes offline; search empty</p><p class="now">Fails in seconds; search works</p></div>
+      <div class="row"><h3><i class="dot" style="--c:var(--ai)"></i>Chapters</h3><p class="was">Bad chapters saved silently</p><p class="now">Checked, re-asked up to 3 times</p></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="calls">
+    <h2 id="calls">Your calls, built in</h2>
+    <div class="strip">
+      <span style="--c:var(--pipeline)">Cleanup asks, or <code>--yes</code></span>
+      <span style="--c:var(--pipeline)">16:9 only</span>
+      <span style="--c:var(--pipeline)">Smart re-runs</span>
+      <span style="--c:var(--pipeline)">48h from publish</span>
+      <span style="--c:var(--pipeline)">Steps in run order</span>
+      <span style="--c:var(--yt)">Email never twice</span>
+      <span style="--c:var(--yt)">YouTube links only</span>
+      <span style="--c:var(--yt)">Line breaks kept</span>
+      <span style="--c:var(--yt)">Studio login narrowed</span>
+      <span style="--c:var(--social)">Check before “failed”</span>
+      <span style="--c:var(--social)">Tweet image to Substack</span>
+      <span style="--c:var(--social)">Text is always text</span>
+      <span style="--c:var(--social)">dev.to via API</span>
+      <span style="--c:var(--ai)">5 AI calls, shared setup</span>
+      <span style="--c:var(--ai)">Titles ≤ 100 chars</span>
+      <span style="--c:var(--ai)">No duplicate ideas</span>
+      <span style="--c:var(--edit)"><code>&lt;video&gt;-processed</code></span>
+    </div>
+  </section>
+
+  <section aria-labelledby="outside">
+    <h2 id="outside">Done outside the code</h2>
+    <div class="trio">
+      <div>
+        <svg viewBox="0 0 34 34" aria-hidden="true"><rect x="6" y="15" width="22" height="15" rx="3" fill="var(--ink)"/><path d="M11 15v-4a6 6 0 0 1 12 0v4" fill="none" stroke="var(--ink)" stroke-width="3"/></svg>
+        <p><strong>.env locked</strong>Owner-only, 16 unused keys removed, backup kept</p>
+      </div>
+      <div>
+        <svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="11" cy="17" r="7" fill="none" stroke="var(--ink)" stroke-width="3"/><path d="M18 17h13M26 17v5M30 17v4" stroke="var(--ink)" stroke-width="3" fill="none"/></svg>
+        <p><strong>dev.to key created</strong>“phantom-cli”, saved and verified</p>
+      </div>
+      <div>
+        <svg viewBox="0 0 34 34" aria-hidden="true"><path d="M9 10h16l-1.5 19h-13z" fill="none" stroke="var(--ink)" stroke-width="3"/><path d="M6 10h22M14 6h6" stroke="var(--ink)" stroke-width="3"/></svg>
+        <p><strong>Old login deleted</strong><code>auth.json</code> gone, config folder locked</p>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="heads">
+    <h2 id="heads">Good to know</h2>
+    <div class="heads">
+      <p><b>dev.to covers</b> now need an image URL</p>
+      <p>Try <b>dev.to scheduling</b> on a low-stakes post first</p>
+      <p><b>Recommendations</b> re-embed once, then stay cached</p>
+      <p>Change your <b>Instagram and TikTok passwords</b></p>
+    </div>
+  </section>
+
+  <section aria-labelledby="alone">
+    <h2 id="alone">Left alone, on purpose</h2>
+    <div class="alone">
+      <span>Merging frame checks</span>
+      <span>Per-segment silence trim</span>
+      <span>Reddit profile stats batching</span>
+      <span>B-roll tool menu</span>
+      <span>One music-lookup copy</span>
+      <span>Caption time helper</span>
+    </div>
+  </section>
+
+  <section aria-labelledby="cost">
+    <h2 id="cost">Subagent tokens</h2>
+    <div class="tokens">
+      <div class="bar" role="img" aria-label="Audit 1.10 million, fixes 1.26 million">
+        <div class="audit">Audit 1.10M</div>
+        <div class="fix">Fixes 1.26M</div>
+      </div>
+      <div class="total">2.36M<small>15 subagents</small></div>
+      <p class="note">This conversation isn’t included; <code>/cost</code> shows the full session.</p>
+    </div>
+  </section>
+
+  <footer>
+    Full detail in <code>issues.md</code>. Everything is committed and pushed to <code>master</code>.
+  </footer>
+
+</div>
+</body>
+</html>
