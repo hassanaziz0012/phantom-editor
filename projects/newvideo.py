@@ -25,7 +25,9 @@ def sanitize_project_name(name: str) -> str:
 
 
 def create_video_project(project_name: str, base_dir: Path = DEFAULT_YT_PROJECTS_DIR) -> Path:
-    """Creates a new project directory under base_dir/project_name."""
+    """Creates a new project directory under base_dir/project_name.
+
+    Raises ValueError for a name that's empty or could leave base_dir."""
     base_dir = base_dir.expanduser().resolve()
     project_name = sanitize_project_name(project_name)
     base_dir.mkdir(parents=True, exist_ok=True)
@@ -38,12 +40,12 @@ def create_video_project(project_name: str, base_dir: Path = DEFAULT_YT_PROJECTS
 
     try:
         project_dir.mkdir(parents=True, exist_ok=False)
-        print_success(f"✓ Created new YouTube project folder:")
+        print_success("✓ Created new YouTube project folder:")
         print(f"  {BOLD}{project_dir}{RESET}\n")
         print(f"{YELLOW}Next steps:{RESET}")
         print(f"  1. Script the video (outline.md with # Hook & # Outline sections and a [LIKE / SUBSCRIBE] marker) in: {project_dir}")
         print(f"  2. Record raw footage into: {project_dir}")
-        print(f"  3. Run pipeline processing: `phantom projects process`")
+        print("  3. Run pipeline processing: `phantom projects process`")
         return project_dir
     except Exception as e:
         print_error(f"Failed to create project folder: {e}")
@@ -68,12 +70,10 @@ def main():
     base_dir = Path(args.dir) if args.dir else DEFAULT_YT_PROJECTS_DIR
 
     try:
-        project_name = sanitize_project_name(args.name)
+        create_video_project(args.name, base_dir=base_dir)
     except ValueError as e:
         print_error(f"Error: {e}")
         sys.exit(1)
-
-    create_video_project(project_name, base_dir=base_dir)
 
 
 if __name__ == "__main__":

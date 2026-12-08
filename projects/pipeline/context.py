@@ -10,7 +10,11 @@ from video_editing.utils import VideoInfo
 from shared.paths import REPO_ROOT
 from projects.pipeline.colab import ColabEncoder
 from projects.pipeline.common import PipelineError
+from projects.pipeline.state import PipelineState
 from projects.pipeline.summary import RunSummary
+
+# Output size of the final encode: recordings above it are downscaled, never upscaled.
+TARGET_SIZE = (1920, 1080)
 
 
 @dataclass(frozen=True)
@@ -21,8 +25,8 @@ class Outputs:
     srt_1word: Path
     # Captions of final.mp4 (silences and cuts removed), for the metadata step.
     trimmed_srt: Path
-    # raw-audio.wav (trimmed speech audio).
-    step2: Path
+    # Trimmed speech audio (Step 2), cleaned up into processed_audio by Step 3.
+    raw_audio: Path
     processed_audio: Path
     final: Path
     metadata: Path
@@ -36,9 +40,10 @@ class Outputs:
             srt=video_dir / f"{stem}.srt",
             srt_1word=video_dir / f"{stem}-1word.srt",
             trimmed_srt=video_dir / "trimmed.srt",
-            step2=video_dir / "raw-audio.wav",
+            raw_audio=video_dir / "raw-audio.wav",
             processed_audio=video_dir / "processed-audio.wav",
-            final=video_dir / f"final{main_video.suffix or '.mp4'}",
+            # Always MP4: the H.264/AAC encode can't go in e.g. a .webm.
+            final=video_dir / "final.mp4",
             metadata=video_dir / "metadata.json",
             repetition=video_dir / "repetition.json",
         )
@@ -81,9 +86,12 @@ class PipelineContext:
     outputs: Outputs
     scripts: Scripts
     summary: RunSummary
-    # Set once a step really runs: every later step must then re-run too,
-    # because its inputs changed. Seeded from --force.
-    force: bool = False
+    state: PipelineState
+    # Why every remaining step must run: set once a step really runs (its
+    # outputs changed, so later steps' inputs did too). Seeded from --force.
+    force_reason: str | None = None
+    # Extra data a running step wants kept in its .pipeline-state.json record.
+    step_data: dict[str, dict] = field(default_factory=dict)
     # Speech intervals detected in Step 2, reused by the Step 4 encode.
     speech_intervals: list[tuple[float, float]] | None = None
     # The project's cuts.txt (if any) and the ranges it removes.
@@ -94,4 +102,8 @@ class PipelineContext:
 
     @property
     def needs_downscale(self) -> bool:
-        return self.video_info.width >= 3840 or self.video_info.height >= 2160
+        return self.video_info.width > TARGET_SIZE[0] or self.video_info.height > TARGET_SIZE[1]
+
+    @property
+    def output_size(self) -> tuple[int, int]:
+        return TARGET_SIZE if self.needs_downscale else (self.video_info.width, self.video_info.height)

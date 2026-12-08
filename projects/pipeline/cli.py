@@ -5,18 +5,22 @@ import sys
 import time
 from pathlib import Path
 
-from video_editing.utils import get_video_info, print_error, print_info, print_success, print_warning
+from video_editing.utils import VideoInfo, get_video_info, print_error, print_info, print_success, print_warning
 
 from projects.pipeline.colab import ColabEncoder
 from projects.pipeline.common import PipelineError
 from projects.pipeline.context import Outputs, PipelineContext, Scripts
 from projects.pipeline.cuts import CUTS_FILENAME, load_cuts
 from projects.pipeline.runner import PipelineRunner, plan_steps
-from projects.pipeline.status import confirm_execution, print_overview
+from projects.pipeline.state import PipelineState
+from projects.pipeline.status import RULE, confirm_execution, print_overview
 from projects.pipeline.steps import ENCODE_STEP, REPETITION_STEP, REVIEW_STEP, build_steps
 from projects.pipeline.summary import RunSummary, format_duration, write_summary
 
-RULE = "=" * 60
+# Widescreen only: anything else would need cropping or padding, which the pipeline
+# won't guess. The tolerance allows rounding such as 1920x1088 or 1366x768.
+ASPECT_RATIO = 16 / 9
+ASPECT_TOLERANCE = 0.01
 
 
 def get_main_input(args: argparse.Namespace) -> str | None:
@@ -43,8 +47,7 @@ def parse_cli_args() -> argparse.Namespace:
                     "review and metadata generation."
     )
     parser.add_argument("video", nargs="?", default=None, help="Path to the raw video file.")
-    # Raw is the only mode now. --raw is still accepted (as a flag or with the
-    # path) because older callers always pass it.
+    # --raw <path> (or -r) is the usual way to pass the recording; the positional works too.
     parser.add_argument("--raw", "-r", dest="raw", nargs="?", const=True, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--bgm", "--bgm-track", dest="bgm", default=None,
                         help="BGM track file path or track name in BGM directory.")
@@ -90,10 +93,27 @@ def resolve_input(args: argparse.Namespace) -> Path:
     return main_video
 
 
+def check_video(main_video: Path, info: VideoInfo) -> None:
+    """Refuse a recording that is unreadable or not 16:9 (it would be stretched)."""
+    if info.width <= 0 or info.height <= 0 or info.duration <= 0:
+        raise PipelineError(
+            f"'{main_video.name}' has no readable video stream or duration "
+            f"({info.width}x{info.height}, {info.duration:.1f}s); the file may be corrupt or incomplete."
+        )
+    ratio = info.width / info.height
+    if abs(ratio / ASPECT_RATIO - 1) > ASPECT_TOLERANCE:
+        raise PipelineError(
+            f"'{main_video.name}' is {info.width}x{info.height} (aspect {ratio:.3f}), not 16:9. "
+            "Fix the recording first (re-record, or crop/pad it to 16:9, e.g. 1920x1080); "
+            "the pipeline won't stretch it."
+        )
+
+
 def build_context(args: argparse.Namespace) -> PipelineContext:
     main_video = resolve_input(args)
     video_dir = main_video.parent
     video_info = get_video_info(main_video)
+    check_video(main_video, video_info)
     summary = RunSummary(
         project_title=args.title or video_dir.name,
         raw_input_filename=main_video.name,
@@ -114,7 +134,8 @@ def build_context(args: argparse.Namespace) -> PipelineContext:
         outputs=Outputs.for_project(main_video, video_dir),
         scripts=Scripts.locate(),
         summary=summary,
-        force=args.force,
+        state=PipelineState.load(video_dir),
+        force_reason="forced with -f/--force" if args.force else None,
         cuts_file=cuts_file,
         cuts=summary.cuts,
     )
@@ -123,15 +144,15 @@ def build_context(args: argparse.Namespace) -> PipelineContext:
 def existing_output_names(ctx: PipelineContext) -> list[str]:
     o = ctx.outputs
     candidates = [
-        o.srt, o.srt_1word, o.step2, o.processed_audio, o.final, o.metadata,
+        o.srt, o.srt_1word, o.raw_audio, o.processed_audio, o.final, o.metadata,
         o.trimmed_srt, ctx.video_dir / "trimmed-1word.srt", o.repetition,
     ]
     return list(dict.fromkeys(p.name for p in candidates if p.exists()))
 
 
 def clean_intermediates(ctx: PipelineContext) -> None:
-    """Delete the Step 2 intermediate. processed-audio.wav stays: Step 6 reviews it."""
-    path = ctx.outputs.step2
+    """Delete the Step 2 intermediate. processed-audio.wav stays: Step 7 reviews it."""
+    path = ctx.outputs.raw_audio
     if not path.exists():
         return
     try:
@@ -178,17 +199,17 @@ def main() -> None:
     args = parse_cli_args()
     try:
         ctx = build_context(args)
+        steps = build_steps(ctx)
+        plan = plan_steps(steps, ctx)
     except PipelineError as e:
         print_error(f"Error: {e}")
         sys.exit(e.exit_code)
 
-    steps = build_steps(ctx)
-    plan = plan_steps(steps, ctx)
     print_overview(ctx, steps, plan)
     confirm_execution(args.yes)
-    if args.encoder == "colab" and plan.get(ENCODE_STEP, "") is None:
+    if args.encoder == "colab" and not plan[ENCODE_STEP].skip:
         # Start the VM and the raw upload now so they overlap Steps 1-3.
-        ctx.colab = ColabEncoder(ctx.main_video, relight=args.relight)
+        ctx.colab = ColabEncoder(ctx.main_video, relight=args.relight, project=ctx.video_dir.name)
         ctx.colab.start()
 
     print()

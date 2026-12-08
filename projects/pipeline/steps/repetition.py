@@ -7,6 +7,7 @@ from video_editing.utils import print_warning
 
 from projects.pipeline.common import PipelineError, is_valid_file, run_command
 from projects.pipeline.context import PipelineContext
+from projects.pipeline.runner import Decision
 from projects.pipeline.summary import RepetitionFlag
 
 
@@ -28,25 +29,34 @@ def apply_report(ctx: PipelineContext, report: dict, note: str = "") -> None:
     ctx.summary.repetition_note = "; ".join(notes)
 
 
-def repetition_skip_reason(ctx: PipelineContext, force: bool) -> str | None:
+def repetition_skip_check(ctx: PipelineContext, force_reason: str | None) -> Decision:
     if ctx.args.skip_review:
-        return "skipped via --skip-review"
+        return Decision.skipped("skipped via --skip-review")
+    if force_reason:
+        return Decision.run(force_reason)
     report_path, srt = ctx.outputs.repetition, ctx.outputs.trimmed_srt
-    # Checked again when the step's turn comes (after Step 7 has rewritten trimmed.srt),
+    # Checked again when the step's turn comes (after Step 6 has rewritten trimmed.srt),
     # so a fresh transcription is always reviewed.
-    if (not force and is_valid_file(report_path) and srt.exists()
-            and report_path.stat().st_mtime >= srt.stat().st_mtime):
-        report = load_repetition_report(ctx)
-        if report is not None:
-            apply_report(ctx, report, note="from an earlier run (trimmed.srt unchanged)")
-            return f"already complete -> {report_path.name}"
-    return None
+    if not (is_valid_file(report_path) and srt.exists()):
+        return Decision.run()
+    if report_path.stat().st_mtime < srt.stat().st_mtime:
+        return Decision.run("trimmed.srt is newer than repetition.json")
+    if load_repetition_report(ctx) is None:
+        return Decision.run(f"{report_path.name} is unreadable")
+    return Decision.up_to_date(f"already complete -> {report_path.name}")
+
+
+def restore_repetition(ctx: PipelineContext) -> None:
+    """Put the earlier run's flags into this run's summary when the step is skipped."""
+    report = load_repetition_report(ctx) if not ctx.args.skip_review else None
+    if report is not None:
+        apply_report(ctx, report, note="from an earlier run (trimmed.srt unchanged)")
 
 
 def review_repetition(ctx: PipelineContext) -> None:
     srt = ctx.outputs.trimmed_srt
     if not is_valid_file(srt):
-        raise PipelineError(f"trimmed.srt missing at '{srt}' (Step 7 makes it)")
+        raise PipelineError(f"trimmed.srt missing at '{srt}' (Step 6 makes it)")
 
     # The script already survives embedding and judge failures; anything worse costs
     # only these flags, never the run, since final.mp4 and metadata are done by now.

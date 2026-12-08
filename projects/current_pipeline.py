@@ -27,9 +27,11 @@ Stages:
 Projects recorded without a thumbnail still advance by their files, with "design thumbnail" added
 to their next step until one exists.
 
-48 hours after publish, each uploaded video's analytics are read from YouTube Studio and stored in
-its metadata.json under "performanceCheck" (see youtube_api/performance_check.py). That check runs
-once per video; later runs use the stored result.
+48 hours after publish (the scheduled publishDate if it has one), each uploaded video's analytics
+are read from YouTube Studio and stored in its metadata.json under "performanceCheck" (see
+youtube_api/performance_check.py). That check runs once per video; later runs use the stored
+result. A video that can never be checked (a Short, deleted, not on the channel) gets
+"performanceCheckSkipped" with the reason instead, and is never tried again.
 """
 
 import argparse
@@ -37,7 +39,7 @@ import json
 import re
 import sys
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any, List, Optional
 
@@ -45,14 +47,18 @@ from metadata.check_resource_links import blank_resources
 from metadata.read_metadata import DEFAULT_TWEET_TEMPLATE, parse_metadata_dict, read_metadata
 from projects.google_sheet_utils import sync_projects_to_sheet
 from shared import colors
+from shared.media import VIDEO_EXTENSIONS
 from shared.paths import YT_PROJECTS_DIR
 from youtube_api.video_id import extract_video_id, is_valid_yt_url
 
 PERFORMANCE_CHECK_KEY = "performanceCheck"
+# Set instead of PERFORMANCE_CHECK_KEY when the video can never be checked: {"reason", "skipped_at"}
+PERFORMANCE_CHECK_SKIPPED_KEY = "performanceCheckSkipped"
+# How long after publish the performance check runs (youtube_api/performance_check.py CHECK_AFTER)
+PERFORMANCE_CHECK_DELAY = timedelta(hours=48)
 # Set under performanceCheck by `phantom meta skip-repackage` (metadata/skip_repackage.py)
 REPACKAGING_SKIPPED_KEY = "repackagingSkipped"
 
-VIDEO_EXTENSIONS = {".mp4", ".webm", ".mov", ".mkv", ".avi", ".m4v"}
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".svg"}
 # File stems (lowercase) of the videos the pipeline and its tools write into a project folder, so
 # they aren't mistaken for raw recordings. Exact names only: a recording called "finale" or
@@ -102,6 +108,8 @@ class VideoProject:
     scheduled_date: Optional[str] = None
     uploaded_date: Optional[str] = None
     performance_check: Optional[dict] = None
+    # Why the performance check can never run for this video (it is then never retried)
+    performance_check_skipped: Optional[str] = None
     stage_num: int = 1
     stage_name: str = "New"
     next_step: str = ""
@@ -150,6 +158,7 @@ class VideoProject:
             "scheduled_date": self.scheduled_date,
             "uploaded_date": self.uploaded_date,
             "performance_check": self.performance_check,
+            "performance_check_skipped": self.performance_check_skipped,
         }
 
 
@@ -255,20 +264,50 @@ def describe_performance_check(check: dict) -> str:
     )
 
 
+def publish_moment(project: VideoProject) -> Optional[datetime]:
+    """When the video went (or goes) public: the later of its scheduled publishDate and its upload
+    date, or None if neither can be read. An upload date has no time of day, so it counts from
+    that day's start (the check confirms the exact publish time from YouTube)."""
+    moments = []
+    if project.scheduled_date and project.scheduled_date.strip():
+        # Imported here: it's only needed for scheduled videos, and the module is slow to load.
+        from youtube_api.upload_video import parse_publish_date
+        try:
+            moments.append(parse_publish_date(project.scheduled_date))
+        except ValueError:
+            pass
+    if project.uploaded_date:
+        try:
+            uploaded = date.fromisoformat(project.uploaded_date.strip()[:10])
+            moments.append(datetime.combine(uploaded, time()).astimezone())
+        except ValueError:
+            pass
+    return max(moments) if moments else None
+
+
 def is_performance_check_due(project: VideoProject) -> bool:
     """
-    Whether an uploaded video still needs its performance check. Uses uploadedDate to skip
-    videos that can't be 48h old yet; the exact publish time is confirmed from YouTube.
+    Whether an uploaded video still needs its performance check: not checked or permanently
+    skipped yet, and 48h past its publish time (so scheduled videos aren't checked early).
     """
-    if not project.yt_url or project.performance_check or not project.metadata_file:
+    if not project.yt_url or project.performance_check or project.performance_check_skipped:
         return False
-    if not project.uploaded_date:
+    if not project.metadata_file:
+        return False
+    published = publish_moment(project)
+    if published is None:
         return True
-    try:
-        uploaded = date.fromisoformat(project.uploaded_date.strip()[:10])
-    except ValueError:
-        return True
-    return uploaded + timedelta(days=2) <= date.today()
+    return published + PERFORMANCE_CHECK_DELAY <= datetime.now().astimezone()
+
+
+def save_performance_check_skip(project: VideoProject, reason: str) -> None:
+    """Record in metadata.json that the video can never be checked, so it's never retried."""
+    meta = read_metadata(project.metadata_file)
+    meta.raw_data[PERFORMANCE_CHECK_SKIPPED_KEY] = {
+        "reason": reason,
+        "skipped_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+    }
+    meta.save()
 
 
 def run_performance_checks(projects: List[VideoProject], quiet: bool = False) -> List[VideoProject]:
@@ -304,7 +343,16 @@ def run_performance_checks(projects: List[VideoProject], quiet: bool = False) ->
     checked = set()
     for video_id, outcome in results.items():
         project = by_video_id[video_id]
-        if outcome["status"] == "ok":
+        if outcome["status"] == "error" and outcome.get("permanent"):
+            try:
+                save_performance_check_skip(project, outcome["reason"])
+                checked.add(project.path)
+                if not quiet:
+                    print(f"{colors.GRAY}⏭️ {project.name}: performance check skipped for good: {outcome['reason']}{colors.RESET}")
+            except Exception as e:
+                if not quiet:
+                    print(f"{colors.YELLOW}⚠️ {project.name}: could not save the skipped check: {e}{colors.RESET}")
+        elif outcome["status"] == "ok":
             try:
                 meta = read_metadata(project.metadata_file)
                 meta.raw_data[PERFORMANCE_CHECK_KEY] = outcome["result"]
@@ -451,6 +499,9 @@ def analyze_project(project_dir: Path) -> VideoProject:
                     project.uploaded_date = meta.uploaded_date or None
                     if isinstance(meta.raw_data.get(PERFORMANCE_CHECK_KEY), dict):
                         project.performance_check = meta.raw_data[PERFORMANCE_CHECK_KEY]
+                    skipped = meta.raw_data.get(PERFORMANCE_CHECK_SKIPPED_KEY)
+                    if isinstance(skipped, dict):
+                        project.performance_check_skipped = str(skipped.get("reason") or "can't be checked")
             elif data is not None:
                 project.metadata_error = "not a JSON object"
         elif item.name.lower() == OUTLINE_FILENAME:
@@ -510,6 +561,8 @@ def analyze_project(project_dir: Path) -> VideoProject:
             check_info = f" Repackaging skipped after a below-average performance check: {describe_performance_check(check)}"
         elif check:
             check_info = f" Performance check passed: {describe_performance_check(check)}"
+        elif project.performance_check_skipped:
+            check_info = f" Performance check skipped: {project.performance_check_skipped}"
         else:
             check_info = " Performance check runs 48h after publish."
         project.next_step = f"Video uploaded to YouTube{date_info}! All pipeline stages complete! 🚀{check_info}"

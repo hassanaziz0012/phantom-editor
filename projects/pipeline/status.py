@@ -7,21 +7,21 @@ from video_editing.utils import print_error, print_info, print_warning
 
 from projects.pipeline.context import PipelineContext
 from projects.pipeline.cuts import format_cut
-from projects.pipeline.runner import Step
+from projects.pipeline.runner import Decision, Step
 
 RULE = "=" * 60
 
 
-def _status_label(reason: str | None, forced: bool) -> str:
-    if reason is None:
-        text = "WILL EXECUTE (FORCED)" if forced else "WILL EXECUTE"
+def _status_label(decision: Decision) -> str:
+    if not decision.skip:
+        text = f"WILL EXECUTE: {decision.reason}" if decision.reason else "WILL EXECUTE"
         return f"{YELLOW}[{text}]{RESET}"
-    if reason.startswith("already complete"):
+    if decision.complete:
         return f"{GREEN}[ALREADY COMPLETE - SKIPPING]{RESET}"
-    return f"{BLUE}[SKIPPING: {reason}]{RESET}"
+    return f"{BLUE}[SKIPPING: {decision.reason}]{RESET}"
 
 
-def print_overview(ctx: PipelineContext, steps: list[Step], plan: dict[int, str | None]) -> None:
+def print_overview(ctx: PipelineContext, steps: list[Step], plan: dict[int, Decision]) -> None:
     args = ctx.args
     print_info(RULE)
     print_info("            FULL VIDEO PROCESSING PIPELINE")
@@ -37,7 +37,8 @@ def print_overview(ctx: PipelineContext, steps: list[Step], plan: dict[int, str 
     else:
         print_warning(" BGM track:        None specified")
     if ctx.needs_downscale:
-        print_warning(" Resolution check: >1080p, downscaled to 1080p during the final encode")
+        w, h = ctx.output_size
+        print_warning(f" Resolution check: >1080p, downscaled to {w}x{h} during the final encode")
     else:
         print_info(f" Resolution:       {ctx.summary.resolution}")
     if args.encoder == "colab":
@@ -46,17 +47,17 @@ def print_overview(ctx: PipelineContext, steps: list[Step], plan: dict[int, str 
         print_info(" Encoder:          local x264")
     if args.relight:
         from projects.pipeline.steps import ENCODE_STEP
-        if plan.get(ENCODE_STEP, "") is None:
+        if not plan[ENCODE_STEP].skip:
             print_info(" Face relight:     ON (Colab T4 during Step 4; plain encode if it fails)")
         else:
-            print_warning(" Face relight:     requested, but Step 4 won't run (final.mp4 exists); pass -f to re-encode")
+            print_warning(" Face relight:     final.mp4 was already encoded with --relight; pass -f to re-encode")
     if args.force:
         print_warning(" Force re-run:     --force option enabled (re-executing all steps)")
 
     print_info("-" * 60)
     print_info("Pipeline Steps Overview:")
     for step in sorted(steps, key=lambda s: s.index):
-        print(f" {step.index}. {step.description:<68} {_status_label(plan[step.index], args.force)}")
+        print(f" {step.index}. {step.description:<68} {_status_label(plan[step.index])}")
     print_info(RULE)
 
 

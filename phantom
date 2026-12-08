@@ -18,7 +18,7 @@ COMMANDS=(
     "projects;status;;py projects.current_pipeline;[arguments]"
     "projects;process;r;py projects.process_video;<raw_video> [arguments]"
     "projects;newvideo;r;py projects.newvideo;<project_name> [--dir <path>]"
-    "projects;cleanup;;py projects.cleanup;[<project_path>] [--full]"
+    "projects;cleanup;;py projects.cleanup;[<project_path>] [--full] [--yes]"
 
     "edit;add-bgm,add_bgm;;run video_editing/add_bgm_to_video.sh;<path_to_video> <bgm_track> [--volume <percentage>] [-R|--recursive]"
     "edit;process-audio;r;run audio_processing/process_audio.sh;[-R|--recursive] <path>"

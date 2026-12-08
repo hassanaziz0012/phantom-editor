@@ -95,7 +95,13 @@ SW, SH = 640, 360            # MediaPipe input size
 SX = W / SW
 
 # ---------------------------------------------------------------- models
-rvm = torch.hub.load("PeterL1n/RobustVideoMatting", "mobilenetv3", trust_repo=True, verbose=False).eval().to(dev).half()
+# The matting code is pinned to a commit (same ref as colab.RVM_HUB_REPO, which the setup
+# fetched); its weights come from the sha256-checked file the setup downloaded.
+RVM_HUB_REPO = "PeterL1n/RobustVideoMatting:53d74c6826735f01f4406b5ca9075eee27bec094"
+rvm = torch.hub.load(RVM_HUB_REPO, "mobilenetv3", pretrained=False, trust_repo=True, skip_validation=True,
+                     verbose=False)
+rvm.load_state_dict(torch.load(f"{a.models}/rvm_mobilenetv3.pth", map_location="cpu", weights_only=True))
+rvm = rvm.eval().to(dev).half()
 # RVM's backbone builds its normalisation mean/std on the CPU every call, which CUDA graph capture
 # forbids: swap in GPU constants.
 _MEAN = torch.tensor([0.485, 0.456, 0.406], device=dev, dtype=HALF).view(1, 3, 1, 1)

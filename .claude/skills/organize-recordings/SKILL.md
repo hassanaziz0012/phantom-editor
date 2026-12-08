@@ -171,7 +171,7 @@ A run takes roughly 5 to 8 minutes per video.
 
 For each successfully processed project, read `<project folder>/summary.md`. It contains:
 - a line like `Input: raw.mp4 (1920x1080, 30fps) -> final.mp4 (08:27)`: the number in brackets is the **final length**
-- a `## Review flags` section: the **review flags** (or `none`)
+- a `## Review flags` section: the **review flags** (or `none`). A `Note:` line first means they come from an earlier run's review of the same `final.mp4`.
 - a `## Repetition flags` section: the **repetition flags**, places where the video repeats something said earlier (or `none`). Each line is `<repeat range> repeats <original range> [cut|tighten|check]: <reason> ("<quote>")`. A `Note:` line first means the list may be incomplete (the Claude judge or the embeddings failed, or the flags came from an earlier run).
 - a `## Timing` section ending in `total 5m13s`: the **runtime**
 

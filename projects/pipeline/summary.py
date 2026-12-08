@@ -98,7 +98,9 @@ class RunSummary:
     # Why the repetition flags are incomplete (judge or embeddings failed, or a
     # skipped step reusing an earlier repetition.json); empty when all went well.
     repetition_note: str = ""
-    # True when Step 4 already ran black-screen detection inline, so Step 6
+    # Set when a skipped Step 7 reports the flags of an earlier review of the same final.mp4.
+    review_note: str = ""
+    # True when Step 4 already ran black-screen detection inline, so Step 7
     # does not need the standalone video inspector.
     inline_video_qc: bool = False
     # False when Step 5 found final.mp4 truncated or stuck on one frame.
@@ -186,10 +188,14 @@ def write_summary(
         steps_line += f" (skipped: {', '.join(skipped)})"
 
     review_step = summary.steps.get(review_step_index)
-    if review_step is None or review_step.status != "ran":
+    if review_step is None or review_step.status == "failed" or (
+        review_step.status == "skipped" and not summary.review_note
+    ):
         review_body = "review not run"
     else:
         review_body = "\n".join(_review_lines(summary)) or "none"
+        if summary.review_note:
+            review_body = f"Note: {summary.review_note}\n{review_body}"
 
     repetition_step = summary.steps.get(repetition_step_index)
     if repetition_step is None or repetition_step.status == "failed" or (

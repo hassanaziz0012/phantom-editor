@@ -1,15 +1,16 @@
-"""Step 6: automated audio and video review of the final output."""
+"""Step 7: automated audio and video review of the final output."""
 
 import json
 import os
-import subprocess
 import tempfile
+from dataclasses import asdict
 
 from shared.commands import python_module
 from video_editing.utils import print_info, print_success
 
-from projects.pipeline.common import PipelineError, remove_quietly, require_output
+from projects.pipeline.common import remove_quietly, require_output, run_command
 from projects.pipeline.context import PipelineContext
+from projects.pipeline.runner import Decision
 from projects.pipeline.summary import AudioFlag, VideoFlag
 
 
@@ -22,12 +23,7 @@ def run_review_script(module: str, script_args: list[str]) -> object:
     fd, json_path = tempfile.mkstemp(suffix=".json")
     os.close(fd)
     try:
-        cmd = python_module(module, *script_args, "--json-out", json_path)
-        print(f"Executing: {' '.join(cmd)}")
-        try:
-            subprocess.run(cmd, check=True)
-        except subprocess.CalledProcessError as e:
-            raise PipelineError(f"{module} exited with code {e.returncode}", e.returncode) from e
+        run_command(python_module(module, *script_args, "--json-out", json_path), label=module)
         try:
             with open(json_path) as f:
                 return json.load(f)
@@ -37,12 +33,23 @@ def run_review_script(module: str, script_args: list[str]) -> object:
         remove_quietly(json_path)
 
 
-def review_skip_reason(ctx: PipelineContext, force: bool) -> str | None:
+def review_skip_check(ctx: PipelineContext, force_reason: str | None) -> Decision | None:
+    """--skip-review skips it; otherwise the default rule: it runs unless this
+    final.mp4 was already reviewed (its record in .pipeline-state.json)."""
     if ctx.args.skip_review:
-        return "skipped via --skip-review"
-    if not force:
-        return f"no changes to {ctx.outputs.final.name} since the last run"
+        return Decision.skipped("skipped via --skip-review")
     return None
+
+
+def restore_review(ctx: PipelineContext) -> None:
+    """Put the flags of the earlier review of this final.mp4 into this run's summary."""
+    record = ctx.state.get("review") or {}
+    flags = record.get("flags")
+    if ctx.args.skip_review or not isinstance(flags, dict):
+        return
+    ctx.summary.audio_flags = [AudioFlag(**item) for item in flags.get("audio", [])]
+    ctx.summary.video_flags = [VideoFlag(**item) for item in flags.get("video", [])]
+    ctx.summary.review_note = "from an earlier run (final.mp4 unchanged)"
 
 
 def review(ctx: PipelineContext) -> None:
@@ -60,9 +67,14 @@ def review(ctx: PipelineContext) -> None:
         # Step 4 already ran blackdetect while encoding; skipping the inspector
         # leaves every CPU core to the audio review.
         print_success("Video inspector not needed: black frames were checked during the encode.")
-        return
+    else:
+        print_info(f"Running video quality inspector on '{final.name}'...")
+        video_data = run_review_script(ctx.scripts.video_inspector, [str(final)]) or {}
+        for kind, key in (("black", "black_glitches"), ("freeze", "freeze_glitches")):
+            ctx.summary.video_flags += [VideoFlag.from_json(kind, item) for item in video_data.get(key, [])]
 
-    print_info(f"Running video quality inspector on '{final.name}'...")
-    video_data = run_review_script(ctx.scripts.video_inspector, [str(final)]) or {}
-    for kind, key in (("black", "black_glitches"), ("freeze", "freeze_glitches")):
-        ctx.summary.video_flags += [VideoFlag.from_json(kind, item) for item in video_data.get(key, [])]
+    # Kept in the step's state record, so a skipped review still reports them.
+    ctx.step_data["review"] = {"flags": {
+        "audio": [asdict(flag) for flag in ctx.summary.audio_flags],
+        "video": [asdict(flag) for flag in ctx.summary.video_flags],
+    }}

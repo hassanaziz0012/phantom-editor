@@ -41,7 +41,8 @@ phantom projects newvideo "My New Video Title"
 # Run automated video processing (transcription, silence trim, audio cleanup, BGM)
 phantom projects process /path/to/raw.mp4 --bgm lofi-chill
 
-# Archive a finished project to ~/Videos/YT Archive, then delete its folder
+# Archive a finished project to ~/Videos/YT Archive, then delete its folder.
+# Shows the plan and asks once first; "n" touches nothing. --yes skips the question.
 phantom projects cleanup "$HOME/Videos/YT Projects/My New Video Title"
 ```
 
@@ -101,7 +102,7 @@ Projects that were recorded before a thumbnail existed still advance by their fi
 
 ### 48h Performance Check
 
-Once an uploaded video has been public for 48 hours, `status` reads its analytics live from YouTube Studio (over HTTP with the saved Studio session, like `phantom yt info`; see [YouTube Studio](studio.md)) and stores them in `metadata.json` under `performanceCheck`, along with the full `yt info` payload. The check runs once per video; later runs use the stored result, so `status` stays instant.
+Once an uploaded video has been public for 48 hours (counted from its scheduled `publishDate` when it has one, so scheduled videos aren't checked early), `status` reads its analytics live from YouTube Studio (over HTTP with the saved Studio session, like `phantom yt info`; see [YouTube Studio](studio.md)) and stores them in `metadata.json` under `performanceCheck`, along with the full `yt info` payload. The check runs once per video; later runs use the stored result, so `status` stays instant. A video that can never be checked (a Short, a deleted video, one not on your channel) gets `performanceCheckSkipped` with the reason instead and is never retried; delete that key to try again.
 
 The video's CTR over its first 2 Pacific-time days since publish (the publish day and the day after) is compared with the channel's long-form CTR over the last 28 days, the number on the Videos card of Studio's Content tab (see `phantom yt channel-stats`). If it's lower, the video moves to **Needs Repackaging**. Impressions, views, and average view duration are stored on both sides for reference, under `video` and `channel_28d`. The video's average view duration is Studio's since-publish figure at check time, since Studio's average isn't simply watch time divided by views and can't be recomputed for the 2-day window. Shorts aren't checked, since the channel stats cover long-form videos.
 
@@ -163,9 +164,11 @@ It takes a single pre-composed recording (e.g. an OBS recording with scene switc
 | 3 | Audio processing (`process_audio.sh`) | DeepFilterNet + loudnorm -> `processed-audio.wav` |
 | 4 | Final output | Single-pass encode + mux (+ BGM mixed inline, black-frame QC inline) -> `final.mp4`. Runs on a free Colab T4 (NVENC) by default; with `--relight` the face is relit there too |
 | 5 | Verify | Structural check that `final.mp4` is not truncated or stuck on one frame |
-| 6 | Review (`audio_review.py`) | Audio review (black frames were checked in Step 4) |
-| 7 | Metadata (`auto_create_metadata.py`) | Transcribes `final.mp4` -> `trimmed.srt`, then generates everything from it; background thread, overlapping Step 6 |
-| 8 | Repetition review (`repetition_review.py`) | Finds repeated passages in `trimmed.srt` -> `repetition.json`; waits for Step 7 |
+| 6 | Metadata (`auto_create_metadata.py`) | Transcribes `final.mp4` -> `trimmed.srt`, then generates everything from it; background thread, overlapping Step 7 |
+| 7 | Review (`audio_review.py`) | Audio review (black frames were checked in Step 4) |
+| 8 | Repetition review (`repetition_review.py`) | Finds repeated passages in `trimmed.srt` -> `repetition.json`; waits for Step 6 |
+
+The recording must be 16:9 (a tiny rounding difference such as 1920x1088 is fine). Anything else, or a file with no readable video, is refused before any step runs: fix the recording first. Recordings larger than 1080p are downscaled to 1920x1080 in Step 4; smaller ones keep their size (never upscaled).
 
 ### Manual Cuts
 
@@ -186,7 +189,7 @@ It runs inside Step 4 on the Colab T4: the cut timeline is decoded with NVDEC, `
 
 ### Smart Resumption
 
-A step is skipped when its output file already exists and is valid. Step 2 also re-runs when `cuts.txt` is newer than `raw-audio.wav`. Once any step really runs, every later step re-runs too, since its inputs changed. The reviews (Steps 6 and 8) run only when something upstream ran. Pass `--force` to re-run everything.
+Each finished step is recorded in the project's `.pipeline-state.json`, with what it was made from: the raw video's name, size and modified time, the `cuts.txt` ranges, the BGM file and volume, and the encoder options (`--encoder`, `--relight`). A step is skipped only when its outputs are valid and its record matches. When an input changed, that step and the later steps it affects re-run, and the run prints why (e.g. `Running Step 4: BGM volume changed since the last run`). Metadata (Step 6) is regenerated only when the speech cut changes (new raw video or `cuts.txt`), never for a music or encoder change, and it merges into the existing `metadata.json`, keeping an approved title and upload details. A step's record is removed when it starts and written only after it finishes, and outputs are written under a `.part` name and renamed once complete, so an interrupted run never leaves a half-written file that a later run trusts. Step 2 also records its speech intervals, so a later Step 4 doesn't re-run the VAD. The review (Step 7) runs once per `final.mp4`; when skipped, `summary.md` repeats its earlier flags with a note. Projects processed before the state file existed keep outputs that are provably complete. Pass `--force` to re-run everything.
 
 ### Code Layout (`projects/pipeline/`)
 
@@ -196,6 +199,7 @@ A step is skipped when its output file already exists and is valid. Step 2 also 
 | `runner.py` | `Step` definition and the runner: skipping, timing, background steps, failure attribution |
 | `steps/__init__.py` | The step list (names, outputs, background/ordering) |
 | `steps/*.py` | One module per step (`raw.py` holds Steps 2 and 4) |
+| `state.py` | `.pipeline-state.json`: what each finished step was made from, for the skip and re-run decisions |
 | `cuts.py` | Parsing `cuts.txt` and removing its ranges from the speech intervals |
 | `context.py` | `PipelineContext`, output paths and external script paths |
 | `status.py` | Pre-run overview and confirmation prompt |
@@ -212,11 +216,11 @@ phantom projects process <raw_video> [options]
 
 | Option | Short | Type | Default | Description |
 | :--- | :--- | :--- | :--- | :--- |
-| `raw_video` | | Positional | | Path to the pre-composed recording. `--raw <raw_video>` / `-r` is still accepted for older callers. |
+| `raw_video` | | Positional | | Path to the pre-composed recording. Can also be passed as `--raw <raw_video>` / `-r <raw_video>`. |
 | `--title` | `-t` | str | `None` | Optional custom title for the video project (defaults to folder name). |
 | `--bgm` | `--bgm-track` | str | `None` | Background music track name or file path. |
 | `--volume` | | int (0–100) | `10` | Volume percentage for background music. |
-| `--skip-review` | | flag | `False` | Skip the review steps: audio and video inspection (Step 6) and the repetition review (Step 8). |
+| `--skip-review` | | flag | `False` | Skip the review steps: audio and video inspection (Step 7) and the repetition review (Step 8). |
 | `--encoder` | | `colab`/`local` | `colab` | Where Step 4 encodes: a free Colab T4 (NVENC), or local x264. `colab` falls back to `local` if the T4 is unavailable. |
 | `--relight` | | flag | `False` | Relight the face during Step 4 on the Colab T4 (see below). 1080p only; needs `--encoder colab`. |
 | `--clean-intermediates` | | flag | `False` | Delete the Step 2 intermediate (`raw-audio.wav`) once `final.mp4` exists. |
@@ -232,7 +236,7 @@ The backend driver powering Google Sheets synchronization:
 * **Google Service Account Authentication**: Authenticates securely and permanently using headless Google Cloud Service Account credentials (`GOOGLE_SERVICE_ACCOUNT_EMAIL` and `GOOGLE_PRIVATE_KEY`), eliminating the need for expiring user tokens or interactive browser logins.
 * **Dynamic Header & Schema Mapping**: Detects existing sheet headers (`Title`, `Description`, `URL`, `Publish Date`, `Platform`) or initializes default columns if the sheet is empty.
 * **Default Worksheet**: Synchronizes with the `YouTube` sheet tab by default.
-* **Project Synchronization**: One-way sync from local project folders to the sheet via `sync_projects_to_sheet()` during `phantom projects status`. Rows are never deleted: a row whose project folder is gone gets the Status `Archived`. The sync is skipped when `--dir` isn't the projects folder, and refused when no projects are found (e.g. the drive isn't mounted).
+* **Project Synchronization**: One-way sync from local project folders to the sheet via `sync_projects_to_sheet()` during `phantom projects status`. Rows are never deleted: a row whose project folder is gone gets the Status `Archived`. Text cells are written as-is (RAW), so a name like `2026-10-11` or `007` isn't turned into a date or number; only Publish Date is parsed as a date. Two syncs on the same machine wait for each other (a lock file), so a new project can't be appended twice. The sync is skipped when `--dir` isn't the projects folder, and refused when no projects are found (e.g. the drive isn't mounted).
 * **Written Content Synchronization**: [`content/written_content_sheet_utils.py`](../content/written_content_sheet_utils.py) holds the sheet utilities for tracking written social posts across platforms (Substack, LinkedIn).
 
 ### Configuration

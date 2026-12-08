@@ -321,4 +321,6 @@ def run_ffmpeg_with_progress(
         print_error("Processing cancelled by user.")
         if process is not None:
             process.terminate()
+        if raise_on_error:
+            raise  # let the caller (e.g. the pipeline) report the interruption itself
         sys.exit(1)

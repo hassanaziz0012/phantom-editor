@@ -5,7 +5,7 @@ import os
 import subprocess
 from pathlib import Path
 
-VIDEO_EXTENSIONS = {".mp4", ".mov", ".mkv", ".avi", ".webm"}
+from shared.media import VIDEO_EXTENSIONS
 
 
 class PipelineError(Exception):
@@ -36,17 +36,41 @@ def probe_json(path: Path, *ffprobe_args: str) -> dict:
     return json.loads(result.stdout)
 
 
+# (path, size, mtime_ns) -> whether ffprobe found a duration. Planning and running ask
+# about the same files several times; this probes each version of a file once.
+_PROBED: dict[tuple[str, int, int], bool] = {}
+
+
 def is_valid_file(path: Path) -> bool:
     """True when ``path`` exists and is non-empty; videos must also have a duration."""
-    if not path.is_file() or path.stat().st_size == 0:
+    try:
+        st = path.stat()
+    except OSError:
+        return False
+    if not path.is_file() or st.st_size == 0:
         return False
     if path.suffix.lower() not in VIDEO_EXTENSIONS:
         return True
-    try:
-        data = probe_json(path, "-show_entries", "format=duration")
-    except (subprocess.CalledProcessError, ValueError):
-        return False
-    return to_float(data.get("format", {}).get("duration")) > 0
+    key = (str(path), st.st_size, st.st_mtime_ns)
+    if key not in _PROBED:
+        try:
+            data = probe_json(path, "-show_entries", "format=duration")
+            _PROBED[key] = to_float(data.get("format", {}).get("duration")) > 0
+        except (subprocess.CalledProcessError, ValueError):
+            _PROBED[key] = False
+    return _PROBED[key]
+
+
+def part_path(path: Path) -> Path:
+    """Where a step writes ``path`` until it is complete: ``name.part.ext`` (the extension
+    stays last so ffmpeg and the scripts still pick the format from it)."""
+    return path.with_name(f"{path.stem}.part{path.suffix}")
+
+
+def promote(part: Path, path: Path) -> None:
+    """Rename a finished ``part_path`` file into place, after checking it is usable."""
+    require_output(part)
+    os.replace(part, path)
 
 
 def run_command(cmd: list[str], label: str | None = None) -> None:

@@ -1,8 +1,9 @@
-"""Step 7: generate metadata.json (LLM title, description, etc.)."""
+"""Step 6: generate metadata.json (LLM title, description, etc.)."""
 
 from shared.commands import python_module
 from projects.pipeline.common import require_output, run_command
 from projects.pipeline.context import PipelineContext
+from projects.pipeline.steps.transcribe import transcribe_to
 
 
 def create_metadata(ctx: PipelineContext) -> None:
@@ -11,12 +12,7 @@ def create_metadata(ctx: PipelineContext) -> None:
     # Re-transcribed on every run: a trimmed.srt left by an earlier run would
     # describe an older cut of the video.
     trimmed_srt = ctx.outputs.trimmed_srt
-    run_command(
-        python_module(ctx.scripts.transcribe_cloud, str(ctx.outputs.final),
-                      "--output", str(trimmed_srt)),
-        label="transcribe_cloud.py",
-    )
-    require_output(trimmed_srt)
+    transcribe_to(ctx, ctx.outputs.final, trimmed_srt)
 
     cmd = python_module(ctx.scripts.auto_create_metadata, str(trimmed_srt))
     if ctx.args.title:

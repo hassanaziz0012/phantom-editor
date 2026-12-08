@@ -21,16 +21,18 @@ QC are the same.
 """
 
 import hashlib
+import subprocess
 from pathlib import Path
 
 from video_editing.utils import VideoQCCollector, print_info, print_warning, run_ffmpeg_with_progress
 from video_editing.trim_silences import get_silence_trim_expressions, get_speech_intervals
 
 from projects.pipeline.colab import ColabUnavailable, RelightFailed
-from projects.pipeline.common import PipelineError, is_valid_file, require_output
-from projects.pipeline.context import PipelineContext
+from projects.pipeline.common import PipelineError, is_valid_file, part_path, promote, remove_quietly, require_output
+from projects.pipeline.context import TARGET_SIZE, PipelineContext
 from projects.pipeline.cuts import subtract_cuts
 from projects.pipeline.ffmpeg import AAC_ARGS, X264_ARGS, ffmpeg_cmd, resolve_bgm_path
+from projects.pipeline.state import file_fingerprint
 from projects.pipeline.summary import VideoFlag
 
 FPS = 30
@@ -45,7 +47,7 @@ SAMPLES_PER_FRAME = AUDIO_RATE // FPS
 INLINE_QC_FILTER = "scale=320:-2:flags=fast_bilinear,blackdetect=d=0.1:pic_th=0.98:pix_th=0.10"
 
 # The face relight is tuned for (and only tested on) 1080p frames.
-RELIGHT_SIZE = (1920, 1080)
+RELIGHT_SIZE = TARGET_SIZE
 # The relight works in BT.709 limited range; tag both its raw frames and the output so.
 BT709_TAGS = ["-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
 
@@ -81,33 +83,64 @@ def _cuts_hash(cuts: list[tuple[float, float]]) -> str:
     return hashlib.sha1(repr([(round(s, 3), round(e, 3)) for s, e in cuts]).encode()).hexdigest()
 
 
-def _cuts_hash_file(ctx: PipelineContext) -> Path:
-    return ctx.outputs.step2.with_name(f"{ctx.outputs.step2.stem}.cuts-hash")
+def _legacy_cuts_hash_file(ctx: PipelineContext) -> Path:
+    """Where runs from before .pipeline-state.json recorded the cuts raw-audio.wav was made with."""
+    return ctx.outputs.raw_audio.with_name(f"{ctx.outputs.raw_audio.stem}.cuts-hash")
 
 
-def extract_speech_skip_reason(ctx: PipelineContext, force: bool) -> str | None:
-    """Skip Step 2 when raw-audio.wav exists and the cuts it was made with are unchanged.
+def _run_ffmpeg(cmd: list[str], duration: float, description: str, **kwargs) -> None:
+    """run_ffmpeg_with_progress, with a failure raised as PipelineError (so the run reports it)."""
+    try:
+        run_ffmpeg_with_progress(cmd, duration, description, raise_on_error=True, **kwargs)
+    except subprocess.CalledProcessError as e:
+        raise PipelineError(f"ffmpeg ({description}) exited with code {e.returncode}", e.returncode) from e
 
-    The applied cuts are hashed next to raw-audio.wav, so editing or deleting
-    cuts.txt re-runs the step. A raw-audio.wav from before the hash existed
-    falls back to the cuts.txt mtime check, then is adopted with today's hash.
+
+# ----- what each step is made from (see state.py) -----
+
+def raw_inputs(ctx: PipelineContext) -> dict:
+    return {"raw": file_fingerprint(ctx.main_video)}
+
+
+def speech_inputs(ctx: PipelineContext) -> dict:
+    return {**raw_inputs(ctx), "cuts": _cuts_hash(ctx.cuts)}
+
+
+def encode_inputs(ctx: PipelineContext) -> dict:
+    bgm = resolve_bgm_path(ctx.args.bgm) if ctx.args.bgm else None
+    return {
+        **speech_inputs(ctx),
+        "bgm": file_fingerprint(bgm),
+        "volume": ctx.args.volume if bgm is not None else None,
+        "encoder": ctx.args.encoder,
+        "relight": bool(ctx.args.relight),
+    }
+
+
+def speech_legacy_complete(ctx: PipelineContext) -> bool:
+    """Before .pipeline-state.json, a finished Step 2 wrote the cuts hash after raw-audio.wav.
+
+    Adopt raw-audio.wav only with that hash, for the current cuts, and no older than the
+    file (a later, interrupted rewrite of raw-audio.wav would be newer than its hash).
     """
-    output = ctx.outputs.step2
-    if force or not is_valid_file(output):
+    hash_file = _legacy_cuts_hash_file(ctx)
+    try:
+        return (hash_file.read_text().strip() == _cuts_hash(ctx.cuts)
+                and ctx.outputs.raw_audio.stat().st_mtime <= hash_file.stat().st_mtime)
+    except OSError:
+        return False
+
+
+def _saved_speech_intervals(ctx: PipelineContext) -> list[tuple[float, float]] | None:
+    """The speech intervals Step 2 recorded, if they belong to the current raw video and cuts."""
+    record = ctx.state.get("speech") or {}
+    intervals = record.get("speech_intervals")
+    if record.get("inputs") != speech_inputs(ctx) or not isinstance(intervals, list):
         return None
-    hash_file = _cuts_hash_file(ctx)
-    current = _cuts_hash(ctx.cuts)
-    if hash_file.is_file():
-        if hash_file.read_text().strip() != current:
-            return None
-    else:
-        if ctx.cuts_file is not None and ctx.cuts_file.stat().st_mtime > output.stat().st_mtime:
-            return None
-        try:
-            hash_file.write_text(current)
-        except OSError:
-            pass
-    return f"already complete -> {output.name}"
+    try:
+        return [(float(start), float(end)) for start, end in intervals]
+    except (TypeError, ValueError):
+        return None
 
 
 def extract_speech(ctx: PipelineContext) -> None:
@@ -122,8 +155,11 @@ def extract_speech(ctx: PipelineContext) -> None:
         print_warning("No speech detected. Extracting the full audio track.")
 
     duration = _speech_duration(intervals)
-    output = ctx.outputs.step2
+    output = ctx.outputs.raw_audio
     output.parent.mkdir(parents=True, exist_ok=True)
+    # Written under a .part name and renamed once complete: a raw-audio.wav cut short
+    # by Ctrl-C or a crash must never be taken for a finished one.
+    partial = part_path(output)
 
     # async fills any timestamp gaps first, so the frame-sized chunks stay on
     # the same 1/30 s grid that Step 4 cuts the video on.
@@ -140,11 +176,16 @@ def extract_speech(ctx: PipelineContext) -> None:
     ]
     if duration > 0:
         cmd += ["-t", f"{duration:.3f}"]
-    cmd.append(str(output))
+    cmd.append(str(partial))
 
-    run_ffmpeg_with_progress(cmd, duration, "Speech Audio Extraction")
-    require_output(output)
-    _cuts_hash_file(ctx).write_text(_cuts_hash(ctx.cuts))
+    try:
+        _run_ffmpeg(cmd, duration, "Speech Audio Extraction")
+        promote(partial, output)
+    finally:
+        remove_quietly(partial)
+    # .pipeline-state.json replaces it; a stale one must not vouch for this file later.
+    remove_quietly(_legacy_cuts_hash_file(ctx))
+    ctx.step_data["speech"] = {"speech_intervals": [list(interval) for interval in intervals]}
 
 
 def _drop_stale_face_copy(ctx: PipelineContext) -> None:
@@ -155,7 +196,7 @@ def _drop_stale_face_copy(ctx: PipelineContext) -> None:
     face-only again, so that copy belongs to a cut that no longer exists and
     would otherwise be used as the face source of the next B-roll build.
     """
-    face_copy = ctx.outputs.final.with_name(f"final-face{ctx.outputs.final.suffix}")
+    face_copy = ctx.outputs.final.with_name("final-face.mp4")
     if face_copy.is_file():
         face_copy.unlink()
         print_info(f"Removed {face_copy.name}: it was the face-only copy of the previous {ctx.outputs.final.name}.")
@@ -205,7 +246,9 @@ def encode_final(ctx: PipelineContext) -> None:
 
     intervals = ctx.speech_intervals
     if intervals is None:
-        # Step 2 was skipped on this run, so the intervals were never detected.
+        # Step 2 was skipped on this run: reuse the intervals it recorded.
+        intervals = _saved_speech_intervals(ctx)
+    if intervals is None:
         print_info("Re-running Silero VAD to rebuild the speech timeline...")
         intervals = _detect_speech(ctx)
     duration = _speech_duration(intervals)
@@ -216,9 +259,12 @@ def encode_final(ctx: PipelineContext) -> None:
     if intervals:
         video_filter += f",select='{_select_expr(intervals)}'"
     video_filter += f",setpts=N/{FPS}/TB"
+    out_size = ctx.output_size
     if ctx.needs_downscale:
-        print_warning(f"Video resolution {info.width}x{info.height} exceeds 1080p; downscaling to 1080p.")
-        video_filter += ",scale=1920:1080:flags=bicubic"
+        # Only ever down: build_context refused anything that isn't 16:9.
+        print_warning(f"Video resolution {info.width}x{info.height} exceeds 1080p; downscaling to "
+                      f"{out_size[0]}x{out_size[1]}.")
+        video_filter += f",scale={out_size[0]}:{out_size[1]}:flags=bicubic"
 
     if bgm_file is not None:
         # Loop the BGM for the whole video; amix duration=first stops it at the
@@ -226,8 +272,8 @@ def encode_final(ctx: PipelineContext) -> None:
         # guards the sum). Both tracks go stereo first so the mono voice
         # does not collapse the music's stereo image.
         audio_filter = (
-            ";[1:a]aresample=48000,aformat=channel_layouts=stereo[main_a];"
-            f"[2:a]aresample=48000,volume={ctx.args.volume}/100,aformat=channel_layouts=stereo[music];"
+            f";[1:a]aresample={AUDIO_RATE},aformat=channel_layouts=stereo[main_a];"
+            f"[2:a]aresample={AUDIO_RATE},volume={ctx.args.volume}/100,aformat=channel_layouts=stereo[music];"
             "[main_a][music]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
             "alimiter=limit=0.95[out_a]"
         )
@@ -266,8 +312,6 @@ def encode_final(ctx: PipelineContext) -> None:
             cmd += ["-t", f"{duration:.3f}"]
         return cmd + ["-movflags", "+faststart", output, "-map", "[v_qc_out]", "-f", "null", "-"]
 
-    out_size = (1920, 1080) if ctx.needs_downscale else (info.width, info.height)
-
     def relight_cmds(paths: dict[Path, str], output: str, video_args: list[str]):
         """Remote decode (cut timeline -> raw NV12 on stdout) and encode (raw NV12 on stdin) argvs."""
         w, h = out_size
@@ -298,7 +342,7 @@ def encode_final(ctx: PipelineContext) -> None:
             print_warning("Face relight needs the Colab T4; this local encode is not relit.")
         qc = VideoQCCollector()
         print(f"Executing: {' '.join(cmd)}")
-        run_ffmpeg_with_progress(cmd, duration, description, stderr_line_callback=qc.handle_line)
+        _run_ffmpeg(cmd, duration, description, stderr_line_callback=qc.handle_line)
         ctx.summary.encoder = "local (libx264)"
     qc.finalize(duration)
     require_output(ctx.outputs.final)

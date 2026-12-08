@@ -5,8 +5,10 @@ Google Sheets Utility Module
 Handles authentication and synchronization with Google Sheets.
 """
 
+import fcntl
 import json
 import os
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -20,6 +22,10 @@ DEFAULT_SHEET_NAME = "YouTube"
 DEFAULT_HEADERS = ["Project", "Title", "Status", "URL", "Publish Date", "Platform"]
 # Status given to a row whose project folder is gone (deleted, or archived by `phantom projects cleanup`)
 ARCHIVED_STATUS = "Archived"
+# Columns read by the sync (ZZ, so owned columns placed after Z are still found)
+SYNC_RANGE = "A1:ZZ"
+# Held while a sync reads and writes, so two runs can't both append a project's row
+SYNC_LOCK_FILE = Path.home() / ".cache" / "phantom-editor" / "sheets_sync.lock"
 
 
 def get_spreadsheet_id(spreadsheet_id: Optional[str] = None) -> str:
@@ -148,7 +154,6 @@ def parse_header_mapping(headers: List[str]) -> Dict[str, int]:
         "url": -1,
         "publish_date": -1,
         "platform": -1,
-        "description": -1,
     }
     for idx, h in enumerate(headers):
         h_norm = h.strip().lower()
@@ -164,15 +169,10 @@ def parse_header_mapping(headers: List[str]) -> Dict[str, int]:
             mapping["publish_date"] = idx
         elif ("plat" in h_norm or "channel" in h_norm or "target" in h_norm) and mapping["platform"] == -1:
             mapping["platform"] = idx
-        elif ("desc" in h_norm or "details" in h_norm) and mapping["description"] == -1:
-            mapping["description"] = idx
 
     # If headers are missing or not mapped, fall back to default header order,
     # using only column indexes no other field has already claimed
     taken = {i for i in mapping.values() if i >= 0}
-    if mapping["project"] == -1 and len(headers) > 0 and "proj" in headers[0].lower() and 0 not in taken:
-        mapping["project"] = 0
-        taken.add(0)
     for key, idx in (("title", 1), ("status", 2), ("url", 3), ("publish_date", 4), ("platform", 5)):
         if mapping[key] == -1 and len(headers) > idx and idx not in taken:
             mapping[key] = idx
@@ -243,6 +243,18 @@ def _changed_cells(row: List[Any], values: Dict[str, str], col_map: Dict[str, in
     return changes
 
 
+@contextmanager
+def _sync_lock():
+    """Hold an exclusive lock for one sync (waits for another sync on this machine to finish)."""
+    SYNC_LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with open(SYNC_LOCK_FILE, "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
 def sync_projects_to_sheet(
     projects: List[Any],
     spreadsheet_id: Optional[str] = None,
@@ -261,7 +273,12 @@ def sync_projects_to_sheet(
     Refuses to run with no projects: that almost always means the projects folder is missing
     or not mounted, and every row would be marked Archived.
 
-    Costs one read, plus one write only when something changed.
+    Text cells are written RAW, so a project name or title such as "2026-10-11" or "007" is
+    never turned into a date or number (the row would then stop matching its project). Only
+    the Publish Date is USER_ENTERED, so the sheet still parses it as a date.
+
+    Costs one read, plus one write per input mode only when something changed. Runs on this
+    machine are serialised by a lock file, so two syncs can't both append the same new project.
     Returns a dictionary summarizing changes: {"added": int, "updated": int, "archived": int, "total": int}
     """
     if not projects:
@@ -269,10 +286,14 @@ def sync_projects_to_sheet(
     sheet_id = get_spreadsheet_id(spreadsheet_id)
     if service is None:
         service = get_sheets_service()
+    with _sync_lock():
+        return _sync(projects, sheet_id, sheet_name, service)
 
+
+def _sync(projects: List[Any], sheet_id: str, sheet_name: str, service) -> Dict[str, int]:
     result = service.spreadsheets().values().get(
         spreadsheetId=sheet_id,
-        range=f"{sheet_name}!A1:Z"
+        range=f"{sheet_name}!{SYNC_RANGE}"
     ).execute()
     values = result.get("values", [])
 
@@ -294,13 +315,10 @@ def sync_projects_to_sheet(
         if not row or not any(str(c).strip() for c in row):
             continue
 
-        def get_val(key: str) -> str:
-            return _cell_text(row, col_map.get(key, -1))
-
-        row_proj = get_val("project")
-        row_title = get_val("title")
-        row_url = get_val("url")
-        row_plat = get_val("platform") or "YouTube"
+        row_proj = _cell_text(row, col_map["project"])
+        row_title = _cell_text(row, col_map["title"])
+        row_url = _cell_text(row, col_map["url"])
+        row_plat = _cell_text(row, col_map["platform"]) or "YouTube"
 
         # Case 1: Row has a Project folder specified
         if row_proj:
@@ -334,9 +352,9 @@ def sync_projects_to_sheet(
 
         if matched_proj:
             matched_local_names.add(matched_proj.name)
-            stats["updated"] += 1
             changes = _changed_cells(row, _owned_values(matched_proj, row_plat), col_map)
             if changes:
+                stats["updated"] += 1
                 updates[row_num] = changes
         # else: manual / Twitter / other row is left untouched
 
@@ -353,21 +371,21 @@ def sync_projects_to_sheet(
     if has_headers and not updates:
         return stats
 
-    # One write of just the changed owned cells (and the header row if it was missing).
-    # The date column is left unescaped so USER_ENTERED still parses it as a date.
-    data = []
+    # Just the changed owned cells (and the header row if it was missing): text as RAW,
+    # so Sheets never reinterprets it, and the date as USER_ENTERED, so it's parsed as a date.
+    raw_data, date_data = [], []
     if not has_headers:
-        data.append({"range": f"{sheet_name}!A1", "values": [DEFAULT_HEADERS]})
+        raw_data.append({"range": f"{sheet_name}!A1", "values": [DEFAULT_HEADERS]})
     date_col = col_map["publish_date"]
     for row_num, cells in sorted(updates.items()):
         for col, value in sorted(cells.items()):
-            if col != date_col:
-                value = escape_formula(value)
-            data.append({"range": f"{sheet_name}!{column_letter(col)}{row_num}", "values": [[value]]})
-    if data:
-        service.spreadsheets().values().batchUpdate(
-            spreadsheetId=sheet_id,
-            body={"valueInputOption": "USER_ENTERED", "data": data},
-        ).execute()
+            cell = {"range": f"{sheet_name}!{column_letter(col)}{row_num}", "values": [[value]]}
+            (date_data if col == date_col else raw_data).append(cell)
+    for mode, data in (("RAW", raw_data), ("USER_ENTERED", date_data)):
+        if data:
+            service.spreadsheets().values().batchUpdate(
+                spreadsheetId=sheet_id,
+                body={"valueInputOption": mode, "data": data},
+            ).execute()
 
     return stats

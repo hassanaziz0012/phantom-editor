@@ -24,8 +24,10 @@ retries as a plain Colab encode.
 """
 
 import base64
+import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -39,7 +41,9 @@ from video_editing.utils import print_info, print_success, run_ffmpeg_with_progr
 
 from projects.pipeline.ffmpeg import KEYFRAME_INTERVAL
 
-SESSION = "phantom-encode"
+# One session per project (see session_name), so a second pipeline run on another
+# project never stops the first one's VM.
+SESSION_PREFIX = "phantom-encode"
 GPU = "T4"
 SSH_KEY = Path.home() / ".ssh" / "colab_ed25519"
 REMOTE_DIR = "/content"
@@ -66,13 +70,27 @@ ENCODER_LABEL = f"colab {GPU} (h264_nvenc)"
 # Face relight (--relight). The script runs only on the VM; see its docstring for the look.
 RELIGHT_SCRIPT = Path(__file__).parent / "remote" / "relight.py"
 REMOTE_RELIGHT_DIR = f"{REMOTE_DIR}/relight"
+# Pinned versions, each checked against its sha256 on the VM before use (2026-12-08).
+# name -> (url, sha256)
 RELIGHT_MODELS = {
-    "face_landmarker.task":
-        "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task",
-    "selfie_multiclass_256x256.tflite":
-        "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/"
+    "face_landmarker.task": (
+        "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+        "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+    ),
+    "selfie_multiclass_256x256.tflite": (
+        "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/1/"
         "selfie_multiclass_256x256.tflite",
+        "c6748b1253a99067ef71f7e26ca71096cd449baefa8f101900ea23016507e0e0",
+    ),
+    # RobustVideoMatting's weights, loaded by relight.py from this file (not by torch.hub).
+    "rvm_mobilenetv3.pth": (
+        "https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3.pth",
+        "3c7c1d92033f7c38d6577c481d13a195d7d80a159b960f4f3119ac7b534cf4f8",
+    ),
 }
+# The RobustVideoMatting code (torch.hub repo), pinned to a commit instead of whatever
+# its default branch holds. relight.py loads the same ref.
+RVM_HUB_REPO = "PeterL1n/RobustVideoMatting:53d74c6826735f01f4406b5ca9075eee27bec094"
 # Tested on the VM's Python 3.13 (2026-11-15). Locally (3.12) this release crashes on model load.
 MEDIAPIPE_VERSION = "1.2.3"
 RELIGHT_SETUP_TIMEOUT = 600
@@ -80,20 +98,27 @@ RELIGHT_READY = "RELIGHT_READY"
 
 # Runs in the VM's notebook kernel via `colab exec`. Placeholders are filled with repr()s.
 _RELIGHT_SETUP = """
-import base64, os, subprocess, urllib.request
+import base64, hashlib, os, subprocess, urllib.request
 d = __DIR__
 os.makedirs(d + "/models", exist_ok=True)
 with open(d + "/relight.py", "wb") as f:
     f.write(base64.b64decode(__SCRIPT__))
-for name, url in __MODELS__.items():
+def sha256(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+for name, (url, digest) in __MODELS__.items():
     path = d + "/models/" + name
-    if not os.path.exists(path):
-        urllib.request.urlretrieve(url, path)
+    if not os.path.exists(path) or sha256(path) != digest:
+        urllib.request.urlretrieve(url, path + ".part")
+        if sha256(path + ".part") != digest:
+            os.remove(path + ".part")
+            raise SystemExit(f"relight setup: {name} does not match its pinned sha256")
+        os.replace(path + ".part", path)
 print("relight setup: installing mediapipe", flush=True)
 subprocess.run(["python3", "-m", "pip", "install", "-q", "mediapipe==" + __MP__], check=True)
-print("relight setup: fetching the matting model", flush=True)
-subprocess.run(["python3", "-c", "import torch; torch.hub.load('PeterL1n/RobustVideoMatting', 'mobilenetv3', "
-                "trust_repo=True, verbose=False)"], check=True)
+print("relight setup: fetching the matting model code", flush=True)
+subprocess.run(["python3", "-c", "import sys, torch; torch.hub.load(sys.argv[1], 'mobilenetv3', pretrained=False, "
+                "trust_repo=True, skip_validation=True, verbose=False)", __RVM__], check=True)
 print(__READY__, flush=True)
 """
 
@@ -112,8 +137,9 @@ class RelightFailed(Exception):
 class ColabEncoder:
     """One T4 session for one pipeline run: start, upload, encode, download, stop."""
 
-    def __init__(self, main_video: Path, relight: bool = False) -> None:
+    def __init__(self, main_video: Path, relight: bool = False, project: str | None = None) -> None:
         self.main_video = main_video
+        self.session = session_name(project or main_video.parent.name)
         self.relight = relight
         self.relit = False
         self._relight_thread: threading.Thread | None = None
@@ -157,7 +183,7 @@ class ColabEncoder:
         if not self._started:
             return
         try:
-            self._colab("stop", "-s", SESSION, timeout=COMMAND_TIMEOUT)
+            self._colab("stop", "-s", self.session, timeout=COMMAND_TIMEOUT)
             print_info("Colab: VM stopped.")
         except ColabUnavailable as e:
             print_info(f"Colab: could not stop the VM ({e}); it shuts down on its own once idle.")
@@ -167,16 +193,16 @@ class ColabEncoder:
             if shutil.which("colab") is None:
                 raise ColabUnavailable("the colab CLI is not installed (uv tool install google-colab-cli)")
             self._ensure_ssh_key()
-            # A session left over from a crashed run would hold the free T4.
+            # A session left over from a crashed run of this project would hold the free T4.
             try:
-                self._colab("stop", "-s", SESSION, timeout=COMMAND_TIMEOUT)
+                self._colab("stop", "-s", self.session, timeout=COMMAND_TIMEOUT)
             except ColabUnavailable:
                 pass
             with self._lock:
                 if self._stopped:
                     raise ColabUnavailable("cancelled")
                 self._started = True
-            self._colab("new", "-s", SESSION, "--gpu", GPU, timeout=NEW_SESSION_TIMEOUT)
+            self._colab("new", "-s", self.session, "--gpu", GPU, timeout=NEW_SESSION_TIMEOUT)
             if self.relight:
                 # Over the notebook kernel, so it runs alongside the ssh upload below.
                 self._relight_thread = threading.Thread(name="colab-relight-setup", target=self._setup_relight,
@@ -195,12 +221,13 @@ class ColabEncoder:
                 .replace("__SCRIPT__", repr(base64.b64encode(RELIGHT_SCRIPT.read_bytes()).decode()))
                 .replace("__MODELS__", repr(RELIGHT_MODELS))
                 .replace("__MP__", repr(MEDIAPIPE_VERSION))
+                .replace("__RVM__", repr(RVM_HUB_REPO))
                 .replace("__READY__", repr(RELIGHT_READY)))
         fd, path = tempfile.mkstemp(prefix="phantom-relight-setup-", suffix=".py")
         try:
             with os.fdopen(fd, "w") as f:
                 f.write(code)
-            out = self._colab("exec", "-s", SESSION, "-f", path, "--timeout", str(RELIGHT_SETUP_TIMEOUT),
+            out = self._colab("exec", "-s", self.session, "-f", path, "--timeout", str(RELIGHT_SETUP_TIMEOUT),
                               timeout=RELIGHT_SETUP_TIMEOUT + 60)
             if RELIGHT_READY not in out:
                 self._relight_error = f"setup did not finish: {_last_line(out)}"
@@ -285,10 +312,10 @@ class ColabEncoder:
             time.sleep(delay)
             try:
                 if delay:
-                    out = self._colab("ssh", "-s", SESSION, "-i", str(SSH_KEY), "--", shell_line,
+                    out = self._colab("ssh", "-s", self.session, "-i", str(SSH_KEY), "--", shell_line,
                                       timeout=COMMAND_TIMEOUT)
                 else:
-                    out = self._colab("exec", "-s", SESSION, "--timeout", str(RELIGHT_SETUP_TIMEOUT),
+                    out = self._colab("exec", "-s", self.session, "--timeout", str(RELIGHT_SETUP_TIMEOUT),
                                       input_text=code, timeout=RELIGHT_SETUP_TIMEOUT + 60)
                 done = int(out.split("UPLOADED_BYTES", 1)[1].split()[0])
                 return done if 0 <= done <= size else 0
@@ -324,7 +351,7 @@ class ColabEncoder:
         filtergraph needs no extra quoting. ffmpeg's stdout (where
         run_ffmpeg_with_progress asks for -progress) comes back byte-exact.
         """
-        cmd = ["colab", "ssh", "-s", SESSION, "-i", str(SSH_KEY), "--", *argv]
+        cmd = ["colab", "ssh", "-s", self.session, "-i", str(SSH_KEY), "--", *argv]
         try:
             run_ffmpeg_with_progress(
                 cmd, duration, description, stderr_line_callback=stderr_line_callback, raise_on_error=True,
@@ -334,7 +361,7 @@ class ColabEncoder:
 
     def _remote_size(self, remote: str) -> int:
         out = self._colab(
-            "ssh", "-s", SESSION, "-i", str(SSH_KEY), "--", f"stat -c %s {shlex.quote(remote)}",
+            "ssh", "-s", self.session, "-i", str(SSH_KEY), "--", f"stat -c %s {shlex.quote(remote)}",
             timeout=COMMAND_TIMEOUT, stdin=subprocess.DEVNULL,
         )
         try:
@@ -343,7 +370,7 @@ class ColabEncoder:
             raise ColabUnavailable(f"could not read the size of {remote} on the VM") from None
 
     def _ssh_stream(self, shell_line: str, *, label: str, stdin=None, stdout=None) -> None:
-        cmd = ["colab", "ssh", "-s", SESSION, "-i", str(SSH_KEY), "--", shell_line]
+        cmd = ["colab", "ssh", "-s", self.session, "-i", str(SSH_KEY), "--", shell_line]
         with self._lock:
             if self._stopped:
                 raise ColabUnavailable("cancelled")
@@ -446,6 +473,13 @@ class ColabEncoder:
         self.download(REMOTE_OUTPUT, output)
         print_success(f"Colab: {output.name} downloaded.")
         self.stop()
+
+
+def session_name(project: str) -> str:
+    """A Colab session name unique to the project: a readable slug plus a short hash."""
+    slug = re.sub(r"[^a-z0-9]+", "-", project.lower()).strip("-")[:30].rstrip("-")
+    digest = hashlib.sha1(project.encode()).hexdigest()[:6]
+    return f"{SESSION_PREFIX}-{slug}-{digest}" if slug else f"{SESSION_PREFIX}-{digest}"
 
 
 def _last_line(text: str | bytes | None) -> str:
