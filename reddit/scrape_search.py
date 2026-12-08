@@ -4,11 +4,11 @@ Reddit Search Results Scraper using Playwright & Chrome DevTools Protocol (CDP).
 Scrapes post results from a Reddit search (https://www.reddit.com/search/?q=...&type=posts)
 by attaching to a persistent native Google Chrome instance via CDP.
 
-Search has no usable .json: www.reddit.com's search .json URLs get a "blocked by network security"
-403, and old.reddit.com/search.json runs Reddit's legacy search, whose results differ from the site's
+Search has no usable .json: www.reddit.com's search .json URLs (search.json, search/.json) get a 403 block page, and old.reddit.com/search.json runs Reddit's legacy search, whose results differ from the site's
 (only 6 of the site's top 40 for one query were in its top 100). So the scraper gets the search
 page's HTML with fetch() from a tab on robots.txt (as serve.py does) and parses it with DOMParser,
-without rendering it. The page only holds 7 results; it ends with a <faceplate-partial> whose src is the HTML fragment
+without rendering it. Results are located by their title links (data-testid="post-title-text"), since Reddit
+wraps them in varying containers (only some carry "search-sdui-post"). The page only holds 7 results; it ends with a <faceplate-partial> whose src is the HTML fragment
 of the next 7 (/svc/shreddit/search/?...&cursor=...), which the page would load on scroll, so the
 scraper fetches those in turn until it has enough.
 
@@ -51,31 +51,58 @@ SORT_OPTIONS = ["relevance", "hot", "top", "new", "comments"]
 TIME_OPTIONS = ["all", "year", "month", "week", "day", "hour"]
 
 # Parses the HTML of a search page or results fragment and returns [results, next fragment's src].
-# Each result is a search-telemetry-tracker carrying a JSON tracking context with post/author/subreddit
-# info. The relative date text is left empty: faceplate-timeago only fills it in once rendered.
+# Reddit wraps results in varying containers (data-testid "search-sdui-post", "sdui-post-unit", ...), so
+# each result is found from its title link (data-testid "post-title-text") instead: the nearest ancestor that
+# also holds the counter row is the result, and the tracking context (JSON with post/author/subreddit info)
+# comes from the first element in or above it that has one. The relative date text is left empty:
+# faceplate-timeago only fills it in once rendered.
 EXTRACT_RESULTS_JS = """
 (html) => {
     const document = new DOMParser().parseFromString(html, 'text/html');
-    const results = [];
-    for (const el of document.querySelectorAll('[data-testid="search-sdui-post"]')) {
-        let ctx = {};
+    const parseCtx = (el) => {
         try {
-            ctx = JSON.parse(el.getAttribute('data-faceplate-tracking-context') || '{}');
-        } catch (_) {}
+            const ctx = JSON.parse(el.getAttribute('data-faceplate-tracking-context') || '{}');
+            return ctx && ctx.post ? ctx : null;
+        } catch (_) {
+            return null;
+        }
+    };
+    const results = [];
+    const seen = new Set();
+    for (const titleLink of document.querySelectorAll('a[data-testid="post-title-text"]')) {
+        let el = titleLink;
+        while (el.parentElement && !el.querySelector('[data-testid="search-counter-row"]')) {
+            el = el.parentElement;
+        }
+        let ctx = null;
+        for (const t of el.querySelectorAll('[data-faceplate-tracking-context*="post"]')) {
+            if ((ctx = parseCtx(t))) break;
+        }
+        for (let up = el; !ctx && up; up = up.parentElement) {
+            if (up.hasAttribute('data-faceplate-tracking-context')) ctx = parseCtx(up);
+        }
+        ctx = ctx || {};
 
-        const titleLink = el.querySelector('a[data-testid="post-title-text"], a[data-testid="post-title"]');
+        const idMatch = (titleLink.id || '').match(/t3_[a-z0-9]+/);
+        const postId = (ctx.post && ctx.post.id) || (idMatch ? idMatch[0] : '') || el.getAttribute('data-thingid') || '';
+        const permalink = titleLink.getAttribute('href') || '';
+        const key = postId || permalink;
+        if (seen.has(key)) continue;
+        seen.add(key);
+
         const timeago = el.querySelector('faceplate-timeago');
         const timeEl = el.querySelector('faceplate-timeago time, time');
         const counters = el.querySelectorAll('[data-testid="search-counter-row"] faceplate-number');
         const thumb = el.querySelector('[data-testid="search_post_thumbnail"]');
+        const titleText = titleLink.textContent.replace(/\\s+/g, ' ').trim();
 
         results.push({
-            post_id: el.getAttribute('data-thingid') || (ctx.post && ctx.post.id) || '',
-            title: (ctx.post && ctx.post.title) || (titleLink ? titleLink.textContent.trim() : ''),
+            post_id: postId,
+            title: (ctx.post && ctx.post.title) || titleText,
             nsfw: !!(ctx.post && ctx.post.nsfw),
             author: (ctx.profile && ctx.profile.name) || '',
             subreddit: (ctx.subreddit && ctx.subreddit.name) || '',
-            permalink: titleLink ? titleLink.getAttribute('href') || '' : '',
+            permalink: permalink,
             date_posted: timeEl ? timeEl.textContent.trim() : '',
             created_timestamp: timeago ? timeago.getAttribute('ts') || '' : '',
             upvotes: counters[0] ? counters[0].getAttribute('number') || '0' : '0',
@@ -139,7 +166,8 @@ def to_search_post_item(raw: dict) -> SearchPostItem:
     if not date_posted and raw.get("created_timestamp"):
         # The age the rendered page shows, e.g. "4d ago"
         created = datetime.strptime(raw["created_timestamp"], "%Y-%m-%dT%H:%M:%S.%f%z")
-        date_posted = f"{relative_age(created.timestamp())} ago"
+        age = relative_age(created.timestamp())
+        date_posted = age if age == "now" else f"{age} ago"
 
     return SearchPostItem(
         post_id=raw.get("post_id") or "",
