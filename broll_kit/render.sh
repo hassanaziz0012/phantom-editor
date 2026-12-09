@@ -15,7 +15,8 @@
 # Progress at any time: python3 <kit>/progress.py "<project>/broll"  (or cat research/progress.txt)
 # Load (env): RENDER_WORKERS=N caps Chrome workers (default auto); FFMPEG_THREADS=N caps assemble's ffmpeg;
 #   REUSE_PACKED=1 skips Chrome when renders/packed.mp4 already has the plan's packed length (resume after a
-#   crash in assemble). For a gentle render on this 4-core laptop wrap it in a CPU quota:
+#   crash in assemble). REUSE_CUT=1 also skips assemble when renders/broll.mp4 is newer than packed.mp4, has the
+#   film's length and decodes to the end (resume after a crash in verify/qc/sheet/deliver; set both). For a gentle render on this 4-core laptop wrap it in a CPU quota:
 #   bash heavy.sh bash render.sh ...   (shared lock, core 0 free, nice 19, CPU/memory capped; see heavy.sh)
 set -euo pipefail
 B="$(cd "$1" && pwd)"; cd "$B"
@@ -74,7 +75,13 @@ fi
 
 stage assemble
 OUT=renders/broll.mp4; [ -n "$TEST" ] && OUT=renders/test.mp4
-python3 "$KIT/scripts/plumbing/assemble.py" "$PK" "$OUT"
+CUT=$( [ -f "$OUT" ] && ffprobe -v error -show_entries format=duration -of csv=p=0 "$OUT" || echo 0)
+if [ "${REUSE_CUT:-}" = 1 ] && [ "$OUT" -nt "$PK" ] && python3 -c "import sys;sys.exit(abs($CUT-$FILM)>0.2)" \
+   && [ -z "$(ffmpeg -nostdin -v error -sseof -3 -i "$OUT" -f null - 2>&1 | head -1)" ]; then
+  echo "reusing $OUT ($CUT s, newer than $PK, decodes to the end)"
+else
+  python3 "$KIT/scripts/plumbing/assemble.py" "$PK" "$OUT"
+fi
 kill $PROG 2>/dev/null || true
 
 stage verify
