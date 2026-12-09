@@ -13,10 +13,11 @@ The user's message can contain two kinds of requests. Handle each entry by its k
 
 - **Mode A: new recording.** The user gives a clock time and a project ("12:32 pm goes to Use ALL your weekly quota"). Do Steps 1 to 7.
 - **Mode B: cut ranges.** The user names a project and the time ranges to cut out of it ("for Model vs Harness cut 03:20-03:32 and 06:30-06:37"). The recording is already in the project folder as `raw.mp4`. **Skip Steps 1 to 4 completely** (no moving, no renaming) and go to **Step 4B**, then **Step 4C** (wait for the user's approval), then Steps 5 to 7.
+- **Mode C: auto-match (default).** The user names NO projects and gives NO times ("organize my recordings", "organize my videos"). Do Step 0 to find the recordings and match them to projects by transcript, then continue with Steps 2 to 7 using that mapping.
 
 One message can mix both: a new recording plus cut ranges for that same project ("12:32 pm goes to X, cut 02:05-02:17"). Do Steps 1 to 3 for it, then Step 4B, then Step 4C, then Steps 5 to 7.
 
-If the user names no projects and gives no times, ask which projects to process. Do not scan and process everything on your own.
+If the user names some recordings/projects but not others, handle the named ones in Mode A/B and do NOT auto-match the rest unless the user asks for it.
 
 ## Fixed facts
 
@@ -35,14 +36,43 @@ If the user names no projects and gives no times, ask which projects to process.
 1. Never overwrite a file. Use `mv -n` and check the destination first. The only exception is `cuts.txt`, which you replace when the user gives new ranges for that project (Step 4B).
 2. Never delete anything.
 3. Never create a new project folder. If the project does not exist, ask the user.
-4. Never guess. If something is ambiguous (two projects match, two recordings match the same minute), ask the user.
+4. Never guess. If something is ambiguous (two projects match, two recordings match the same minute), ask the user with the AskUserQuestion tool (not in prose).
 5. Run the processing command for ONE video at a time. Never two at once (it uses a lot of CPU).
 6. Never process a project that has a `mistakes.txt` but no `cuts.txt`. Those wait for the user to give the ranges to cut (Mode B).
 7. Only write ranges the user gave you, exactly as given. Never guess, widen, or derive ranges from `mistakes.txt`.
 8. Never process a video whose `cuts.txt` you just wrote until the user has seen the saved file and approved it (Step 4C).
 9. Do not git commit anything.
 
+## Step 0: Auto-match recordings to projects (Mode C only)
+
+Skip this whole step in Mode A/B.
+
+1. **Find the recordings.** In `~/Videos` (top level only), take only the files whose name matches the OBS pattern exactly: `YYYY-MM-DD HH-MM-SS.mp4`. Ignore anything else (e.g. `2026-11-30 12-45-02-trim-silenced-fixed.mp4`, folders, `sync.sh`). Skip any file that `fuser` shows is still being written (see Step 2). If none are left, tell the user and stop.
+
+2. **Find the candidate projects.** In `~/Videos/YT Projects`, a project is a candidate only if its folder has NO `raw.mp4` yet. Never match a recording to a project that already has one. If there are no candidates, tell the user and stop.
+
+3. **Transcribe each recording into a temporary folder**, ONE AT A TIME (it is a cloud call, but keep it sequential):
+
+```bash
+TMP=$(mktemp -d /tmp/organize-XXXXXX)
+phantom edit transcribe-cloud "$HOME/Videos/2026-10-20 12-32-11.mp4" --output "$TMP/2026-10-20 12-32-11.srt"
+```
+
+   (This is the `phantom-edit-transcribe-cloud` command, run as `phantom edit transcribe-cloud`.) Run it in the background for long videos (`run_in_background: true`) and wait for the notification; do not poll with `sleep`. Do not write transcripts anywhere except `$TMP`. If a transcription fails, record it as a problem for that recording (step 6) and continue with the others.
+
+4. **Gather the project info** for every candidate: the folder name (the project title) and `outline.md` if it exists (also glance at `metadata.json` / `titles.json` for a topic hint if there is no outline). A candidate with no outline is matched on its title only, so its confidence is lower.
+
+5. **Compare.** Read each transcript (the `.srt`; skim the text, the first few minutes and the overall topic are usually enough) and judge which candidate project it most likely belongs to, using the title and outline. Build a table: recording -> best project, runner-up (if any), confidence (high / medium / low), and a one-line reason (what in the transcript matched the outline/title). A project can take only ONE recording; if two recordings want the same project, that is a conflict.
+
+6. **Decide what is safe to do automatically.** A match is automatic ONLY if ALL of these hold: the confidence is high, there is a clear gap to the runner-up, no other recording wants the same project, and the transcription succeeded. Everything else is a problem and goes to the user: low or medium confidence, a close runner-up, two recordings for one project, a recording that matches nothing, a project with no outline and a vague title, a failed transcription, no candidate projects left.
+
+7. **Ask about the problems with the AskUserQuestion tool**, never in prose. One question per recording that has a problem (max 4 per round; use more rounds if needed). Put the recording (clock time and one line on what it is about) in the question, offer the top candidate projects as options with the reason in each description, and always allow "Skip this recording" as an option. Then wait for the answers.
+
+8. Show the user the final mapping as a short table (recording time -> project, auto or chosen by user), then continue as Mode A with that mapping from Step 2 (the mapping you built IS the `time -> project` list from Step 1). The `.txt` mistakes file of each recording moves with it as `mistakes.txt`, exactly as in Steps 2 and 3. The temporary `$TMP` transcripts may be left in `/tmp`; never put them in the project folders.
+
 ## Step 1: Read the user's mapping
+
+(Mode C: the mapping comes from Step 0; just write it down in the same form.)
 
 The user tells you which recording belongs to which project, usually by clock time, for example:
 "12:32 pm goes to Use ALL your weekly quota, 11:22 am goes to How Prompt Caching works".
