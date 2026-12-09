@@ -1,0 +1,722 @@
+<!doctype html>
+<!-- For agents fixing these issues: read perf-audit-agent-guide.md (same IDs, full fix specs, verification steps, ground rules). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phantom performance audit</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400..900&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --mat: #C6D4C0;
+    --mat-line: rgba(20, 44, 31, .07);
+    --mat-line-strong: rgba(20, 44, 31, .13);
+    --sheet: #F1F4EC;
+    --ink: #14261C;
+    --muted: #4C5E52;
+    --rule: #A9BAA3;
+    --big: #C3361E;
+    --worth: #D99B12;
+    --small: #3D6C9C;
+    --gpu: #14261C;
+    --sans: "Schibsted Grotesk", system-ui, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; }
+  html {
+    color: var(--ink);
+    background-color: var(--mat);
+    background-image:
+      linear-gradient(var(--mat-line-strong) 1px, transparent 1px),
+      linear-gradient(90deg, var(--mat-line-strong) 1px, transparent 1px),
+      linear-gradient(var(--mat-line) 1px, transparent 1px),
+      linear-gradient(90deg, var(--mat-line) 1px, transparent 1px);
+    background-size: 140px 140px, 140px 140px, 28px 28px, 28px 28px;
+  }
+  body { margin: 0; font-family: var(--sans); font-size: 17px; line-height: 1.5; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding-inline: 28px; }
+  code { font-family: var(--mono); font-size: .82em; }
+  a { color: inherit; }
+  a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px solid var(--small); outline-offset: 3px; }
+
+  /* hero */
+  header { padding: 72px 0 40px; }
+  .kicker { margin: 0 0 20px; color: var(--muted); font-size: 16px; }
+  h1 {
+    margin: 0; max-width: 15ch;
+    font-size: clamp(44px, 7.4vw, 92px); font-weight: 850;
+    line-height: .95; letter-spacing: -.03em;
+  }
+  .lede { max-width: 60ch; margin: 24px 0 0; font-size: 19px; color: var(--muted); }
+
+  .race {
+    margin: 44px 0 0; padding: 28px 28px 22px;
+    background: var(--sheet); border: 1px solid var(--rule); border-radius: 4px;
+  }
+  .race h2 { margin: 0 0 4px; font-size: 18px; font-weight: 700; }
+  .race p { margin: 0 0 22px; color: var(--muted); font-size: 15px; }
+  .lane { display: grid; grid-template-columns: 210px 1fr 64px; gap: 16px; align-items: center; margin: 12px 0; }
+  .lane .who { font-weight: 650; font-size: 15px; line-height: 1.25; }
+  .lane .who small { display: block; font-weight: 400; color: var(--muted); font-size: 13px; }
+  .track { height: 30px; background: repeating-linear-gradient(90deg, transparent 0 calc(100%/16 - 1px), var(--rule) calc(100%/16 - 1px) calc(100%/16)); border-bottom: 2px solid var(--ink); position: relative; }
+  .bar { position: absolute; inset: 4px auto 4px 0; width: var(--w); background: var(--c); border-radius: 2px;
+         transform-origin: left; animation: fill var(--d) linear both; animation-delay: .5s; }
+  .secs { font-weight: 800; font-size: 20px; text-align: right; font-variant-numeric: tabular-nums;
+          animation: show .2s both; animation-delay: calc(var(--d) + .5s); }
+  .lane.gpu .who { color: var(--ink); }
+  .race .note { margin: 18px 0 0; font-size: 14px; }
+  @keyframes fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+  @keyframes show { from { opacity: 0; } to { opacity: 1; } }
+
+  .tally { display: flex; flex-wrap: wrap; gap: 10px 32px; margin: 30px 0 0; padding: 0; list-style: none; }
+  .tally li { display: flex; align-items: baseline; gap: 10px; }
+  .tally b { font-size: 34px; font-weight: 850; line-height: 1; font-variant-numeric: tabular-nums; }
+  .swatch { width: 14px; height: 14px; border-radius: 2px; background: var(--c); align-self: center; }
+
+  /* sections */
+  section { padding: 48px 0 8px; }
+  h2.sec { margin: 0 0 8px; font-size: 32px; font-weight: 800; letter-spacing: -.015em; }
+  .sec-intro { margin: 0 0 24px; max-width: 64ch; color: var(--muted); }
+
+  ol.plan { margin: 0; padding: 0; list-style: none; counter-reset: step; display: grid; gap: 2px; }
+  ol.plan li { counter-increment: step; display: grid; grid-template-columns: 56px 1fr; gap: 6px 18px;
+               background: var(--sheet); padding: 18px 22px; border-left: 1px solid var(--rule); border-right: 1px solid var(--rule); }
+  ol.plan li:first-child { border-top: 1px solid var(--rule); border-radius: 4px 4px 0 0; }
+  ol.plan li:last-child { border-bottom: 1px solid var(--rule); border-radius: 0 0 4px 4px; }
+  ol.plan li::before { content: counter(step); font-size: 34px; font-weight: 850; line-height: 1; grid-row: span 3; color: var(--muted); }
+  ol.plan h3 { margin: 0; font-size: 19px; font-weight: 700; }
+  ol.plan p { margin: 0; color: var(--muted); font-size: 16px; }
+  ol.plan .refs a { font-family: var(--mono); font-size: 13px; color: var(--ink); margin-right: 6px; }
+
+  /* filters */
+  .filters { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 0 0 18px; position: sticky; top: 0; z-index: 2;
+             padding: 12px 0; background: var(--mat); border-bottom: 1px solid var(--rule); }
+  .group { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .group span { font-size: 14px; color: var(--muted); margin-right: 4px; }
+  .filters button { font: inherit; font-size: 14px; font-weight: 600; padding: 5px 12px; border-radius: 999px;
+                    border: 1px solid var(--ink); background: transparent; color: var(--ink); cursor: pointer; }
+  .filters button[aria-pressed="true"] { background: var(--ink); color: var(--sheet); }
+  .count { font-size: 14px; color: var(--muted); align-self: center; margin-left: auto; }
+
+  /* findings */
+  .area-h { margin: 34px 0 12px; font-size: 22px; font-weight: 800; }
+  .area-h small { font-weight: 400; color: var(--muted); font-size: 15px; margin-left: 8px; }
+  article { background: var(--sheet); border: 1px solid var(--rule); border-left: 7px solid var(--c);
+            border-radius: 3px; padding: 18px 22px 14px; margin: 0 0 10px; scroll-margin-top: 80px; }
+  article[data-sev="big"] { --c: var(--big); }
+  article[data-sev="worth"] { --c: var(--worth); }
+  article[data-sev="small"] { --c: var(--small); }
+  .head { display: flex; gap: 14px; align-items: baseline; justify-content: space-between; flex-wrap: wrap; }
+  article h3 { margin: 0; font-size: 19px; font-weight: 750; line-height: 1.3; max-width: 62ch; }
+  .tag { font-size: 13px; font-weight: 650; white-space: nowrap; }
+  .tag i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; background: var(--c); margin-right: 6px; font-style: normal; }
+  .plain { margin: 8px 0 10px; font-size: 18px; max-width: 66ch; }
+  .facts { display: flex; flex-wrap: wrap; gap: 4px 22px; margin: 0; font-size: 14px; color: var(--muted); }
+  .facts dt { display: inline; font-weight: 600; color: var(--ink); }
+  .facts dd { display: inline; margin: 0 0 0 4px; }
+  .where { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+  .where code { font-size: 13px; color: var(--ink); background: rgba(20,44,31,.06); padding: 1px 5px; border-radius: 2px; margin-right: 4px; display: inline-block; margin-bottom: 3px; }
+  details { margin-top: 10px; }
+  summary { cursor: pointer; font-size: 14px; font-weight: 650; width: fit-content; }
+  details[open] summary { margin-bottom: 6px; }
+  .tech { display: grid; grid-template-columns: 90px 1fr; gap: 6px 16px; font-size: 15px; max-width: 80ch; }
+  .tech b { font-weight: 650; }
+  .tech p { margin: 0; }
+  [hidden] { display: none !important; }
+
+  /* good + method */
+  .good { columns: 2 380px; column-gap: 40px; margin: 0; padding: 0; list-style: none; }
+  .good li { break-inside: avoid; padding: 8px 0 8px 22px; position: relative; border-top: 1px solid var(--rule); font-size: 15px; }
+  .good li::before { content: "✓"; position: absolute; left: 0; top: 8px; font-weight: 800; }
+  .method { background: var(--sheet); border: 1px solid var(--rule); border-radius: 4px; padding: 22px 26px; max-width: 78ch; }
+  .method p { margin: 0 0 10px; font-size: 15px; }
+  .method p:last-child { margin: 0; }
+  footer { padding: 40px 0 64px; color: var(--muted); font-size: 14px; }
+
+  @media (max-width: 680px) {
+    .wrap { padding-inline: 18px; }
+    header { padding-top: 44px; }
+    .lane { grid-template-columns: 1fr 56px; }
+    .lane .who { grid-column: 1 / -1; }
+    .race { padding: 20px 16px; }
+    .tech { grid-template-columns: 1fr; }
+    ol.plan li { grid-template-columns: 38px 1fr; padding: 16px; }
+    .count { margin-left: 0; }
+    .filters { position: static; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .bar, .secs { animation: none; }
+  }
+</style>
+</head>
+<body>
+<header class="wrap">
+  <p class="kicker">Performance audit of phantom-editor, 9 December 2026</p>
+  <h1>Your PC has a video encoder it never uses</h1>
+  <p class="lede">Every video the toolkit makes is compressed on the CPU or sent to Colab. The Intel graphics chip on this machine can do that compression about twice as fast, and it leaves the CPU free while it works. The audit found 38 places to speed things up. About half of the time savings come from doing less work, and the rest come from not waiting on one step before starting the next.</p>
+
+  <div class="race" role="figure" aria-labelledby="race-h">
+    <h2 id="race-h">The same 20 seconds of 1080p video, compressed three ways on this PC</h2>
+    <p>Measured on the i5-4460S during the audit. Shorter bars are better, and the bars fill at a quarter of real speed.</p>
+    <div class="lane">
+      <div class="who">x264, medium preset<small>Shorts final export today</small></div>
+      <div class="track"><div class="bar" style="--w:100%;--d:3.9s;--c:var(--big)"></div></div>
+      <div class="secs" style="--d:3.9s">15.6s</div>
+    </div>
+    <div class="lane">
+      <div class="who">x264, veryfast preset<small>Long-video export and B-roll today</small></div>
+      <div class="track"><div class="bar" style="--w:52.6%;--d:2.05s;--c:var(--worth)"></div></div>
+      <div class="secs" style="--d:2.05s">8.2s</div>
+    </div>
+    <div class="lane gpu">
+      <div class="who">Intel iGPU (VAAPI)<small>Works on <code>/dev/dri/renderD129</code></small></div>
+      <div class="track"><div class="bar" style="--w:27.6%;--d:1.08s;--c:var(--gpu)"></div></div>
+      <div class="secs" style="--d:1.08s">4.3s</div>
+    </div>
+    <p class="note">The GTX 660 runs on nouveau, so NVENC is not available. The Haswell iGPU makes bigger files at the same quality, which does not matter because YouTube re-compresses every upload. Check the quality on one real recording before you switch.</p>
+  </div>
+
+  <ul class="tally" aria-label="Findings by size of win">
+    <li><span class="swatch" style="--c:var(--big)"></span><b>5</b> big wins</li>
+    <li><span class="swatch" style="--c:var(--worth)"></span><b>12</b> worth doing</li>
+    <li><span class="swatch" style="--c:var(--small)"></span><b>21</b> small wins</li>
+  </ul>
+</header>
+
+<main>
+<section class="wrap" id="start">
+  <h2 class="sec">Where to start</h2>
+  <p class="sec-intro">This order puts the shared GPU encoder in first, because six of the other fixes reuse it. After that come the one-line changes, then the larger restructures.</p>
+  <ol class="plan">
+    <li><h3>Add one shared hardware-encode helper and use it for the long-video export</h3>
+      <p>Write a small function that builds the iGPU encoder arguments and falls back to x264 when the device is missing. Then make it the default local encoder instead of Colab for anything without relighting.</p>
+      <p class="refs"><a href="#V1">V1</a><a href="#V2">V2</a></p></li>
+    <li><h3>Point the B-roll and Shorts exports at the same helper</h3>
+      <p>The B-roll assemble, the final Short encode, caption burn-in and the QC decodes all switch with a few lines each.</p>
+      <p class="refs"><a href="#B1">B1</a><a href="#B4">B4</a><a href="#B6">B6</a><a href="#V12">V12</a></p></li>
+    <li><h3>Make the one-line fixes</h3>
+      <p>Add <code>-vn</code> to the loudness check, use a faster preset for throwaway renders, remove the 30-second embedding sleep, use a bigger upload chunk, use longer noise-reduction chunks, and stop transcribing the uncut recording.</p>
+      <p class="refs"><a href="#B5">B5</a><a href="#B2">B2</a><a href="#P3">P3</a><a href="#P12">P12</a><a href="#V10">V10</a><a href="#V6">V6</a></p></li>
+    <li><h3>Stop the publishing steps from waiting on each other</h3>
+      <p>Upload all the Shorts first and link them afterwards in one browser session, and send the X, Substack and email posts at the same time.</p>
+      <p class="refs"><a href="#P1">P1</a><a href="#P2">P2</a></p></li>
+    <li><h3>Start the metadata while the video is still rendering</h3>
+      <p>Transcribe the cleaned audio file right after the audio step instead of waiting for <code>final.mp4</code>.</p>
+      <p class="refs"><a href="#V4">V4</a><a href="#V5">V5</a></p></li>
+    <li><h3>Only redraw the B-roll that changed</h3>
+      <p>This is the biggest restructure: cache each rendered B-roll window by a hash of its content, so a one-scene fix re-renders seconds instead of the whole film.</p>
+      <p class="refs"><a href="#B7">B7</a><a href="#B3">B3</a></p></li>
+  </ol>
+</section>
+
+<section class="wrap" id="findings">
+  <h2 class="sec">All findings</h2>
+  <p class="sec-intro">Each finding has a one-line plain explanation. Open "How it works and the fix" for the technical detail. Estimates marked as guesses were not measured.</p>
+
+  <div class="filters" role="toolbar" aria-label="Filter findings">
+    <div class="group" data-filter="sev"><span>Size</span>
+      <button aria-pressed="true" data-v="all">All</button>
+      <button aria-pressed="false" data-v="big">Big wins</button>
+      <button aria-pressed="false" data-v="worth">Worth doing</button>
+      <button aria-pressed="false" data-v="small">Small wins</button>
+    </div>
+    <div class="group" data-filter="effort"><span>Effort</span>
+      <button aria-pressed="true" data-v="all">Any</button>
+      <button aria-pressed="false" data-v="S">Small change</button>
+      <button aria-pressed="false" data-v="M">Medium</button>
+      <button aria-pressed="false" data-v="L">Large</button>
+    </div>
+    <p class="count" id="count" aria-live="polite"></p>
+  </div>
+
+  <!-- ===================== LONG VIDEOS ===================== -->
+  <div class="area" data-area="v">
+  <h3 class="area-h">Long videos <small>The pipeline, audio cleanup, transcription and the editing tools</small></h3>
+
+  <article id="V1" data-sev="big" data-effort="M">
+    <div class="head"><h3>V1. The local export compresses on the CPU when the iGPU is about 1.8x faster</h3><span class="tag"><i></i>Big win</span></div>
+    <p class="plain">The computer has a built-in video chip that could make the final video about twice as fast, but the pipeline never uses it.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Measured on the real Step 4 command: 9.6s on x264, 5.0s on the iGPU (60s source)</dd></div><div><dt>Effort</dt><dd>Medium</dd></div></dl>
+    <p class="where"><code>projects/pipeline/ffmpeg.py:13-16</code><code>projects/pipeline/steps/raw.py:340</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Why</b><p><code>X264_ARGS</code> (veryfast, CRF 20) is the only local video encoder, and it runs on all 4 cores without throttling. Hardware encoding only happens on Colab (NVENC). The exact Step 4 filter graph was tested with <code>h264_vaapi</code>: it outputs the correct frame count, and <code>-qp 24</code> matched CRF 20 on SSIM with a 1.4x bigger file.</p>
+      <b>Fix</b><p>Add <code>--encoder vaapi</code> with <code>-vaapi_device /dev/dri/renderD129</code>, end the encode branch with <code>format=nv12,hwupload</code>, and encode with <code>-c:v h264_vaapi -qp 23 -g 30 -keyint_min 30</code>. Fall back to x264 if it fails. The <code>iHD_drv_video.so init failed</code> message is harmless because it falls back to i965. Check VMAF on one real recording before settling on a qp.</p>
+    </div></details>
+  </article>
+
+  <article id="V2" data-sev="big" data-effort="S">
+    <div class="head"><h3>V2. Colab is the default encoder, and its main cost is uploading the whole raw recording</h3><span class="tag"><i></i>Big win</span></div>
+    <p class="plain">Sending the full recording over home internet to a Google GPU likely takes longer than letting this PC's own video chip do the job.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Guess: about 13 min of upload for a 2 GB raw at 20 Mbps, against a few minutes encoding locally</dd></div><div><dt>Effort</dt><dd>Small, once V1 exists</dd></div></dl>
+    <p class="where"><code>projects/pipeline/cli.py:62</code><code>projects/pipeline/colab.py:211</code><code>colab.py:454</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Why</b><p><code>ColabEncoder</code> uploads all of <code>raw.mp4</code> over <code>colab ssh</code>, and Step 4 blocks in <code>wait_ready()</code> until the upload finishes. The upload overlaps Steps 1-3, but those take only about 2 minutes.</p>
+      <b>Fix</b><p>Make <code>vaapi</code> the default and keep Colab for <code>--relight</code>. Alternatively, pick automatically: compare the raw size divided by the measured upload speed with the estimated local encode time.</p>
+    </div></details>
+  </article>
+
+  <article id="V3" data-sev="worth" data-effort="L">
+    <div class="head"><h3>V3. The Colab upload includes silences and bad takes that are cut anyway</h3><span class="tag"><i></i>Worth doing</span></div>
+    <p class="plain">The upload sends parts of the recording that are about to be thrown away.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Guess: the upload shrinks by roughly the share of the raw that gets removed</dd></div><div><dt>Effort</dt><dd>Large</dd></div></dl>
+    <p class="where"><code>projects/pipeline/colab.py:211</code><code>projects/pipeline/steps/raw.py:55-64</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Why</b><p>Silero VAD knows which parts to keep within seconds (about 1.6s per 5 minutes of audio), but the upload has already started by then and sends everything.</p>
+      <b>Fix</b><p>Run speech detection first. Then stream-copy (<code>-c copy</code>) only the keyframe-aligned spans that cover kept speech into one file, and shift the select expression by each span's offset. A simpler version only drops <code>cuts.txt</code> ranges longer than about 8 seconds. This only matters if Colab stays the default.</p>
+    </div></details>
+  </article>
+
+  <article id="V4" data-sev="worth" data-effort="M">
+    <div class="head"><h3>V4. Metadata transcription waits for the export, but it only needs the cleaned audio</h3><span class="tag"><i></i>Worth doing</span></div>
+    <p class="plain">Writing the transcript, title and description could start while the video is still rendering instead of after it.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Guess: tens of seconds to a few minutes off every pipeline run</dd></div><div><dt>Effort</dt><dd>Small to medium</dd></div></dl>
+    <p class="where"><code>projects/pipeline/steps/metadata.py:15</code><code>projects/pipeline/steps/__init__.py</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Why</b><p><code>create_metadata</code> transcribes <code>final.mp4</code>. The final's audio is <code>processed-audio.wav</code>, mapped as-is and cut to the same duration, so it has the same timeline. Transcribing the WAV also gives Whisper clean voice without background music.</p>
+      <b>Fix</b><p>Use <code>transcribe_to(ctx, ctx.outputs.processed_audio, trimmed_srt)</code> and turn it into a background step that starts after Step 3. Step 8 still waits for it.</p>
+    </div></details>
+  </article>
+
+  <article id="V5" data-sev="worth" data-effort="M">
+    <div class="head"><h3>V5. The audio review could run while the remote encode is going</h3><span class="tag"><i></i>Worth doing</span></div>
+    <p class="plain">While the computer waits for Google to finish the video, it could already be checking the audio for coughs and clicks.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Extrapolated: about 50s hidden for a 15-minute video, on the Colab or iGPU path only</dd></div><div><dt>Effort</dt><dd>Small to medium</dd></div></dl>
+    <p class="where"><code>projects/pipeline/steps/review.py:55-63</code><code>projects/pipeline/steps/__init__.py</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Why</b><p>PANNs reads <code>processed-audio.wav</code>, not the final video. During a Colab or iGPU encode the CPU is mostly idle. During an x264 encode it is not, so only overlap the two on the first two paths.</p>
+      <b>Fix</b><p>Split the audio review into its own background step after Step 3. Keep the video inspector where it is.</p>
+    </div></details>
+  </article>
+
+  <article id="V6" data-sev="worth" data-effort="S">
+    <div class="head"><h3>V6. Step 1 transcribes the whole uncut recording, and nothing reads the result</h3><span class="tag"><i></i>Worth doing</span></div>
+    <p class="plain">The pipeline writes a transcript of the uncut recording that nothing ever reads.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Saves one full audio extraction and FLAC encode, and halves Groq usage, so rate-limit sleeps hit less often</dd></div><div><dt>Effort</dt><dd>Small</dd></div></dl>
+    <p class="where"><code>projects/pipeline/steps/__init__.py:30-35</code><code>projects/pipeline/steps/transcribe.py:36</code><code>metadata/utils.py:151</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Why</b><p>Every consumer reads <code>trimmed.srt</code> (metadata, Shorts, B-roll, repetition review). The raw <code>&lt;stem&gt;.srt</code> is only a fallback when <code>trimmed.srt</code> is missing. The step also competes with Steps 2-3 for CPU and disk.</p>
+      <b>Fix</b><p>Remove Step 1, or make it opt-in with <code>--raw-captions</code>.</p>
+    </div></details>
+  </article>
+
+  <article id="V9" data-sev="worth" data-effort="M">
+    <div class="head"><h3>V9. trim-silences starts a new encoder for every sentence</h3><span class="tag"><i></i>Worth doing</span></div>
+    <p class="plain">The standalone silence trimmer restarts the video encoder for every sentence instead of encoding once.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Measured: 20.4s per-clip against 9.6s single-pass (42 intervals, 60s clip)</dd></div><div><dt>Effort</dt><dd>Medium</dd></div></dl>
+    <p class="where"><code>video_editing/trim_silences.py:138-176</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Why</b><p>Each interval runs a new ffmpeg that seeks back to the previous keyframe (OBS uses a 4-second GOP), decodes the lead-in again, and pays x264 startup and flush. The clips are then concatenated and encoded again to AAC.</p>
+      <b>Fix</b><p>Reuse <code>raw.py</code>'s single pass: one <code>select/setpts</code> video chain plus <code>aselect/asetpts</code> audio over the same intervals.</p>
+    </div></details>
+  </article>
+
+  <article id="V7" data-sev="small" data-effort="S">
+    <div class="head"><h3>V7. Volume levelling uses the slowest loudness filter</h3><span class="tag"><i></i>Small win</span></div>
+    <p class="plain">The volume-levelling step works at four times the audio's real quality, and a measure-then-adjust method is about 10x faster.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Measured: 27s against about 2.5s per 20 minutes of audio</dd></div><div><dt>Effort</dt><dd>Small</dd></div></dl>
+    <p class="where"><code>audio_processing/process_audio.sh:82</code><code>process_audio.sh:124-126</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Why</b><p>Dynamic <code>loudnorm</code> upsamples to 192 kHz internally and runs on one core. It is the only serial step after the parallel DeepFilterNet run.</p>
+      <b>Fix</b><p>Measure with <code>ebur128</code>, then apply <code>volume=&lt;gain&gt;dB,alimiter</code>. This drops loudnorm's gentle compression, so listen to one video before switching.</p>
+    </div></details>
+  </article>
+
+  <article id="V8" data-sev="small" data-effort="S">
+    <div class="head"><h3>V8. The cleaned audio goes to Colab as uncompressed 24-bit WAV</h3><span class="tag"><i></i>Small win</span></div>
+    <p class="plain">The cleaned-up audio is sent to Google in an oversized format, and a lossless compressed copy would upload in about half the time.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Guess: about 20-30s per Colab run (around 100 MB of WAV for a 12-minute cut)</dd></div><div><dt>Effort</dt><dd>Small</dd></div></dl>
+    <p class="where"><code>projects/pipeline/colab.py:454-461</code><code>audio_processing/process_audio.sh:125</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Why</b><p>The file ends up as AAC anyway, so 24-bit PCM over the network buys nothing.</p>
+      <b>Fix</b><p>Convert it before uploading: <code>ffmpeg -i processed-audio.wav -c:a flac -sample_fmt s16 input1.flac</code>. This takes under a second.</p>
+    </div></details>
+  </article>
+
+  <article id="V10" data-sev="small" data-effort="S">
+    <div class="head"><h3>V10. The noise remover restarts every 20 seconds of audio</h3><span class="tag"><i></i>Small win</span></div>
+    <p class="plain">The noise remover restarts every 20 seconds of audio and pays a small startup cost each time.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Measured: about 0.5s startup per 5.3s chunk, so 60s chunks save about 5-8% of the DeepFilterNet time</dd></div><div><dt>Effort</dt><dd>Small</dd></div></dl>
+    <p class="where"><code>audio_processing/noise_reduction.sh:98</code><code>noise_reduction.sh:123</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Fix</b><p>Set <code>CHUNK_LEN=60</code>. Separately for stability, <code>CORES=$(nproc)</code> runs 4 jobs and ignores the 3-core limit used everywhere else, so set it to 3.</p>
+    </div></details>
+  </article>
+
+  <article id="V11" data-sev="small" data-effort="L">
+    <div class="head"><h3>V11. The Colab download only starts after the remote encode has fully finished</h3><span class="tag"><i></i>Small win</span></div>
+    <p class="plain">The finished video only starts downloading once Google has completely finished it, instead of streaming back as it is made.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Guess: hides about 1 minute per GB of download</dd></div><div><dt>Effort</dt><dd>Large for the gain</dd></div></dl>
+    <p class="where"><code>projects/pipeline/colab.py:472-473</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Fix</b><p>Write fragmented MP4 to a pipe and remux locally with <code>-c copy -movflags +faststart</code>. Colab allows one ssh connection per runtime, so this is fiddly. Skip it if V2 makes the iGPU the default.</p>
+    </div></details>
+  </article>
+
+  <article id="V12" data-sev="small" data-effort="S">
+    <div class="head"><h3>V12. Caption burn-in re-compresses the sound, and it and downscale skip the iGPU</h3><span class="tag"><i></i>Small win</span></div>
+    <p class="plain">Burning in captions also re-compresses the sound for no reason, and both tools could use the faster video chip.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>About 1.8x faster video encode, and the original audio quality is kept</dd></div><div><dt>Effort</dt><dd>Small</dd></div></dl>
+    <p class="where"><code>video_editing/auto_caption.py:241-250</code><code>video_editing/downscale.py:61-73</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Fix</b><p>For auto_caption: <code>-c:a copy</code>, then <code>subtitles=…,format=nv12,hwupload -c:v h264_vaapi</code>. For downscale: <code>-hwaccel vaapi -hwaccel_output_format vaapi -vf scale_vaapi=1920:1080 -c:v h264_vaapi</code>.</p>
+    </div></details>
+  </article>
+
+  <article id="V13" data-sev="small" data-effort="M">
+    <div class="head"><h3>V13. Long recordings get an extra scan before transcription</h3><span class="tag"><i></i>Small win</span></div>
+    <p class="plain">Long recordings get an extra pass to find split points before they are sent for transcription.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Small, and mostly gone once V6 is done</dd></div><div><dt>Effort</dt><dd>Small to medium</dd></div></dl>
+    <p class="where"><code>video_editing/transcribe_cloud.py:93-168</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Fix</b><p>Take the cut points from the speech intervals the pipeline already knows, or upload about 32 kbps Opus, which Groq accepts, so files rarely need splitting.</p>
+    </div></details>
+  </article>
+  </div>
+
+  <!-- ===================== B-ROLL & SHORTS ===================== -->
+  <div class="area" data-area="b">
+  <h3 class="area-h">B-roll and Shorts <small>HyperFrames renders, assemble, QC, and Shorts composition</small></h3>
+
+  <article id="B1" data-sev="big" data-effort="S">
+    <div class="head"><h3>B1. B-roll assemble compresses on the CPU</h3><span class="tag"><i></i>Big win</span></div>
+    <p class="plain">The final "glue it together" step does its compression on the main processor, when the graphics chip can do that part about twice as fast.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Measured on 20s of busy 1080p: 9.2s against 4.2s. Estimated about 2 minutes saved per full B-roll render</dd></div><div><dt>Effort</dt><dd>Small</dd></div></dl>
+    <p class="where"><code>broll_kit/scripts/plumbing/assemble.py:25-29</code><code>assemble.py:162</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Why</b><p>About 75% of assemble's time is the x264 encode (veryfast, CRF 15), not the filter graph. The render.md timings put assemble at about 4.7 minutes for a 7-minute film.</p>
+      <b>Fix</b><p>Append <code>format=nv12,hwupload</code> to <code>[vout]</code>, pass <code>-vaapi_device /dev/dri/renderD129</code>, and encode with <code>-c:v h264_vaapi -qp 16 -g 30</code>. Keep the bt709 tags, and fall back to <code>X264</code> when the device is missing or <code>BROLL_X264=1</code> is set.</p>
+    </div></details>
+  </article>
+
+  <article id="B7" data-sev="big" data-effort="L">
+    <div class="head"><h3>B7. Fixing one scene re-renders the whole film</h3><span class="tag"><i></i>Big win</span></div>
+    <p class="plain">Changing one drawing forces the computer to redraw the entire video instead of just the part that changed.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Estimate: about 9 minutes of Chrome rendering drops to 10-60 seconds per fix. There is no gain on a first render</dd></div><div><dt>Effort</dt><dd>Large (medium for the Shorts part)</dd></div></dl>
+    <p class="where"><code>broll_kit/render.sh:70</code><code>broll_kit/lib.sh:26</code><code>broll_kit/shorts/finish.sh:24-27</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Why</b><p><code>REUSE_PACKED</code> only matches an exact length, and HyperFrames <code>--resume</code> keys on the whole plan's hash. For Shorts, <code>finish.sh</code> decides what is stale by modification time, and <code>research/storyboard.md</code> is one of its inputs, so editing notes triggers a full re-render.</p>
+      <b>Fix</b><p><code>build.py</code> already splits the film into independent windows. Render each one to <code>renders/win/&lt;sha1&gt;.mp4</code>, hashing its HTML, its compositions, its assets and the kit and HyperFrames versions, then join them with <code>-c copy</code>. For Shorts, hash <code>render.html</code> plus the compositions instead of using modification times, and drop <code>storyboard.md</code> from the inputs.</p>
+    </div></details>
+  </article>
+
+  <article id="B2" data-sev="worth" data-effort="S">
+    <div class="head"><h3>B2. The throwaway B-roll render is compressed carefully</h3><span class="tag"><i></i>Worth doing</span></div>
+    <p class="plain">A temporary video that gets re-compressed later is first compressed carefully, which steals CPU time from the browser drawing frames.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Measured: 10.1s on the fast preset against 4.8s on ultrafast per 20s. Guess: Chrome stage 5-10% faster</dd></div><div><dt>Effort</dt><dd>Small</dd></div></dl>
+    <p class="where"><code>broll_kit/lib.sh:26</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Why</b><p><code>--quality delivery</code> maps to x264 <code>preset fast</code>, and <code>--crf</code> overrides the CRF but keeps that preset. <code>packed.mp4</code> is re-encoded by assemble anyway. HyperFrames' own <code>--gpu</code> hardcodes <code>renderD128</code>, which is the nouveau card on this machine.</p>
+      <b>Fix</b><p>Use <code>--quality draft --crf 12</code> (ultrafast). The larger temp file doesn't matter.</p>
+    </div></details>
+  </article>
+
+  <article id="B3" data-sev="worth" data-effort="M">
+    <div class="head"><h3>B3. Every selected Short is fully exported, then thrown away once its B-roll is built</h3><span class="tag"><i></i>Worth doing</span></div>
+    <p class="plain">Each Short is made once without B-roll and then made again with it, so the first version is wasted effort.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Guess: 40-70s per Short, or about 4-5 minutes per batch of five</dd></div><div><dt>Effort</dt><dd>Small to medium</dd></div></dl>
+    <p class="where"><code>shorts/make.py:722-730</code><code>broll_kit/shorts/setup.py</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Why</b><p>The B-roll setup only needs <code>meta.json</code> (segments and word timings), not <code>short.mp4</code>. Stage A also isn't wrapped in <code>heavy.sh</code>, so several medium-preset encodes run on all 4 cores.</p>
+      <b>Fix</b><p>Add <code>phantom shorts make --cut-only</code>, which writes <code>meta.json</code> and skips the encode and QC, and use it in the finalize and repurpose flows.</p>
+    </div></details>
+  </article>
+
+  <article id="B4" data-sev="worth" data-effort="S">
+    <div class="head"><h3>B4. The final Short is compressed with the slow "medium" preset on every recompose</h3><span class="tag"><i></i>Worth doing</span></div>
+    <p class="plain">Each finished Short is compressed slowly on the main processor when the graphics chip could do it in about a third of the time.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Estimate from the benchmark: about 30s down to 10s per 45-second Short</dd></div><div><dt>Effort</dt><dd>Small</dd></div></dl>
+    <p class="where"><code>shorts/make.py:726</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Fix</b><p>Keep the subtitles and lanczos filters on the CPU, then <code>format=nv12,hwupload</code> and <code>-c:v h264_vaapi -qp 18</code>, with x264 as a fallback.</p>
+    </div></details>
+  </article>
+
+  <article id="B5" data-sev="worth" data-effort="S">
+    <div class="head"><h3>B5. The loudness check decodes the whole video to measure the audio</h3><span class="tag"><i></i>Worth doing</span></div>
+    <p class="plain">To measure how loud the film is, the script also unpacks every picture frame for no reason.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Measured on 60s of 1080p: 5.96s against 0.36s. About 40-90s saved per render</dd></div><div><dt>Effort</dt><dd>One flag</dd></div></dl>
+    <p class="where"><code>broll_kit/render.sh:90</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Fix</b><p>Add <code>-vn</code> before <code>-af ebur128</code>. Even better, fold it into the QC decode (B6), since one combined pass measured 5.2s against 7.8s for two separate passes.</p>
+    </div></details>
+  </article>
+
+  <article id="B6" data-sev="worth" data-effort="M">
+    <div class="head"><h3>B6. QC decodes the whole film again on the CPU</h3><span class="tag"><i></i>Worth doing</span></div>
+    <p class="plain">The quality check re-reads the whole film using the main processor, when the graphics chip could read it about 2.5x faster.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Measured on 60s of 1080p: 7.7s against 2.9s. Estimated 45-60s saved per render</dd></div><div><dt>Effort</dt><dd>Small to medium</dd></div></dl>
+    <p class="where"><code>broll_kit/scripts/plumbing/qc.py:25-30</code><code>qc.py:52</code><code>shorts/face.py:48-51</code><code>shorts/make.py:308</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Why</b><p>Every analysis decode immediately shrinks the frames to 192x108 or smaller, so a hardware decode loses nothing.</p>
+      <b>Fix</b><p>Use <code>-hwaccel vaapi -hwaccel_device /dev/dri/renderD129 -hwaccel_output_format vaapi</code>, then <code>scale_vaapi=w=192:h=108,hwdownload,format=nv12</code> before freezedetect and signalstats. Re-check the dark and freeze thresholds on one known-good cut.</p>
+    </div></details>
+  </article>
+
+  <article id="B8" data-sev="small" data-effort="M">
+    <div class="head"><h3>B8. A Short's B-roll render also draws the face-only stretches</h3><span class="tag"><i></i>Small win</span></div>
+    <p class="plain">When drawing a Short's animations, the computer also draws blank frames for the parts where only your face is shown.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Guess: 10-30% of the Shorts Chrome time, since face beats are 20-40% of a Short</dd></div><div><dt>Effort</dt><dd>Medium</dd></div></dl>
+    <p class="where"><code>broll_kit/shorts/build.py:88</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Why</b><p>Long-form packs only the B-roll windows, but Shorts pass one window covering the whole Short: <code>[[0, TOTAL, 0]]</code>.</p>
+      <b>Fix</b><p>Pack only the non-face beats, store their offsets in <code>render-plan.json</code>, and map them through in <code>make.py</code>.</p>
+    </div></details>
+  </article>
+
+  <article id="B9" data-sev="small" data-effort="S">
+    <div class="head"><h3>B9. Assemble decodes the face video even where B-roll covers it</h3><span class="tag"><i></i>Small win</span></div>
+    <p class="plain">The face video is fully unpacked even for the parts where it's hidden behind drawings.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Estimate: about 45s of CPU per film at 86% B-roll</dd></div><div><dt>Effort</dt><dd>Small (hardware decode) or medium (concat)</dd></div></dl>
+    <p class="where"><code>broll_kit/scripts/plumbing/assemble.py:153-162</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Fix</b><p>Use <code>-hwaccel vaapi</code> on the face and packed inputs, or build the base as a concat of face trims (gaps only) and packed trims before the picture-in-picture overlays.</p>
+    </div></details>
+  </article>
+
+  <article id="B10" data-sev="small" data-effort="S">
+    <div class="head"><h3>B10. Screenshot capture waits a fixed 4.5s per page, one page at a time</h3><span class="tag"><i></i>Small win</span></div>
+    <p class="plain">The screenshot tool waits a fixed few seconds on every web page and does them one after another, even when the pages are ready sooner.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Estimate: 10 targets drop from 45s or more to about 15-20s</dd></div><div><dt>Effort</dt><dd>Small</dd></div></dl>
+    <p class="where"><code>broll_kit/scripts/plumbing/shoot.py:45</code><code>shoot.py:76</code><code>shoot.py:271</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Fix</b><p>Wait for <code>networkidle</code> (capped at <code>WAIT</code>), then <code>document.fonts.ready</code>, then about 400ms. Run the targets through <code>asyncio.gather</code> with <code>Semaphore(3)</code>.</p>
+    </div></details>
+  </article>
+
+  <article id="B11" data-sev="small" data-effort="M">
+    <div class="head"><h3>B11. The layout check re-checks every scene after each small fix</h3><span class="tag"><i></i>Small win</span></div>
+    <p class="plain">After each small fix, the tool re-checks every scene instead of only the ones that changed.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Guess: about 1s per scene per pass, so about a minute per pass for long-form</dd></div><div><dt>Effort</dt><dd>Small to medium</dd></div></dl>
+    <p class="where"><code>broll_kit/scripts/plumbing/layout.py:207-216</code><code>broll_kit/scripts/tools.py:151-188</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Fix</b><p>Cache the findings in <code>research/.layout-cache.json</code>, keyed by the hash of the scene HTML, <code>canvas.json</code> and <code>layout.py</code>. Also stop <code>snap.sh</code> from rebuilding when <code>check_all</code> has just built.</p>
+    </div></details>
+  </article>
+
+  <article id="B12" data-sev="small" data-effort="S">
+    <div class="head"><h3>B12. Face detection and jump-cut search are redone on every Short recompose</h3><span class="tag"><i></i>Small win</span></div>
+    <p class="plain">Each time a Short is rebuilt, it searches for your face again in the same footage it already searched.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Guess: 5-10s per compose</dd></div><div><dt>Effort</dt><dd>Small</dd></div></dl>
+    <p class="where"><code>shorts/make.py:355-366</code><code>shorts/make.py:659</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Fix</b><p>Both are pure functions of (file, start, end). Memoise them to <code>clip_dir/.analysis-cache.json</code>, keyed by path, size, modification time and range.</p>
+    </div></details>
+  </article>
+
+  <article id="B13" data-sev="small" data-effort="S">
+    <div class="head"><h3>B13. Slow presets on temporary clips</h3><span class="tag"><i></i>Small win</span></div>
+    <p class="plain">Some temporary clips that get re-processed later are compressed with the slowest settings.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Guess: seconds to tens of seconds per screen recording. The rare face re-encode takes about 4 minutes</dd></div><div><dt>Effort</dt><dd>Small</dd></div></dl>
+    <p class="where"><code>broll_kit/scripts/plumbing/record.py:108</code><code>broll_kit/setup.sh:46</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Fix</b><p>Use <code>-preset veryfast -crf 14</code> in record.py, and <code>h264_vaapi -qp 14 -g 30</code> (or x264 veryfast) in setup.sh.</p>
+    </div></details>
+  </article>
+  </div>
+
+  <!-- ===================== PUBLISHING & DATA ===================== -->
+  <div class="area" data-area="p">
+  <h3 class="area-h">Publishing and data <small>Uploads, posts, Studio, Sheets, LLM calls and scraping</small></h3>
+
+  <article id="P1" data-sev="big" data-effort="M">
+    <div class="head"><h3>P1. Each Short is linked before the next one uploads, and Chrome starts for every link attempt</h3><span class="tag"><i></i>Big win</span></div>
+    <p class="plain">After uploading each Short, the tool stops to open a browser and link it to the long video, sometimes waiting minutes, before it starts the next upload.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Guess: 20s to 2 minutes per Short, or several minutes per batch</dd></div><div><dt>Effort</dt><dd>Medium</dd></div></dl>
+    <p class="where"><code>shorts/post.py:489-504</code><code>shorts/post.py:60-61</code><code>shorts/post.py:243-265</code><code>youtube_api/studio/related.py:26-89</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Why</b><p><code>link_related</code> retries up to 8 times with a 15-second sleep while YouTube processes the Short. Each try runs its own <code>asyncio.run</code>, which starts headless Chrome and closes it again.</p>
+      <b>Fix</b><p>Upload every Short first, then link them all in a second pass using one Chrome session with a tab per Short. By then the earliest uploads have finished processing. Retry only the ones that failed.</p>
+    </div></details>
+  </article>
+
+  <article id="P2" data-sev="worth" data-effort="S">
+    <div class="head"><h3>P2. The tweet, Substack note and email go out one after another</h3><span class="tag"><i></i>Worth doing</span></div>
+    <p class="plain">After a video goes live, the tool posts to X, then Substack, then sends the email, one at a time, when they could all go out together.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Guess: 15-40s per long-form upload</dd></div><div><dt>Effort</dt><dd>Small</dd></div></dl>
+    <p class="where"><code>youtube_api/upload_video.py:742-767</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Why</b><p>Each step is a blocking <code>subprocess.run</code>. X and Substack each open their own tab in the shared CDP Chrome, and the email is a plain API call.</p>
+      <b>Fix</b><p>Start them all with <code>subprocess.Popen</code> or a thread pool, prefix their output, then wait for all of them and report each result as now.</p>
+    </div></details>
+  </article>
+
+  <article id="P4" data-sev="worth" data-effort="S">
+    <div class="head"><h3>P4. Outlier video summaries are rebuilt from scratch every time</h3><span class="tag"><i></i>Worth doing</span></div>
+    <p class="plain">Asking for ideas from the same competitor video twice downloads and transcribes the whole video again instead of reusing the first summary.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Guess: 20-60s and the paid API calls on every repeat run</dd></div><div><dt>Effort</dt><dd>Small (cache) or medium (captions first)</dd></div></dl>
+    <p class="where"><code>ideas/generate_from_outlier.py:45-63</code><code>ideas/summarize_video.py:157-198</code><code>metadata/recommendations/summarize_my_channel.py:66-84</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Why</b><p>Despite its name, <code>get_or_create_summary</code> always calls <code>summarize_video()</code>, which downloads the audio into a temp directory, transcribes it and summarises it, then keeps nothing.</p>
+      <b>Fix</b><p>Cache the transcript and summary per video id and model in JSON, with a <code>--fresh</code> flag to bypass it. Optionally try YouTube's auto-captions before downloading.</p>
+    </div></details>
+  </article>
+
+  <article id="P3" data-sev="small" data-effort="S">
+    <div class="head"><h3>P3. A fixed 30-second sleep between embedding batches</h3><span class="tag"><i></i>Small win</span></div>
+    <p class="plain">When it rebuilds the video "fingerprints", the tool pauses half a minute between each small group, even when the service hasn't asked it to slow down.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>About 90s of pure sleep on a full re-embed of about 181 videos. Normal incremental runs pay nothing</dd></div><div><dt>Effort</dt><dd>Two constants</dd></div></dl>
+    <p class="where"><code>metadata/recommendations/embed_my_videos.py:37-38</code><code>review/repetition_review.py:234-240</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Fix</b><p>The batch fetch already honours <code>429</code> and <code>Retry-After</code>, so set <code>DEFAULT_DELAY_SECONDS = 0</code> and <code>DEFAULT_BATCH_SIZE = 100</code> (the API's maximum).</p>
+    </div></details>
+  </article>
+
+  <article id="P5" data-sev="small" data-effort="M">
+    <div class="head"><h3>P5. Shorts sync re-reads the sheet for every project</h3><span class="tag"><i></i>Small win</span></div>
+    <p class="plain">When syncing several projects to the spreadsheet, it downloads the whole sheet again for each project instead of once.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Guess: about 20 Sheets calls down to 2, or 5-8s</dd></div><div><dt>Effort</dt><dd>Medium</dd></div></dl>
+    <p class="where"><code>shorts/sheet.py:230-238</code><code>shorts/sheet.py:328-344</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Fix</b><p>Call <code>ensure_headers</code> and <code>read_rows</code> once in <code>main</code>, pass the results in, collect the cell edits and new rows across projects, and send one <code>values.batchUpdate</code>.</p>
+    </div></details>
+  </article>
+
+  <article id="P6" data-sev="small" data-effort="S">
+    <div class="head"><h3>P6. Every Studio request opens a fresh connection</h3><span class="tag"><i></i>Small win</span></div>
+    <p class="plain">Each question to YouTube Studio redials the connection from scratch instead of keeping the line open.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Guess: 100-200ms per call, a few seconds per <code>studio dump</code></dd></div><div><dt>Effort</dt><dd>Small</dd></div></dl>
+    <p class="where"><code>youtube_api/studio/session.py:280-285</code><code>session.py:111-125</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Fix</b><p>Use a <code>requests.Session</code> with a pool at least as big as the worker count. Only lock and rewrite the session file when a cookie value has actually changed.</p>
+    </div></details>
+  </article>
+
+  <article id="P7" data-sev="small" data-effort="S">
+    <div class="head"><h3>P7. Studio dump waits for every channel report before starting per-video work</h3><span class="tag"><i></i>Small win</span></div>
+    <p class="plain">The per-video downloads can't start until every channel-wide report has finished, even though they only need the video list.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Guess: a few seconds per dump</dd></div><div><dt>Effort</dt><dd>Small</dd></div></dl>
+    <p class="where"><code>youtube_api/studio/cli.py:270-312</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Fix</b><p>Use one executor, and when <code>content_all</code> finishes, submit the per-video tasks into the same pool.</p>
+    </div></details>
+  </article>
+
+  <article id="P8" data-sev="small" data-effort="S">
+    <div class="head"><h3>P8. X profile lookups sleep a fixed five seconds each</h3><span class="tag"><i></i>Small win</span></div>
+    <p class="plain">For each X profile it waits a fixed five seconds even when the data arrived in half a second.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>About 5s per handle, taken from the code's constants</dd></div><div><dt>Effort</dt><dd>Small</dd></div></dl>
+    <p class="where"><code>twitter/growth_spy.py:142</code><code>growth_spy.py:173</code><code>twitter/feed.py:196</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Fix</b><p>Wrap <code>goto</code> in <code>page.expect_response(…"/UserByScreenName"…)</code> and drop the 3.5s and 1.5s waits. Keep a small jittered delay only if rate limits demand it.</p>
+    </div></details>
+  </article>
+
+  <article id="P9" data-sev="small" data-effort="M">
+    <div class="head"><h3>P9. Substack posting visits the profile before and after to find the note's link</h3><span class="tag"><i></i>Small win</span></div>
+    <p class="plain">To find the link to the new note, it visits the profile page before and after posting, which adds several page loads.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Guess: 5-15s per note</dd></div><div><dt>Effort</dt><dd>Medium</dd></div></dl>
+    <p class="where"><code>substack/post_note.py:80-117</code><code>post_note.py:151-165</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Fix</b><p>Catch the note's URL from the composer's POST response with <code>page.expect_response</code>, which removes both the before-snapshot and the up-to-6 profile reloads afterwards.</p>
+    </div></details>
+  </article>
+
+  <article id="P10" data-sev="small" data-effort="S">
+    <div class="head"><h3>P10. "Ideas from X" reads the feed and Studio one after the other</h3><span class="tag"><i></i>Small win</span></div>
+    <p class="plain">It waits to finish scrolling X before it asks YouTube Studio for channel stats, though the two don't depend on each other.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Guess: 2-5s</dd></div><div><dt>Effort</dt><dd>Small</dd></div></dl>
+    <p class="where"><code>ideas/from_x.py:121-124</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Fix</b><p>Run <code>channel_context()</code> in <code>asyncio.to_thread</code> alongside the feed scrape, then join the two.</p>
+    </div></details>
+  </article>
+
+  <article id="P11" data-sev="small" data-effort="S">
+    <div class="head"><h3>P11. The thumbnail check downloads and hashes thumbnails one at a time</h3><span class="tag"><i></i>Small win</span></div>
+    <p class="plain">It checks each video's live thumbnail one by one and re-reads the full-size local images each time.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Guess: 0.2-0.5s per video due for a repackaging check</dd></div><div><dt>Effort</dt><dd>Small</dd></div></dl>
+    <p class="where"><code>youtube_api/performance_check.py:171-217</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Fix</b><p>Download the live thumbnails with a small thread pool, and cache the local hashes keyed by path, modification time and size.</p>
+    </div></details>
+  </article>
+
+  <article id="P12" data-sev="small" data-effort="S">
+    <div class="head"><h3>P12. Long videos upload in small 25 MB pieces</h3><span class="tag"><i></i>Small win</span></div>
+    <p class="plain">The video is sent in many small pieces, and each piece adds a short pause while YouTube confirms it.</p>
+    <dl class="facts"><div><dt>Impact</dt><dd>Guess: about 20 round trips per 500 MB upload, or 10-20s</dd></div><div><dt>Effort</dt><dd>One constant</dd></div></dl>
+    <p class="where"><code>youtube_api/upload_video.py:56</code></p>
+    <details><summary>How it works and the fix</summary><div class="tech">
+      <b>Fix</b><p>Raise <code>CHUNK_SIZE</code> to 100-256 MB. It must stay a multiple of 256 KiB, and resuming after an error already works.</p>
+    </div></details>
+  </article>
+  </div>
+</section>
+
+<section class="wrap" id="good">
+  <h2 class="sec">Already fast</h2>
+  <p class="sec-intro">These parts were checked and need no changes.</p>
+  <ul class="good">
+    <li>The pipeline's Step 4 is a true single pass: cut, scale, music mix, mux and black-frame check in one encode, with no intermediate video.</li>
+    <li>The black-frame check runs on a 320px side branch, so its cost was within the noise of the measurements.</li>
+    <li>Audio is extracted and cleaned before any video work. DeepFilterNet only sees the trimmed speech and uses <code>/dev/shm</code> scratch files.</li>
+    <li>The skip logic uses cheap file fingerprints, and <code>ffprobe</code> results are cached.</li>
+    <li>Silero VAD takes about 1.6s per 5 minutes of audio and is not a bottleneck.</li>
+    <li>Long-form B-roll only renders the B-roll windows in Chrome. Face gaps and audio are handled once in ffmpeg.</li>
+    <li><code>face.mp4</code> is stream-copied instead of re-encoded whenever the keyframes allow it.</li>
+    <li>The rough.js bridge is one persistent node process: 500 calls take about 200ms.</li>
+    <li>Captions are burned in from one ASS file through libass, not as a PNG per word.</li>
+    <li>Face detection samples at most 20 frames at 640x360 instead of every frame.</li>
+    <li><code>heavy.sh</code> and the <code>finish.sh</code> lock keep renders from fighting each other or the desktop.</li>
+    <li>The CLI starts in 15ms, and heavy imports such as Playwright are deferred until needed.</li>
+    <li>YouTube API calls are batched 50 ids at a time, and stats are cached for 24 hours.</li>
+    <li>Embeddings are incremental: unchanged videos cost no API calls.</li>
+    <li><code>meta create</code> runs its six LLM tasks in parallel.</li>
+    <li>Studio dumps use thread pools, and Sheets writes are grouped into batch updates.</li>
+    <li>The Reddit fetcher pauses once for everyone on a rate limit, and the CDP browser is shared behind a launch lock.</li>
+  </ul>
+</section>
+
+<section class="wrap" id="method">
+  <h2 class="sec">How this was checked</h2>
+  <div class="method">
+    <p>All of the code was read in three parts: the long-video pipeline, B-roll and Shorts, and publishing and data. Every finding points at real lines, and the line numbers were checked against the current <code>master</code> (7bbecb6).</p>
+    <p>Timings come from short synthetic clips in <code>/tmp</code>, pinned to the same cores the heavy jobs use. No real project, upload or paid API was run. The machine was sometimes busy, so treat the measured numbers as ratios rather than exact seconds.</p>
+    <p>The iGPU numbers assume <code>/dev/dri/renderD129</code> (Intel i915 with the i965 VAAPI driver). <code>renderD128</code> is the nouveau card and can't encode. Before switching any export, compare one real recording with VMAF or <code>tools.py compare</code>.</p>
+    <p>Nothing here suggests using more CPU cores, because the 3-core cap in <code>heavy.sh</code> is what keeps GNOME alive. Each fix either does less work, moves work to the iGPU, or overlaps steps that already wait on the network.</p>
+  </div>
+</section>
+</main>
+
+<footer class="wrap">phantom-editor performance audit, 9 December 2026. 38 findings, 5 big wins.</footer>
+
+<script>
+  (function () {
+    const state = { sev: 'all', effort: 'all' };
+    const items = [...document.querySelectorAll('article[data-sev]')];
+    const count = document.getElementById('count');
+    function apply() {
+      let n = 0;
+      items.forEach(a => {
+        const eff = a.dataset.effort;
+        const ok = (state.sev === 'all' || a.dataset.sev === state.sev) &&
+                   (state.effort === 'all' || eff === state.effort);
+        a.hidden = !ok; if (ok) n++;
+      });
+      document.querySelectorAll('.area').forEach(sec => {
+        sec.hidden = !sec.querySelector('article:not([hidden])');
+      });
+      count.textContent = n === items.length ? `Showing all ${n}` : `Showing ${n} of ${items.length}`;
+    }
+    document.querySelectorAll('.filters .group').forEach(g => {
+      g.addEventListener('click', e => {
+        const b = e.target.closest('button'); if (!b) return;
+        g.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b));
+        state[g.dataset.filter] = b.dataset.v; apply();
+      });
+    });
+    document.querySelectorAll('.plan a[href^="#"]').forEach(a => a.addEventListener('click', () => {
+      state.sev = 'all'; state.effort = 'all';
+      document.querySelectorAll('.filters .group').forEach(g =>
+        g.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x.dataset.v === 'all')));
+      apply();
+      const t = document.querySelector(a.getAttribute('href'));
+      if (t) t.querySelector('details')?.setAttribute('open', '');
+    }));
+    apply();
+  })();
+</script>
+</body>
+</html>
