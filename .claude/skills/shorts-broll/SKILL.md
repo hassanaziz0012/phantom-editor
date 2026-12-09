@@ -71,8 +71,8 @@ to finalize them:
    script, including weak-picture notes (redraw the beat, don't keep plain boxes), then
    `python3 scripts/tools.py check --no-snap`. Skip a note only when it is wrong about what the beat shows or
    says, and give the reason in your report.
-6. **Render + compose**: `bash $KIT/shorts/finish.sh "$B"`. It renders (at most 3 renders run at once across
-   Shorts), recomposes with `phantom shorts make --only <id> --no-sheet` and writes the switch sheet. It
+6. **Render + compose**: `bash $KIT/shorts/finish.sh "$B"`. It renders (through `heavy.sh`: one heavy job at a time across all Shorts and
+   long-form B-roll, core 0 left free, so a queued render can wait a while), recomposes with `phantom shorts make --only <id> --no-sheet` and writes the switch sheet. It
    returns within ~4 minutes: on `RUNNING` (exit 3) run the same command again; on exit 1 read the log tail
    it prints; after a failed render, fix the cause and re-run with `--force` to retry even if no input changed.
    make.py warns when the B-roll is stale (re-run setup and check).

@@ -3,8 +3,9 @@
 #   bash finish.sh "<project>/shorts/<id>-<slug>/broll" [--wait SECS] [--force]      (default 240; --force retries a failed render)
 # Exit 0 = done (summary printed), 3 = render still running (re-run the same command), 1 = failed.
 # Safe to re-run: starts render.sh detached only if none is running and the output is missing or older than its
-# inputs; composes only when short.mp4 is older than the render. At most $RENDER_SLOTS (default 3) renders run
-# at once across all Shorts (4 cores: more just makes each one slower, the total about the same).
+# inputs; composes only when short.mp4 is older than the render. Renders go through heavy.sh: one heavy job at a
+# time across all Shorts and long-form B-roll, core 0 left to the desktop (3 renders at once on 4 cores once got
+# GNOME Shell SIGKILLed). The compose runs under the same limits without waiting for the lock.
 set -uo pipefail
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 B="$(cd "$1" && pwd)"; shift
@@ -17,9 +18,6 @@ while [ $# -gt 0 ]; do
   esac
 done
 R="$B/research"; PIDF="$R/render.pid"; STAT="$R/render.status"; LOG="$R/render.log"
-SLOTS="${RENDER_SLOTS:-3}"
-# slot lock files: a private per-user folder, not a guessable name in the shared /tmp
-LOCKDIR="${XDG_RUNTIME_DIR:-$HOME/.cache/phantom}/render-slots"; mkdir -p "$LOCKDIR"
 cd "$B"; mkdir -p "$R"
 
 newest() { ls -t "$@" 2>/dev/null | head -1; }
@@ -37,17 +35,8 @@ if ! running; then
     else
       rm -f "$STAT"
       setsid nohup bash -c '
-        KIT=$1; B=$2; R=$3; STAT=$4; SLOTS=$5; LOCKDIR=$6
-        for ((;;)); do
-          for i in $(seq 0 $((SLOTS - 1))); do
-            exec {fd}>"$LOCKDIR/slot.$i"
-            if flock -n $fd; then
-              bash "$KIT/shorts/render.sh" "$B" > "$R/render.out" 2>&1; echo $? > "$STAT"; exit
-            fi
-            exec {fd}>&-
-          done
-          sleep 3
-        done' _ "$KIT" "$B" "$R" "$STAT" "$SLOTS" "$LOCKDIR" > /dev/null 2>&1 < /dev/null {LK}>&- &
+        KIT=$1; B=$2; R=$3; STAT=$4
+        bash "$KIT/heavy.sh" bash "$KIT/shorts/render.sh" "$B" > "$R/render.out" 2>&1; echo $? > "$STAT"' _ "$KIT" "$B" "$R" "$STAT" > /dev/null 2>&1 < /dev/null {LK}>&- &
       echo $! > "$PIDF"
     fi
   fi
@@ -75,7 +64,7 @@ PY
 [ -n "$PROJECT" ] && [ -n "$CLIP" ] || { echo "cannot read the project and clip ID from research/short.json and ../meta.json"; exit 1; }
 SHORT="$(cd .. && pwd)/short.mp4"
 if [ ! -f "$SHORT" ] || [ "$SHORT" -ot renders/broll.mp4 ] || [ "$SHORT" -ot renders/fx.m4a ]; then
-  phantom shorts make "$PROJECT" --only "$CLIP" --no-sheet > "$R/compose.log" 2>&1 \
+  HEAVY_NOLOCK=1 bash "$KIT/heavy.sh" phantom shorts make "$PROJECT" --only "$CLIP" --no-sheet > "$R/compose.log" 2>&1 \
     || { echo "COMPOSE FAILED:"; tail -15 "$R/compose.log"; exit 1; }
 fi
 python3 scripts/tools.py switchsheet > "$R/switchsheet.out" 2>&1 || { echo "switchsheet failed:"; tail -5 "$R/switchsheet.out"; exit 1; }

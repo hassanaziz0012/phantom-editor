@@ -172,7 +172,11 @@ def check_all(args):
     if rc or problems:
         return fail('share', '\n'.join(problems))
     share = lines[-1]
-    rc, out = run(py, os.path.join(here, 'plumbing/layout.py'))
+    # layout (Chrome) and snap run under heavy.sh's limits (core 0 free, nice 19, capped) but without its lock,
+    # so this foreground check never waits behind a long render.
+    kit = os.path.dirname(os.path.realpath(os.path.join(here, 'node')))
+    heavy = ['env', 'HEAVY_NOLOCK=1', 'bash', os.path.join(kit, 'heavy.sh')]
+    rc, out = run(*heavy, py, os.path.join(here, 'plumbing/layout.py'))
     lines = out.splitlines()
     hard = [l for l in lines if re.search(r'\b(%s)\b' % '|'.join(HARD), l)]
     if rc or hard:
@@ -181,8 +185,7 @@ def check_all(args):
     print(share)
     print(lines[-1] if lines else 'layout: no output')
     if '--no-snap' not in args:
-        kit = os.path.dirname(os.path.realpath(os.path.join(here, 'node')))
-        rc, out = run('bash', os.path.join(kit, 'snap.sh'), ROOT)
+        rc, out = run(*heavy, 'bash', os.path.join(kit, 'snap.sh'), ROOT)
         if rc:
             return fail('snap', out)
         print('snap: ' + ' '.join(out.replace(ROOT + '/', '').split()))

@@ -6,6 +6,8 @@
 # - Core 0 is left to the desktop (taskset), the job runs at nice 19 / idle IO, and under a systemd scope
 #   capped at HEAVY_CPU (default 250%) and HEAVY_MEM (default 9G).
 # - RENDER_WORKERS / FFMPEG_THREADS default to 2 / 3 so Chrome and ffmpeg don't oversubscribe the 3 cores.
+# - HEAVY_NOLOCK=1 keeps the limits but skips the lock: for short foreground steps (a Short's layout/snap/
+#   compose) that must not wait half an hour behind a long-form render. Core 0 stays free either way.
 #
 # Why: a full-tilt render pinned all 4 cores; GNOME Shell's real-time KMS thread then overran its
 # RLIMIT_RTTIME and the kernel SIGKILLed the shell, dropping the user to the login screen (2026-12-09).
@@ -21,4 +23,5 @@ if command -v systemd-run >/dev/null && systemctl --user show-environment >/dev/
   RUN=(systemd-run --user --scope --quiet --collect -p "CPUQuota=${HEAVY_CPU:-250%}" \
        -p "MemoryMax=${HEAVY_MEM:-9G}" -p MemorySwapMax=1G "${RUN[@]}")
 fi
+[ "${HEAVY_NOLOCK:-0}" = 1 ] && exec "${RUN[@]}"
 exec flock "$LOCK" "${RUN[@]}"
