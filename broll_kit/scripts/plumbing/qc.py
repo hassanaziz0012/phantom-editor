@@ -69,6 +69,18 @@ def diff(a, b):
     return sum(abs(x - y) for x, y in zip(a, b)) / len(a)
 
 
+def matches_face(video, fa, fz, s0, fps, tol=2.5):
+    """True when the output shows face.mp4's own frames over film fa-fz (every frame within tol grey levels).
+    A sitter holding very still trips freezedetect in both files, but the two encodes' noise puts the freeze
+    edges in slightly different places, so source_frozen can miss it. A render-made freeze (a stuck frame
+    while the face moves on) differs from face.mp4 and still fails."""
+    if not os.path.exists(FACE):
+        return False
+    k, n = round(fa * fps), max(3, round((fz - fa) * fps))
+    out, ref = frames(video, k - round(s0 * fps), n, fps), frames(FACE, k, n, fps)
+    return len(out) == len(ref) == n and max(diff(a, b) for a, b in zip(out, ref)) < tol
+
+
 def edge_shift(video, film_k, out_k, fps, n=12):
     """Shift (frames) between the output's face and face.mp4 over n frames: 0 = aligned, None = no clear match."""
     out, ref = frames(video, out_k, n, fps), frames(FACE, film_k - 2, n + 4, fps)
@@ -100,6 +112,8 @@ def main(video):
         if not any(ra - 0.4 <= fa and fz <= rz + 0.4 for ra, rz in runs):
             if source_frozen(fa, fz):
                 notes.append('source freeze (in face.mp4 too, ignored): film %.2f-%.2f' % (fa, fz))
+            elif matches_face(video, fa, fz, s0, fps):
+                notes.append('still face (cut matches face.mp4 frame by frame, ignored): film %.2f-%.2f' % (fa, fz))
             else:
                 problems.append('frozen picture outside B-roll: film %.2f-%.2f' % (fa, fz))
     bad_edges, checked = [], 0
