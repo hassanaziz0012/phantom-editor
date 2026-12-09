@@ -16,7 +16,7 @@
 # Load (env): RENDER_WORKERS=N caps Chrome workers (default auto); FFMPEG_THREADS=N caps assemble's ffmpeg;
 #   REUSE_PACKED=1 skips Chrome when renders/packed.mp4 already has the plan's packed length (resume after a
 #   crash in assemble). For a gentle render on this 4-core laptop wrap it in a CPU quota:
-#   systemd-run --user --scope -p CPUQuota=200% -p MemoryMax=10G nice -n 19 env RENDER_WORKERS=2 FFMPEG_THREADS=2 bash render.sh ...
+#   bash heavy.sh bash render.sh ...   (shared lock, core 0 free, nice 19, CPU/memory capped; see heavy.sh)
 set -euo pipefail
 B="$(cd "$1" && pwd)"; cd "$B"
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
