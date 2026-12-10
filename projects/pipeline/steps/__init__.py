@@ -61,7 +61,9 @@ def build_steps(ctx: PipelineContext) -> list[Step]:
         key="encode", name="Final Encode & Multiplex", title="Final Encode & Multiplex (Single Pass)",
         description=f"Encode video + processed audio{' + BGM' if args.bgm else ''} -> final.mp4",
         run=raw.encode_final, outputs=lambda o: (o.final,), inputs=raw.encode_inputs,
-        legacy_complete=lambda ctx: True,
+        # An old final.mp4 (no state record) can't prove it was relit, so --relight always re-encodes it
+        # (render-issues E1: --relight was skipped because final.mp4 already existed).
+        legacy_complete=lambda ctx: not getattr(ctx.args, "relight", False),
     )
     verify = dict(
         key="verify", name="Verify Final", title="Verify Final Output",

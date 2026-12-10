@@ -40,6 +40,9 @@ from shared.hwenc import VAAPI_UPLOAD, vaapi_input_args, vaapi_ok, vaapi_video_a
 FPS = 30
 AUDIO_RATE = 48000
 SAMPLES_PER_FRAME = AUDIO_RATE // FPS
+# Leads final.mp4's comment tag: "phantom-encode/relit=0|1/video=<codec>/bgm=0|1" (read by qc/checks.py).
+# No spaces or shell characters: on Colab the argv goes through `colab ssh`.
+ENCODE_STAMP = "phantom-encode"
 
 # Black-frame QC branch split off the encode's filtergraph. 320px wide is
 # plenty for blackdetect's luminance math and costs almost nothing.
@@ -339,6 +342,11 @@ def encode_final(ctx: PipelineContext) -> None:
         # frames, so black-frame QC needs no separate pass over the output.
         enc_branch = f"[v_pre][v_qc];[v_pre]{VAAPI_UPLOAD}[v_enc]" if hw_upload else "[v_enc][v_qc]"
         filter_complex = f"[0:v]{vf},split=2{enc_branch};[v_qc]{INLINE_QC_FILTER}[v_qc_out]{audio_filter}"
+        # What this encode really does, stamped into final.mp4 so QC can compare it with what was asked for
+        # (--relight once fell back to a plain encode while the log still said relight was on: render-issues E2).
+        # Only the relight passes its own video_input (raw relit frames on stdin).
+        codec = video_args[video_args.index("-c:v") + 1] if "-c:v" in video_args else "?"
+        stamp = f"{ENCODE_STAMP}/relit={int(video_input is not None)}/video={codec}/bgm={int(bgm_file is not None)}"
         if video_input is None:
             video_input = ["-i", paths[ctx.main_video]]
         input_args = [*main_input_args, *video_input, "-i", paths[ctx.outputs.processed_audio]]
@@ -353,7 +361,8 @@ def encode_final(ctx: PipelineContext) -> None:
         ]
         if duration > 0:
             cmd += ["-t", f"{duration:.3f}"]
-        return cmd + ["-movflags", "+faststart", output, "-map", "[v_qc_out]", "-f", "null", "-"]
+        return cmd + ["-metadata", f"comment={stamp}", "-movflags", "+faststart", output,
+                      "-map", "[v_qc_out]", "-f", "null", "-"]
 
     def relight_cmds(paths: dict[Path, str], output: str, video_args: list[str], vf: str = video_filter):
         """Remote decode (cut timeline -> raw NV12 on stdout) and encode (raw NV12 on stdin) argvs."""
@@ -402,18 +411,23 @@ def encode_final(ctx: PipelineContext) -> None:
     if qc is None:
         local_paths = {p: str(p) for p in (ctx.main_video, ctx.outputs.processed_audio, bgm_file) if p is not None}
         use_vaapi = ctx.args.encoder != "local" and vaapi_ok()
+        # Encoded beside final.mp4 and renamed when ffmpeg exits cleanly: a crash or power loss never leaves a
+        # truncated final.mp4 that a later run (or the uploader) could take for a finished one (render-issues A3/A10).
+        partial = part_path(ctx.outputs.final)
+        remove_quietly(partial)
         if use_vaapi:
-            cmd = build_cmd(local_paths, str(ctx.outputs.final), vaapi_video_args(VAAPI_QP, KEYFRAME_INTERVAL),
+            cmd = build_cmd(local_paths, str(partial), vaapi_video_args(VAAPI_QP, KEYFRAME_INTERVAL),
                             vaapi_input_args(), hw_upload=True)
         else:
             if ctx.args.encoder == "vaapi":
                 print_warning("The iGPU (VAAPI) encoder is unavailable; encoding with x264 instead.")
-            cmd = build_cmd(local_paths, str(ctx.outputs.final), X264_ARGS, [])
+            cmd = build_cmd(local_paths, str(partial), X264_ARGS, [])
         if use_relight:
             print_warning("Face relight needs the Colab T4; this local encode is not relit.")
         qc = VideoQCCollector()
         print(f"Executing: {' '.join(cmd)}")
         _run_ffmpeg(cmd, duration, description, stderr_line_callback=qc.handle_line)
+        promote(partial, ctx.outputs.final)
         ctx.summary.encoder = f"local iGPU (h264_vaapi qp {VAAPI_QP})" if use_vaapi else "local (libx264)"
     qc.finalize(duration)
     require_output(ctx.outputs.final)
