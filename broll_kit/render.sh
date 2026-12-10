@@ -87,7 +87,7 @@ kill $PROG 2>/dev/null || true
 stage verify
 D=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$OUT")
 echo "duration $D s (expected $FILM s; face-only video: $(ffprobe -v error -show_entries format=duration -of csv=p=0 "$SRC") s)"
-ffmpeg -nostats -i "$OUT" -af ebur128=peak=true -f null - 2>&1 | rg -A14 Summary | rg "I:|Peak:" || true   # informational: never throw away a finished render
+ffmpeg -nostats -i "$OUT" -vn -af ebur128=peak=true -f null - 2>&1 | rg -A14 Summary | rg "I:|Peak:" || true   # informational: never throw away a finished render
 
 stage qc
 QC=0; python3 "$KIT/scripts/plumbing/qc.py" "$OUT" || QC=$?

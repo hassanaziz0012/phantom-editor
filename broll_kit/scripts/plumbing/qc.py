@@ -16,15 +16,30 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hwenc  # noqa: E402
+
 PLAN, FACE = os.environ.get('RENDER_PLAN', 'research/render-plan.json'), 'assets/video/face.mp4'
 DARK = 24          # mean luma (16 = video black); the whiteboard and the face sit far above
 W, H = 64, 48      # match size; the crop is the middle-left of the frame (the face, away from the
 CROP = 'crop=800:600:520:120'   # face square and the side the paper slides in from)
 
 
+def ffmpeg(args, **kw):
+    """Run ffmpeg with the video decoded on the iGPU (frames downloaded: H.264 decoding is bit-exact, so every
+    filter and threshold below sees the same pixels as a CPU decode); retried on the CPU if that fails.
+    ``args`` start at the input options (e.g. ['-ss', t, '-i', video, ...])."""
+    hw = hwenc.decode_args()
+    if hw:
+        r = subprocess.run(['ffmpeg'] + hw + args, **kw)
+        if r.returncode == 0:
+            return r
+    return subprocess.run(['ffmpeg'] + args, **kw)
+
+
 def scan(video):
     """One decode: per-frame mean luma + freezedetect. Returns (fps, [(t, yavg)], [(start, end)])."""
-    r = subprocess.run(['ffmpeg', '-v', 'info', '-nostats', '-i', video, '-an', '-vf',
+    r = ffmpeg(['-v', 'info', '-nostats', '-i', video, '-an', '-vf',
                         'scale=192:108,freezedetect=n=0.003:d=0.5,signalstats,'
                         'metadata=print:key=lavfi.signalstats.YAVG:file=-', '-f', 'null', '-'],
                        capture_output=True, text=True)
@@ -48,7 +63,7 @@ def source_frozen(fa, fz):
     if not os.path.exists(FACE):
         return False
     t0 = max(0.0, fa - 1.0)
-    r = subprocess.run(['ffmpeg', '-v', 'info', '-nostats', '-ss', '%.3f' % t0, '-t', '%.3f' % (fz - fa + 2.0),
+    r = ffmpeg(['-v', 'info', '-nostats', '-ss', '%.3f' % t0, '-t', '%.3f' % (fz - fa + 2.0),
                         '-i', FACE, '-an', '-vf', 'scale=192:108,freezedetect=n=0.003:d=0.3', '-f', 'null', '-'],
                        capture_output=True, text=True)
     starts = [float(x) + t0 for x in re.findall(r'freeze_start: ([\d.]+)', r.stderr)]
@@ -59,7 +74,7 @@ def source_frozen(fa, fz):
 
 def frames(video, k0, n, fps):
     """n frames from frame index k0 (seek a quarter frame early: an accurate seek keeps frames >= the time)."""
-    r = subprocess.run(['ffmpeg', '-v', 'error', '-ss', '%.4f' % max(0.0, (k0 - 0.25) / fps), '-i', video,
+    r = ffmpeg(['-v', 'error', '-ss', '%.4f' % max(0.0, (k0 - 0.25) / fps), '-i', video,
                         '-frames:v', str(n), '-vf', '%s,scale=%d:%d,format=gray' % (CROP, W, H),
                         '-f', 'rawvideo', '-'], capture_output=True).stdout
     return [r[i:i + W * H] for i in range(0, len(r), W * H)]

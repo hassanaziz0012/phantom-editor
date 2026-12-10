@@ -105,7 +105,7 @@ async def record(tmp, out, url, steps, vw, vh, fps):
             f.write("file '%s'\nduration %.6f\n" % (frames[j][1], 1 / fps))
     os.makedirs(os.path.dirname(out) or '.', exist_ok=True)
     subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', lst, '-r', str(fps),
-                    '-c:v', 'libx264', '-preset', 'slow', '-crf', '16', '-pix_fmt', 'yuv420p', '-g', str(fps),
+                    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '14', '-pix_fmt', 'yuv420p', '-g', str(fps),
                     '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-an', out], check=True)
     print('%s  %.2f s, %d captured frames' % (out, total, len(frames)))
     for t, st in log:

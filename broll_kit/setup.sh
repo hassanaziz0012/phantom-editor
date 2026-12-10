@@ -43,9 +43,16 @@ if [ ! -f "$B/assets/video/face.mp4" ] && ! pgrep -f "$B/assets/video/face.tmp.m
     echo "face.mp4: copied from $(basename "$SRC") without re-encoding (keyframes ${MAXGAP} s apart)"
   else
     echo "face.mp4: $(basename "$SRC") keyframes are up to ${MAXGAP} s apart, re-encoding in the background"
-    nohup bash -c 'ffmpeg -y -v error -i "$1" -an -c:v libx264 -preset medium -crf 15 -g 30 -keyint_min 30 \
-      -pix_fmt yuv420p -movflags +faststart "$2/assets/video/face.tmp.mp4" && mv "$2/assets/video/face.tmp.mp4" \
-      "$2/assets/video/face.mp4"' _ "$SRC" "$B" > "$B/research/face-encode.log" 2>&1 &
+    # On the iGPU when it can (qp 14 ~ the old x264 medium CRF 15, in about a third of the time and almost
+    # no CPU), else x264 veryfast. Only the keyframe spacing has to change; the frames themselves don't.
+    if vaapi_ok; then
+      VENC=(-vaapi_device "$VAAPI_DEVICE" -i "$SRC" -an -vf format=nv12,hwupload -c:v h264_vaapi -qp 14)
+    else
+      VENC=(-i "$SRC" -an -c:v libx264 -preset veryfast -crf 14 -pix_fmt yuv420p)
+    fi
+    nohup bash -c 'ffmpeg -y -v error "${@:3}" -g 30 -keyint_min 30 -movflags +faststart "$2/assets/video/face.tmp.mp4" \
+      && mv "$2/assets/video/face.tmp.mp4" "$2/assets/video/face.mp4"' _ "$SRC" "$B" "${VENC[@]}" \
+      > "$B/research/face-encode.log" 2>&1 &
   fi
 fi
 

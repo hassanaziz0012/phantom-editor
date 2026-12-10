@@ -1,0 +1,42 @@
+"""Intel iGPU (VAAPI) H.264 encode/decode for the kit's ffmpeg passes, with x264 / CPU decode as the fallback.
+
+A copy of shared/hwenc.py: the kit's scripts are copied into each project and can't import the repo.
+BROLL_X264=1 (or PHANTOM_X264=1) forces software; PHANTOM_VAAPI_DEVICE picks another render node.
+"""
+import functools
+import os
+import subprocess
+
+VAAPI_DEVICE = os.environ.get('PHANTOM_VAAPI_DEVICE', '/dev/dri/renderD129')
+VAAPI_UPLOAD = 'format=nv12,hwupload'
+BT709 = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709']
+
+
+@functools.lru_cache(maxsize=None)
+def vaapi_ok():
+    """True if h264_vaapi can encode on VAAPI_DEVICE (and software isn't forced)."""
+    if os.environ.get('BROLL_X264') == '1' or os.environ.get('PHANTOM_X264') == '1' or not os.path.exists(VAAPI_DEVICE):
+        return False
+    try:
+        r = subprocess.run(['ffmpeg', '-v', 'error', '-vaapi_device', VAAPI_DEVICE, '-f', 'lavfi',
+                            '-i', 'testsrc=size=320x240:rate=30', '-frames:v', '5', '-vf', VAAPI_UPLOAD,
+                            '-c:v', 'h264_vaapi', '-f', 'null', '-'], capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0
+
+
+def encode_args(qp, gop=30):
+    """h264_vaapi at constant QP, BT.709-tagged. Put VAAPI_UPLOAD last on the encoded video chain."""
+    return ['-c:v', 'h264_vaapi', '-qp', str(qp), '-g', str(gop), '-keyint_min', str(gop)] + BT709
+
+
+def decode_args():
+    """Hardware decode with the frames downloaded to system memory, so every CPU filter after it is unchanged
+    (H.264 decoding is bit-exact, so the pixels are the same as a CPU decode). Put before an -i."""
+    return ['-hwaccel', 'vaapi', '-hwaccel_device', VAAPI_DEVICE] if vaapi_ok() else []
+
+
+def vaapi_input_args():
+    """Opens the VAAPI device for the encoder's hwupload; put before the first -i."""
+    return ['-vaapi_device', VAAPI_DEVICE]

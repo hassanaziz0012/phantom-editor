@@ -16,6 +16,9 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hwenc  # noqa: E402
+
 PLAN = os.environ.get('RENDER_PLAN', 'research/render-plan.json')
 FACE, PIP = 'assets/video/face.mp4', 'assets/video/pip.mp4'
 DECO, MASK = 'assets/video/pip-deco.png', 'assets/video/pip-mask.png'
@@ -25,8 +28,13 @@ BORDER, RAD = 4, 40
 X264 = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '15', '-pix_fmt', 'yuv420p', '-g', '30',
         '-x264-params', 'aq-mode=3:aq-strength=0.8:deblock=1,1', '-colorspace', 'bt709', '-color_primaries', 'bt709',
         '-color_trc', 'bt709']
+# The iGPU encode takes the encode off the CPU quota (90 s span: 98 s / 158 CPU-s vs 128 s / 218 CPU-s; the
+# overlay graph then sets the pace). qp 16 gives VMAF 95 against the X264 settings above on the full film.
+# BROLL_X264=1 forces X264.
+VAAPI_QP = 16
+THREADS = []
 if os.environ.get('FFMPEG_THREADS'):   # cap CPU: encoder + filter graph threads
-    X264 = ['-threads', os.environ['FFMPEG_THREADS'], '-filter_complex_threads', os.environ['FFMPEG_THREADS']] + X264
+    THREADS = ['-threads', os.environ['FFMPEG_THREADS'], '-filter_complex_threads', os.environ['FFMPEG_THREADS']]
 
 
 def run(cmd):
@@ -150,19 +158,27 @@ def main(packed, out):
                  % (cur, i, ax, M + pw, CAN, ay, M + ph, CAN, i))
         cur = 'b%d' % i
         k += 3
-    v.append('[%s]trim=start=%.3f:end=%.3f,setpts=PTS-STARTPTS[vout]' % (cur, s0, s1))
+    use_vaapi = hwenc.vaapi_ok()
+    # The frames go to the iGPU only as the last filter, after the trim has fixed every timestamp.
+    upload = ',' + hwenc.VAAPI_UPLOAD if use_vaapi else ''
+    v.append('[%s]trim=start=%.3f:end=%.3f,setpts=PTS-STARTPTS%s[vout]' % (cur, s0, s1, upload))
     # ---- audio (inputs 2.. ; built above, before the face-square inputs)
     a_lines.append('%satrim=start=%.3f:end=%.3f,asetpts=PTS-STARTPTS[afin]' % (a_out, s0, s1))
     graph = ';\n'.join(v + a_lines)
     os.makedirs('renders', exist_ok=True)
     with open('renders/assemble-graph.txt', 'w') as f:
         f.write(graph)
-    cmd = ['ffmpeg', '-v', 'error', '-y', '-nostdin', '-progress', 'research/assemble-progress.txt',
+    # Decoding stays on the CPU: an iGPU decode with the frames downloaded measured slower here (90 s span:
+    # 109 s vs 98 s), because the overlay graph, not the decode, sets the pace.
+    venc = (hwenc.vaapi_input_args() if use_vaapi else [])
+    vargs = THREADS + (hwenc.encode_args(VAAPI_QP) if use_vaapi else X264)
+    cmd = ['ffmpeg', '-v', 'error', '-y', '-nostdin', '-progress', 'research/assemble-progress.txt'] + venc + [
            '-i', FACE, '-i', packed] + a_args + pip_args + [
-           '-/filter_complex', 'renders/assemble-graph.txt', '-map', '[vout]', '-map', '[afin]', '-r', str(fps)] + X264 + [
+           '-/filter_complex', 'renders/assemble-graph.txt', '-map', '[vout]', '-map', '[afin]', '-r', str(fps)] + vargs + [
            '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-t', '%.3f' % (s1 - s0), out]
     run(cmd)
-    print('assembled %s (%.1f s of film) in %.0f s' % (out, s1 - s0, time.time() - t_start))
+    print('assembled %s (%.1f s of film) in %.0f s (%s)' % (out, s1 - s0, time.time() - t_start,
+                                                            'iGPU h264_vaapi qp %d' % VAAPI_QP if use_vaapi else 'x264'))
 
 
 if __name__ == '__main__':

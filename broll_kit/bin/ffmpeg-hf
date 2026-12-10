@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# ffmpeg as HyperFrames sees it (lib.sh hf_render sets FFMPEG_PATH to this file).
+# HyperFrames' --gpu VAAPI encoder hardcodes /dev/dri/renderD128, which on this machine is the GTX 660
+# on nouveau (it can't encode). Point it at the Intel iGPU instead; everything else passes through.
+args=()
+for a in "$@"; do
+  [ "$a" = /dev/dri/renderD128 ] && a="${PHANTOM_VAAPI_DEVICE:-/dev/dri/renderD129}"
+  args+=("$a")
+done
+exec ffmpeg "${args[@]}"

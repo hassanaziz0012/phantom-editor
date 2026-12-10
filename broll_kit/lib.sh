@@ -21,9 +21,29 @@ refresh_kit_scripts() {
   echo "updated kit scripts in $B/scripts (scenes.py untouched)"
 }
 
+# vaapi_ok: true when h264_vaapi can encode on the Intel iGPU (cached per shell). BROLL_X264=1 / PHANTOM_X264=1
+# force software. Twin of shared/hwenc.py (the kit can't import the repo).
+VAAPI_DEVICE="${PHANTOM_VAAPI_DEVICE:-/dev/dri/renderD129}"
+vaapi_ok() {
+  if [ -z "${_VAAPI_OK:-}" ]; then
+    _VAAPI_OK=no
+    if [ "${BROLL_X264:-}" != 1 ] && [ "${PHANTOM_X264:-}" != 1 ] && [ -e "$VAAPI_DEVICE" ] \
+       && ffmpeg -v error -vaapi_device "$VAAPI_DEVICE" -f lavfi -i testsrc=size=320x240:rate=30 -frames:v 5 \
+            -vf format=nv12,hwupload -c:v h264_vaapi -f null - 2>/dev/null; then
+      _VAAPI_OK=yes
+    fi
+  fi
+  [ "$_VAAPI_OK" = yes ]
+}
+
 # hf_render <composition.html> <out.mp4> <crf>: HyperFrames render into research/render.log; exits 1 on failure.
+# The output is an intermediate (assemble/compose re-encode it), so with the iGPU it is encoded there (--gpu,
+# constant QP = <crf>) and the CPU quota stays with Chrome. Frames are still captured at full JPEG quality
+# (--quality delivery); only the encoder moves. bin/ffmpeg-hf points HyperFrames' VAAPI at the right device.
 hf_render() {
-  "$HF" render -c "$1" -o "$2" --quality delivery --crf "$3" --quiet -w "${RENDER_WORKERS:-auto}" > research/render.log 2>&1 \
+  local gpu=()
+  if vaapi_ok; then gpu=(--gpu); export FFMPEG_PATH="$KIT/bin/ffmpeg-hf"; fi
+  "$HF" render -c "$1" -o "$2" --quality delivery --crf "$3" "${gpu[@]}" --quiet -w "${RENDER_WORKERS:-auto}" > research/render.log 2>&1 \
     || { echo "RENDER FAILED, see research/render.log"; rg -i "error|fail" research/render.log | tail -5; exit 1; }
 }
 
