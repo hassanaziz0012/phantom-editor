@@ -131,13 +131,14 @@ def main(video):
                 notes.append('still face (cut matches face.mp4 frame by frame, ignored): film %.2f-%.2f' % (fa, fz))
             else:
                 problems.append('frozen picture outside B-roll: film %.2f-%.2f' % (fa, fz))
-    bad_edges, checked = [], 0
+    bad_edges, checked, eligible = [], 0, 0
     for a, z, _ in plan['windows']:
         # face from the packed render: from the window start until the paper covers it, and the last frames
         # before the window end. (a, z are frame-aligned film times.)
         for label, k in (('start', round(a * fps) + 1), ('end', round(z * fps) - 13)):
             if not (s0 * fps <= k and k + 12 <= s1 * fps):
                 continue
+            eligible += 1
             sh = edge_shift(video, k, k - round(s0 * fps), fps)
             if sh is None:
                 continue
@@ -146,6 +147,10 @@ def main(video):
                 bad_edges.append('%s %.2f: face %+d frame' % (label, k / fps, sh))
     if bad_edges:
         problems.append('face off by a frame at B-roll cuts (stutter): ' + '; '.join(bad_edges))
+    if eligible and checked < 0.8 * eligible:
+        # An edge where the face holds still has no clear match and is skipped: say how many went unchecked, so a
+        # PASS isn't read as "every cut checked" (render-issues C2).
+        notes.append('only %d of %d cut edges could be checked (the face holds still at the others)' % (checked, eligible))
     lines = ['qc %s: %d frames, %d freezes, %d cut edges checked' % (video, len(lum), len(freezes), checked)]
     lines += ['note ' + n for n in notes]
     lines += ['FAIL ' + p for p in problems] or ['PASS']
