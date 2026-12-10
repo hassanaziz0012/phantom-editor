@@ -305,7 +305,66 @@ class Loudness:
         return (a * self.STEP, z * self.STEP)
 
 
+class AnalysisCache:
+    """Memo of find_jumps / detect_face answers in <clip_dir>/.analysis-cache.json.
+
+    A recompose of the same Short (after B-roll edits) re-asks the same questions about the same stretches of
+    final-face.mp4, each one an ffmpeg decode. Keyed by (abs path, size, mtime_ns, a, z, function version), so a
+    changed video or changed function misses. Inactive (no file) until render_clip sets it for a clip.
+    """
+    VERSION = {"find_jumps": 1, "detect_face": 1}   # bump when the function's output could change
+    FILE = ".analysis-cache.json"
+
+    def __init__(self, clip_dir: Path):
+        self.path = clip_dir / self.FILE
+        try:
+            self.data = json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            self.data = {}
+        self.dirty = False
+
+    def key(self, fn: str, video: Path, a: float, z: float) -> str:
+        st = video.resolve().stat()
+        return json.dumps([str(video.resolve()), st.st_size, st.st_mtime_ns, f"{a:.4f}", f"{z:.4f}", fn,
+                           self.VERSION[fn]])
+
+    def get(self, fn: str, video: Path, a: float, z: float, compute):
+        k = self.key(fn, video, a, z)
+        if k not in self.data:
+            self.data[k] = compute()
+            self.dirty = True
+        return self.data[k]
+
+    def save(self) -> None:
+        if self.dirty:
+            self.path.write_text(json.dumps(self.data))
+            self.dirty = False
+
+
+_CACHE: AnalysisCache | None = None
+
+
 def find_jumps(video: Path, lo: float, hi: float) -> list[float]:
+    """Memoised per clip (see AnalysisCache); the decode itself is _find_jumps."""
+    if _CACHE is None:
+        return _find_jumps(video, lo, hi)
+    return _CACHE.get("find_jumps", video, lo, hi, lambda: _find_jumps(video, lo, hi))
+
+
+def cached_detect_face(video: Path, a: float, z: float, fallback_x: float = 0.5):
+    """detect_face, memoised per clip. The fallback x only applies when no face is found, so it stays out of the key."""
+    from shorts.face import FaceBox
+    if _CACHE is None:
+        return detect_face(video, a, z, fallback_x=fallback_x)
+    d = _CACHE.get("detect_face", video, a, z,
+                   lambda: (lambda b: dict(cx=b.cx, top=b.top, bottom=b.bottom, height=b.height, found=b.found))(
+                       detect_face(video, a, z, fallback_x=0.5)))
+    if not d["found"]:
+        return FaceBox(fallback_x, d["top"], d["bottom"], d["height"], found=False)
+    return FaceBox(**d)
+
+
+def _find_jumps(video: Path, lo: float, hi: float) -> list[float]:
     """Times of the frames in video, between lo and hi, that follow a hard cut (a jump cut in the long-form edit).
 
     A hard cut is a frame that differs from the one before it far more than the talking-head motion around it.
@@ -602,6 +661,18 @@ def render_clip(project: Path, segments: list[Segment], scenes, out: Path, face_
                 broll: BrollSource, caption_style: str = DEFAULT_STYLE,
                 short_broll: ShortBroll | None = None) -> list[dict]:
     """Renders the Short. Returns the layout pieces it used, for meta.json."""
+    global _CACHE
+    _CACHE = AnalysisCache(out.parent)
+    try:
+        return _render_clip(project, segments, scenes, out, face_x, bg, broll, caption_style, short_broll)
+    finally:
+        _CACHE.save()
+        _CACHE = None
+
+
+def _render_clip(project: Path, segments: list[Segment], scenes, out: Path, face_x: float | None, bg: str,
+                 broll: BrollSource, caption_style: str = DEFAULT_STYLE,
+                 short_broll: ShortBroll | None = None) -> list[dict]:
     final, face = project / "final.mp4", project / "final-face.mp4"
     if not face.is_file():   # no long-form B-roll: final.mp4 is already all face
         face = final
@@ -656,7 +727,7 @@ def render_clip(project: Path, segments: list[Segment], scenes, out: Path, face_
                     filters.append(f"[{b_in}:v]scale={W}:{H},setsar=1,{fit}[{tag}]")
                     vlabels.append(f"[{tag}]")
                     continue
-                box = detect_face(face, a, z, fallback_x=last_x)
+                box = cached_detect_face(face, a, z, fallback_x=last_x)
                 if face_x is not None:
                     box.cx = face_x
                 fx = last_x = box.cx
