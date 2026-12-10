@@ -185,7 +185,7 @@ def check_all(args):
     print(share)
     print(lines[-1] if lines else 'layout: no output')
     if '--no-snap' not in args:
-        rc, out = run(*heavy, 'bash', os.path.join(kit, 'snap.sh'), ROOT)
+        rc, out = run(*heavy, 'bash', os.path.join(kit, 'snap.sh'), '--no-build', ROOT)   # check just built
         if rc:
             return fail('snap', out)
         print('snap: ' + ' '.join(out.replace(ROOT + '/', '').split()))
