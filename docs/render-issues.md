@@ -9,6 +9,57 @@ deterministic check that would have caught it. Section A is the core cut/encode/
 Shorts-specific; C is B-roll compositing; D is visual/design defects inside B-roll scenes (lower priority
 for automated QC); E is pipeline control-flow bugs that silently produced the wrong output.
 
+## Verification and coverage (2026-12-10)
+
+Every entry below was checked against its session transcript, git history and the current code. The checks
+that now guard each one are described in [qc.md](qc.md) (`phantom qc check`, the publish gates and
+`uv run pytest tests/`).
+
+| Id | Real? | Root cause (corrected where the entry below is wrong) | Status | Guarded by |
+|---|---|---|---|---|
+| A1 | yes | concat-demuxer `inpoint` on a 4 s GOP pulled packets back to the previous keyframe; the overlapping audio was dropped by `aresample=async=1` and truncated by `-t` | fixed (eecbe54, then the one-pass frame-grid cut 15560bd) | marker test through trim-silences and `encode_final` |
+| A2 | yes | per-chunk `deep-filter` without `-D`: +30 ms lag and 30 ms silence at every chunk start; sample counts stayed equal, so only the lag shows it | fixed (2165e9f); the old method is re-run in the tests and fails | `audio.alignment`, `audio.dropouts`, `test_noise_reduction_*` |
+| A3 | yes | never established. `(0 > N)` NAL sizes mean zero-filled mdat ranges with an intact moov (an interrupted or torn write), and the local final encode wrote final.mp4 in place | **fixed now**: the local encode writes `final.part.mp4` and renames on success | `final.stream_integrity` (disk speed), `--full` decode |
+| A4 | yes | `X264_ARGS` had no `-g` (x264 default 250 frames = 8.3 s) | fixed (7e01b72); **also fixed now** in trim-silences' x264 fallback, which still had no `-g` | `final.keyframes`, marker test |
+| A5 | yes | needless AAC re-encode with no temp file; a 44-byte stub passed a `[ -f ]` guard. Why the encoder spun was never found | fixed (8426f7c) | — (B-roll setup; the stall watchdog below covers the assemble) |
+| A6 | yes | `amix` without `normalize=0` | fixed (12-06). **Two more level bugs found and fixed now**: the BGM paths upmixed the mono voice with `aformat=stereo` (-3 dB a side), and `alimiter` added +0.45 dB make-up gain | `final.voice`, mix tests, static amix/alimiter test |
+| A7 | yes | a metering convention (dual-mono reads +3 LU over mono), not an audible defect; the no-BGM final is still mono on purpose | fixed for B-roll (7ebfccb) | `final.voice` (per channel) |
+| A8 | yes | sample-peak limiters at 48 kHz; every B-roll film measured -0.5 to -0.9 dBTP and the Shorts +0.0 to +0.1 dBTP | **fixed now**: one shared 4x-oversampled limiter (`shared/audio_filters.py`) everywhere | `true_peak`, mix tests |
+| A9 | no defect found | the user's memory of a reverted 2026-09 attempt; VAAPI measures the same as x264. **But** every `alimiter` without `latency=1` delayed its mix by 5 ms: the constant 5 ms offset the perf work saw, and every B-roll film's voice is 5 ms late | 5 ms delay **fixed now** | marker tests on x264 and VAAPI, `final.voice` lag |
+| A10 | yes | outputs written in place | mostly fixed (539e699); **fixed now** for the local final encode, trim-silences and short.mp4 | `readable`, `stream_integrity`, `length` |
+| A11 | audit only | hardcoded `fps=30` (a deliberate conversion; the audio blocks follow the same grid) | warns | `final.fps` (WARN for a non-30 recording) |
+| B1 | yes | each piece cut with `-ss/-t` + `fps=30` kept its partial frame, always the same direction | fixed (86d653a) | `av_duration`, `frames` (old renders fail by 68-233 ms) |
+| B2 | yes | cuts from `trimmed-1word.srt` word midpoints, whose ends run into the next word | fixed (dd0116b); a few run-together sentences still cut on speech | `cut_on_speech` (WARN) |
+| B3 | yes | segment start = transcript start minus lead-in | fixed (dd0116b) | `dead_air` |
+| B4 | yes | midpoint, then start-time word filters | fixed (fb662ed) | `broll_words` |
+| B5 | yes | cuts made without knowing final-face.mp4's own jump cuts | fixed (86d653a) | `flashes` |
+| B6 | yes | jump alignment only at segment edges; `_find_jumps` a frame late; B-roll read between frames | fixed (86d653a); the check is **now on the approve and post path** | `flashes`, `black` |
+| B7 | yes | the caption HOLD rule kept a line up across a cut | fixed (86d653a); captions.ass is **now kept** so it can be checked | `captions_cuts` |
+| B8 | yes | an uncommitted first draft sampled final.mp4 during its slide | fixed in the first commit | — (per-Short B-roll uses hard cuts) |
+| B9 | yes | hardcoded `--face-x` | fixed (f4100e0) | `face_centre` (WARN) |
+| B10 | yes | word split fixed (2f820c8); placement redesigned (99bad52); nothing checked the output | fixed | `captions_mouth` |
+| B11 | yes | windows clamped to the unrounded frame time while the last scene ends on the ms-rounded total: fails for every frame count ≡ 2 (mod 3) | fixed 12-06, **regressed today in d61eae1, fixed again now** (`core.pack_windows` clamps to the same value) | `test_shorts_broll_windows_cover_every_length` (fails on the regression) |
+| B12 | yes, partly | b93 was a manual fix, but the whole batch went stale hours later and 7 stale Shorts were scheduled | **fixed now**: meta.json `render` stamp + `RENDER_EPOCH` | `stale` |
+| B13 | yes | — | fixed (a1963bd); **now** uses the hook's real last word (`hook_end`), not the first sentence | `hook` |
+| C1 | yes | ms-rounded clip edges left 1 ms gaps | fixed (2d08dd7) | B-roll `qc.py`, Shorts `black` |
+| C2 | yes | HyperFrames floors media start | fixed; edges with no clear match were skipped silently, **now** reported when < 80% were checked | B-roll `qc.py` |
+| C3 | a dev bug, caught before delivery | reversed window order in the first assemble.py; no "30 s drift" is in the transcript | fixed | `final.film_length`, B-roll `qc.py` edges |
+| C4 | yes | — | fixed (c767c0a, 7bbecb6) | B-roll `qc.py` |
+| C5 | yes, not reproduced | **no stall detector existed** (the entry below is wrong) | **watchdog added now** in assemble.py (no progress for 180 s → killed) | — |
+| C6 | yes | one 1080p face `<video>` over the 2 GB plan cap | fixed (52fd414) | — |
+| C7 | yes | paths spliced into `bash -c` strings | **already fixed** (c9c738d), the entry below is wrong | — |
+| D false start | yes | `repetition_review.py` ignores repeats < 30 s apart | — | `transcript.false_starts` (WARN) |
+| E1 | yes | final.mp4's existence skipped the encode | fixed (539e699); an old project with no state file still adopted final.mp4 under `--relight`, **fixed now** | `encode_stamp` |
+| E2 | yes | Colab upload dropped → silent x264 | fixed (hard fail under `--relight`); the state recorded the request, not what ran: **final.mp4 is now stamped** | `encode_stamp` |
+
+Found while verifying (not in the list below):
+
+- DeepFilterNet itself mutes 6-30 ms at the end of some words (0-5 per video), never at chunk edges.
+  Reported as `dropouts.word_ends` (WARN) with times; a 30 ms one in "Why Chinese Models Suck Now" at 643.51 s
+  fails. `deep-filter --atten-lim` would stop it but changes how the noise reduction sounds.
+- Recordings have 0-4 dropped audio packets (6-26 ms of silence in the raw recording): `dropouts.recording`.
+- `shorts make --cut-only` copied the old layout/QC forward even when the cut changed: now only when unchanged.
+
 ---
 
 ## A. Core cut / encode / audio (highest priority)

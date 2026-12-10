@@ -45,6 +45,8 @@ nav:
   - Video Editing: video-editing.md
   - Shorts: shorts.md
   - Video Quality Review: review.md
+  - Render QC: qc.md
+  - Past Render Issues: render-issues.md
   - Video Ideas: ideas.md
   - Platform Integrations:
     - YouTube API: youtube-api.md
