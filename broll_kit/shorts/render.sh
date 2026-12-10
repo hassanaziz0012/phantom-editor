@@ -38,5 +38,6 @@ print('sheet frames', i)
 PY
 contact_sheet research/fin 6 research/final-sheet.jpg
 echo "sheet: $B/research/final-sheet.jpg"
+bash "$KIT/shorts/inputs-hash.sh" > renders/.inputs-hash   # finish.sh re-renders only when this changes
 CLIP=$(python3 -c "import json; print(json.load(open('../meta.json')).get('id') or '')" 2>/dev/null || true)
 echo "next: phantom shorts make \"$(cd ../../.. && pwd)\" --only ${CLIP:-$(basename "$(dirname "$B")" | cut -d- -f1)}"

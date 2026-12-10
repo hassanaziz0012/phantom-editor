@@ -6,8 +6,10 @@ SKILL.md: one place per rule, no dates or stories.
 ## Render details
 
 **Render**: run `bash $KIT/render.sh "<project>/broll"` with `run_in_background`. Chrome only renders
-   the B-roll windows (`render.html`, packed back to back, no face square, no audio); `assemble.py` then
-   rebuilds the film with ffmpeg (face gaps from face.mp4, face square from pip.mp4, voice + BGM + SFX).
+   the B-roll windows (`render.html`, packed back to back, no face square, no audio). Each window is rendered
+   on its own and cached by content in `renders/win/<sha1>.mp4`: after a scene fix a re-run renders only the
+   windows that changed (`research/render-windows.log` lists them; `WIN_CACHE=0` = one render of everything).
+   `assemble.py` then rebuilds the film with ffmpeg (face gaps from face.mp4, face square from pip.mp4, voice + BGM + SFX).
    It waits for the face encode, delivers the result as `<project>/final.mp4` (the face-only original
    becomes `final-face.mp4`), prints duration and loudness, writes `research/final-sheet.jpg` (24 frames)
    and prints a timing table per stage (wait-face, build, chrome, assemble, verify, qc, sheet, deliver), also

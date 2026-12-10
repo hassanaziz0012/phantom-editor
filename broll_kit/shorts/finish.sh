@@ -21,10 +21,24 @@ R="$B/research"; PIDF="$R/render.pid"; STAT="$R/render.status"; LOG="$R/render.l
 cd "$B"; mkdir -p "$R"
 
 newest() { ls -t "$@" 2>/dev/null | head -1; }
-INPUTS=(scripts/scenes.py research/storyboard.md research/words.txt research/short.json scripts/build.py scripts/punch.py scripts/doodles.py scripts/sketch.py scripts/plumbing)
+# research/storyboard.md is not an input: editing the notes doesn't change the picture (scenes.py does).
+INPUTS=(scripts/scenes.py research/words.txt research/short.json scripts/build.py scripts/punch.py scripts/doodles.py scripts/sketch.py scripts/plumbing)
 running() { [ -f "$PIDF" ] && kill -0 "$(cat "$PIDF" 2>/dev/null)" 2>/dev/null; }
-# $1 is older than any input?
-stale() { [ ! -f "$1" ] || [ -n "$(find "${INPUTS[@]}" -newer "$1" ! -path "*__pycache__*" 2>/dev/null | head -1)" ]; }
+# $1 is older than any input? (mtime: used for the failed-render marker, and for renders from before the hash existed)
+stale_mtime() { [ ! -f "$1" ] || [ -n "$(find "${INPUTS[@]}" -newer "$1" ! -path "*__pycache__*" 2>/dev/null | head -1)" ]; }
+# Render outputs are stale when missing, or when the hash of what they were built from (render.sh writes
+# renders/.inputs-hash after a good render) differs from the current inputs: touching a file or editing
+# the storyboard no longer re-renders. No stored hash (a render from before this existed): the mtime check.
+HASHF=renders/.inputs-hash
+stale() {
+  [ -f "$1" ] || return 0
+  if [ "$1" = renders/fx.m4a ] || [ "$1" = renders/broll.mp4 ]; then
+    [ -f "$HASHF" ] || { stale_mtime "$1"; return; }
+    [ "$(cat "$HASHF")" != "$(bash "$KIT/shorts/inputs-hash.sh")" ]
+    return
+  fi
+  stale_mtime "$1"
+}
 
 # Two finish.sh calls at once must not both start a render: the check + start below runs under one lock.
 exec {LK}>"$R/finish.lock"; flock "$LK"

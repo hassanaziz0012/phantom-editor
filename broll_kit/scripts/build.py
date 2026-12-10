@@ -3,7 +3,7 @@
     python3 scripts/build.py            # everything
     python3 scripts/build.py s07 s12    # rewrite only these scene files (index is always rewritten)
 Never hand-edit compositions/ or index.html."""
-import math, os, sys
+import glob, math, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -110,21 +110,29 @@ for i, (t, fn, _) in enumerate(board):
     else:
         wins.append(w)
 wins = [w for w in wins if w[1] > span[0] and w[0] < span[1]]
-packed, o, under = [], 0.0, []
-for a, z in wins:
+packed, o, under, win_html = [], 0.0, [], []
+for wi, (a, z) in enumerate(wins):
     packed.append([a, z, round(o, 3)])
+    under_w = []   # the same face clips, placed from 0: this window as a render of its own (renders/win cache, render.sh)
     for fa, fz in merged:   # face footage visible inside this window (the paper slides over it)
         x0, x1 = max(a, fa), min(z, fz)
         if x1 - x0 > 1e-6:
-            under.append('<video id="face%02d" class="clip" src="assets/video/face.mp4" muted playsinline '
-                         '%s data-media-start="%s" data-track-index="0" '
-                         'style="position:absolute;left:0;top:0;width:1920px;height:1080px;object-fit:cover;z-index:0">'
-                         '</video>' % (len(under), core.clip_span(o + x0 - a, o + x1 - a), core.media_start(x0)))
+            clip = ('<video id="face%%02d" class="clip" src="assets/video/face.mp4" muted playsinline '
+                    '%%s data-media-start="%s" data-track-index="0" '
+                    'style="position:absolute;left:0;top:0;width:1920px;height:1080px;object-fit:cover;z-index:0">'
+                    '</video>') % core.media_start(x0)
+            under.append(clip % (len(under), core.clip_span(o + x0 - a, o + x1 - a)))
+            under_w.append(clip % (len(under_w), core.clip_span(x0 - a, x1 - a)))
+    win_html.append('render-w%02d.html' % wi)
+    core.write_packed(win_html[-1], [[a, z, 0.0]], '\n'.join(under_w), max(fr(z - a), 1.0 / FPS))
     o = fr(o + z - a)
+for old in glob.glob(os.path.join(ROOT, 'render-w*.html')):   # windows of an earlier, longer plan
+    if os.path.basename(old) not in win_html:
+        os.remove(old)
 core.write_packed('render.html', packed, '\n'.join(under), max(o, 1.0 / FPS))
 core.check_cover('render.html', round(o * FPS))   # a frame no face clip / scene covers renders black
 import json  # noqa: E402
-json.dump(dict(fps=FPS, total=round(TOTAL, 3), span=span, packed_total=round(o, 3), windows=packed,
+json.dump(dict(fps=FPS, total=round(TOTAL, 3), span=span, packed_total=round(o, 3), windows=packed, window_html=win_html,
                pip_runs=[[round(fr(a), 3), round(fr(z), 3)] for a, z in runs if fr(z) - fr(a) >= 1.5],
                pip_box=list(PIP), audio=core.audio_events()),
           open(os.path.join(ROOT, 'research/render-plan.test.json' if os.environ.get('RENDER_SPAN') else 'research/render-plan.json'), 'w'), indent=1)
