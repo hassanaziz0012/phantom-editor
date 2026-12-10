@@ -62,3 +62,19 @@ Automates publishing short-form Substack Notes with optional image or video atta
   - Monitors the *"Post"* button until uploads finish processing and clicks to publish.
   - Waits for Substack's "Note sent" toast (or the composer closing). Fails on a "Failed to send note" toast, or if neither happens within 30 seconds.
   - Finds the new note on your own profile (the one that wasn't there before posting) (`substack.com/@<handle>`, from the `SUBSTACK_HANDLE` env var or the logged-in user's `/api/v1/user/profile/self`) and prints its URL. If it can't find your note, it prints a warning instead of a guessed link.
+
+## How notes are posted (API first, page as fallback)
+
+Substack has changed its page HTML more than once, which broke click-driven posting. So `post_note.py` first posts through the same JSON API the Substack web app uses, with a `fetch(..., {credentials: "include"})` run inside the logged-in `substack.com` tab (the code is in [`substack/api.py`](../substack/api.py)):
+
+| Step | Request |
+| --- | --- |
+| Upload an image | `POST /api/v1/image` with `{"image": "data:image/png;base64,..."}`, which returns `{"url": ...}` |
+| Attach an image or the first link | `POST /api/v1/comment/attachment` with `{"url": ..., "type": "image" or "link"}`, which returns `{"id": ...}` |
+| Create the note | `POST /api/v1/comment/feed` with `{"bodyJson", "attachmentIds", "tabId": "for-you", "surface": "feed", "replyMinimumRole": "everyone"}` |
+
+`bodyJson` is a ProseMirror document: one paragraph per line, URLs as text with a `link` mark. This reproduces exactly what Substack stores for the existing notes.
+
+- If Substack answers the API calls with a 4xx error, nothing was posted and the old click-through flow runs instead (it also runs for notes with a video, which still go through the composer). Set `SUBSTACK_DOM_ONLY=1` to force the click-through flow.
+- If the note request fails in flight or gets a 5xx, the note might exist, so the command stops and asks you to check your profile instead of posting twice.
+- The note's URL is built from the id in the create response (`https://substack.com/@<handle>/note/c-<id>`). The click-through flow reads the same id from the response to its click on Post, and only falls back to searching your profile by text if it doesn't see that response.
