@@ -4,6 +4,7 @@ import sys
 import textwrap
 import uuid
 from dataclasses import dataclass
+from shared.hwenc import VAAPI_UPLOAD, vaapi_input_args, vaapi_ok, vaapi_video_args
 from video_editing.transcribe_cloud import transcribe_video_cloud
 from shared.media import is_video_file
 from shared.srt import parse_srt
@@ -236,19 +237,38 @@ def generate_captions(video_path, model_name="whisper-large-v3", max_words=None,
                 animated=animated
             )
             
-            # FFmpeg command to burn the styled ASS subtitles:
-            cmd = [
-                "ffmpeg", "-y",
-                "-threads", "0",
-                "-i", video_path,
-                "-vf", f"subtitles={temp_ass}",
-                "-c:v", "libx264",
-                "-crf", "20",
-                "-preset", "veryfast",
-                "-c:a", "aac",
-                output_video_path
-            ]
-            subprocess.run(cmd, check=True)
+            # FFmpeg command to burn the styled ASS subtitles. Only the video changes,
+            # so the audio is copied when the output container can hold it.
+            audio_codec = subprocess.run(
+                ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name",
+                 "-of", "csv=p=0", video_path], capture_output=True, text=True,
+            ).stdout.strip()
+            out_ext = os.path.splitext(output_video_path)[1].lower()
+            copy_ok = audio_codec in ("aac", "mp3", "ac3") and out_ext in (".mp4", ".m4v", ".mov", ".mkv")
+            audio_args = ["-c:a", "copy"] if copy_ok else (["-c:a", "aac"] if audio_codec else ["-an"])
+            x264 = ["-vf", f"subtitles={temp_ass}", "-c:v", "libx264", "-crf", "20", "-preset", "veryfast"]
+            attempts = []
+            if vaapi_ok():
+                # libass draws on the CPU; only the finished frames go to the iGPU encoder.
+                attempts.append(["-vf", f"subtitles={temp_ass},{VAAPI_UPLOAD}", *vaapi_video_args(22)])
+            attempts.append(x264)
+            for i, video_args in enumerate(attempts):
+                cmd = [
+                    "ffmpeg", "-y",
+                    "-threads", "0",
+                    *(vaapi_input_args() if video_args is not x264 else []),
+                    "-i", video_path,
+                    *video_args,
+                    *audio_args,
+                    output_video_path
+                ]
+                try:
+                    subprocess.run(cmd, check=True)
+                    break
+                except subprocess.CalledProcessError:
+                    if i + 1 == len(attempts):
+                        raise
+                    print("iGPU encode failed; retrying with x264.")
             print(f"Success! Captioned video saved to {output_video_path}")
         except subprocess.CalledProcessError as e:
             print(f"Error burning subtitles: ffmpeg failed with exit code {e.returncode}")

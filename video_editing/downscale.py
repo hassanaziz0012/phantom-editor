@@ -5,10 +5,14 @@ import subprocess
 from pathlib import Path
 
 
+from shared.hwenc import vaapi_decode_args, vaapi_ok, vaapi_video_args
 from video_editing.utils import get_video_info, resolve_output_path
 
 TARGET_WIDTH, TARGET_HEIGHT = 1920, 1080
 ASPECT_TOLERANCE = 0.005  # relative; allows for odd rounded sizes like 1366x768
+# h264_vaapi constant QP, matched by VMAF to x264 CRF 20 (as in the pipeline's final encode).
+# PHANTOM_X264=1 forces the x264 path (and with it --crf/--preset).
+VAAPI_QP = 22
 
 
 def _audio_codec(path: Path) -> str:
@@ -56,9 +60,9 @@ def downscale_video(
 
     print(f"Downscaling video: {input_path} ({info.width}x{info.height} -> {TARGET_WIDTH}x{TARGET_HEIGHT})")
     print(f"Output video path: {output_path}")
-    print(f"Using CRF: {crf}, Preset: {preset}")
 
-    cmd = [
+    tail = [*audio_args, "-movflags", "+faststart", str(output_path)]
+    x264_cmd = [
         "ffmpeg", "-y",
         "-threads", "0",
         "-i", str(input_path),
@@ -67,17 +71,31 @@ def downscale_video(
         "-preset", preset,
         "-crf", str(crf),
         "-pix_fmt", "yuv420p",
-        *audio_args,
-        "-movflags", "+faststart",
-        str(output_path)
+        *tail,
     ]
+    attempts = []
+    if vaapi_ok():
+        # Decode, scale and encode all on the iGPU; the CPU only moves packets. Falls
+        # back to x264 for a codec the iGPU can't decode (e.g. HEVC/VP9 on Haswell).
+        attempts.append(("iGPU (VAAPI decode + scale + h264_vaapi)", [
+            "ffmpeg", "-y", *vaapi_decode_args(),
+            "-i", str(input_path),
+            "-vf", f"scale_vaapi=w={TARGET_WIDTH}:h={TARGET_HEIGHT}:mode=hq:format=nv12,setsar=1",
+            *vaapi_video_args(VAAPI_QP),
+            *tail,
+        ]))
+    attempts.append((f"x264 (CRF {crf}, preset {preset})", x264_cmd))
 
-    try:
-        subprocess.run(cmd, check=True)
-        print(f"Successfully downscaled video to: {output_path}")
-    except subprocess.CalledProcessError as e:
-        print(f"Error executing ffmpeg command: {e}", file=sys.stderr)
-        sys.exit(e.returncode)
+    for i, (label, cmd) in enumerate(attempts):
+        print(f"Encoding with {label}...")
+        result = subprocess.run(cmd)
+        if result.returncode == 0:
+            print(f"Successfully downscaled video to: {output_path}")
+            return
+        if i + 1 < len(attempts):
+            print(f"{label} failed (exit {result.returncode}); retrying with the next encoder.", file=sys.stderr)
+    print(f"Error executing ffmpeg command (exit {result.returncode})", file=sys.stderr)
+    sys.exit(result.returncode)
 
 def main():
     parser = argparse.ArgumentParser(
