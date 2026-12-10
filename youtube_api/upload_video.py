@@ -16,6 +16,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import threading
 import time as time_module
 from datetime import datetime, time, timezone
 from pathlib import Path
@@ -607,6 +608,58 @@ def render_tweet(template: str, url: str, title: str) -> str:
 # Main
 # ---------------------------------------------------------------------------
 
+def run_steps_in_parallel(steps, make_command=python_module) -> dict[str, bool]:
+    """Run the post-upload steps (X, Substack, email) side by side and report each one.
+
+    X and Substack drive separate tabs of the same Chrome and the email is a plain API call, so they don't
+    get in each other's way. Every output line is prefixed with the step's name, as the steps interleave.
+    A failing step only warns; the others still finish. Returns {step name: succeeded}.
+    """
+    print_lock = threading.Lock()
+    env = {**os.environ, "PYTHONUNBUFFERED": "1"}   # flush each line as printed
+    running = []
+    results: dict[str, bool] = {}
+
+    def say(name: str, text: str) -> None:
+        with print_lock:
+            print(f"[{name}] {text}" if name else text, flush=True)
+
+    def pump(name: str, proc) -> None:
+        for line in proc.stdout:
+            say(name, line.rstrip("\n"))
+
+    for heading, done, module_args, command in steps:
+        name = command[2] if len(command) > 2 else heading
+        print(f"\n{heading}...", flush=True)
+        try:
+            proc = subprocess.Popen(make_command(*module_args), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    text=True, bufsize=1, env=env)
+        except Exception as e:
+            results[name] = False
+            report_failed_step(name, command, e)
+            continue
+        thread = threading.Thread(target=pump, args=(name, proc), daemon=True)
+        thread.start()
+        running.append((name, done, command, proc, thread))
+
+    for name, done, command, proc, thread in running:
+        code = proc.wait()
+        thread.join()
+        results[name] = code == 0
+        if code == 0:
+            say("", f"✅ {done}!")
+        else:
+            report_failed_step(name, command, subprocess.CalledProcessError(code, proc.args))
+    return results
+
+
+def report_failed_step(name: str, command: list[str], error: Exception) -> None:
+    print(f"⚠️  Step failed ({name}): {error}")
+    print("   It may already have gone out (a timeout after sending looks the same as a failure).")
+    print("   Check before retrying, or you may post or email twice:")
+    print(f"   {shlex.join(command)}")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Upload a video to YouTube.")
     parser.add_argument("video_path", help="Path to the .mp4 file to upload.")
@@ -755,17 +808,7 @@ def main():
             print(f"   {shlex.join(command)}")
     else:
         # The video is already up, so a failing step only warns and the rest still run
-        for heading, done, module_args, command in steps:
-            print(f"\n{heading}...")
-            try:
-                # Flush each line as printed, so the step's stdout and stderr show up in order
-                subprocess.run(python_module(*module_args), check=True, env={**os.environ, "PYTHONUNBUFFERED": "1"})
-                print(f"✅ {done}!")
-            except Exception as e:
-                print(f"⚠️  Step failed: {e}")
-                print("   It may already have gone out (a timeout after sending looks the same as a failure).")
-                print("   Check before retrying, or you may post or email twice:")
-                print(f"   {shlex.join(command)}")
+        run_steps_in_parallel(steps)
 
     print("\n🎉 All done!")
 
