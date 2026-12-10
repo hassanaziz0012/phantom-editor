@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+from shared.hwenc import run_ffmpeg_hw
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -45,8 +46,8 @@ def detect_face(video: Path, a: float, z: float, fallback_x: float = 0.5) -> Fac
     dur = max(z - a, 0.1)
     n = int(min(max(dur / 0.5, 3), 20))
     fps = n / dur
-    raw = subprocess.run(
-        ["ffmpeg", "-v", "error", "-ss", f"{a:.3f}", "-t", f"{dur:.3f}", "-i", str(video),
+    raw = run_ffmpeg_hw(
+        ["-v", "error", "-ss", f"{a:.3f}", "-t", f"{dur:.3f}", "-i", str(video),
          "-vf", f"fps={fps:.5f},scale={dw}:{dh},format=gray", "-f", "rawvideo", "-"],
         capture_output=True, check=True,
     ).stdout

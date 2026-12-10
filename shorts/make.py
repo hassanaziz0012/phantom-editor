@@ -53,11 +53,15 @@ from PIL import Image
 import metadata.utils as utils
 from shorts import plan as plans
 from shorts import qc
+from shared.hwenc import VAAPI_UPLOAD, run_ffmpeg_hw, vaapi_input_args, vaapi_ok, vaapi_video_args
 from shared.media import probe_duration
 from shared.paths import YT_PROJECTS_DIR
 from shared.srt import parse_srt
 from shorts.captions import DEFAULT_STYLE, STYLES, CaptionWord, Piece, build_ass, subtitles_filter
 from shorts.face import detect_face
+
+# h264_vaapi QP of the final Short; matched by VMAF to the x264 medium CRF 18 it replaced.
+VAAPI_QP = 18
 
 VERBOSE = False
 
@@ -315,7 +319,7 @@ def find_jumps(video: Path, lo: float, hi: float) -> list[float]:
     w, h, pad = 160, 90, 0.5   # pad: context on both sides, for the typical motion
     k0 = max(int((lo - pad) * FPS), 0)   # first frame decoded
     n = int((hi + pad) * FPS) - k0 + 1
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{(k0 - 0.5) / FPS if k0 else 0:.4f}", "-i", str(video),
+    raw = run_ffmpeg_hw(["-v", "error", "-ss", f"{(k0 - 0.5) / FPS if k0 else 0:.4f}", "-i", str(video),
                           "-frames:v", str(n), "-vf", f"scale={w}:{h},format=gray",
                           # passthrough: the seek lands half a frame before k0, and the default would
                           # duplicate frame k0 to fill that gap, putting every jump a frame late.
@@ -717,13 +721,19 @@ def render_clip(project: Path, segments: list[Segment], scenes, out: Path, face_
             filters.append("[voice][fx]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.95[aout]")
         else:
             filters.append(f"{''.join(alabels)}concat=n={len(alabels)}:v=0:a=1[aout]")
-        filters.append(f"[vc]{subtitles_filter('c.ass')}[vout]")
+        # The captions are drawn on the CPU (libass) and only the finished frames go to the iGPU encoder
+        # (qp matched to x264 medium CRF 18 by VMAF); x264 when the iGPU can't (PHANTOM_X264=1 forces it).
+        use_vaapi = vaapi_ok()
+        upload = f",{VAAPI_UPLOAD}" if use_vaapi else ""
+        filters.append(f"[vc]{subtitles_filter('c.ass')}{upload}[vout]")
+        video_args = (vaapi_video_args(VAAPI_QP) if use_vaapi
+                      else ["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p"])
 
         cmd = [
-            "ffmpeg", "-v", "error", "-y", *inputs,
+            "ffmpeg", "-v", "error", "-y", *(vaapi_input_args() if use_vaapi else []), *inputs,
             "-filter_complex", ";".join(filters),
             "-map", "[vout]", "-map", "[aout]",
-            "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
+            *video_args,
             "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
             str(out.resolve()),
         ]

@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import subprocess
+from shared.hwenc import run_ffmpeg_hw
 import sys
 from pathlib import Path
 
@@ -46,8 +47,8 @@ def layout_times(meta: dict) -> list[tuple[float, float, str]]:
 def find_flashes(video: Path, pieces: list[tuple[float, float, str]]) -> list[dict]:
     """Face shots shorter than MIN_SHOT frames that a hard cut creates. [{"at": seconds, "frames": n}]"""
     import numpy as np
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-vf", f"scale={W}:{H},format=gray",
-                          "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
+    raw = run_ffmpeg_hw(["-v", "error", "-i", str(video), "-vf", f"scale={W}:{H},format=gray",
+                         "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
     frames = np.frombuffer(raw, np.uint8)[:len(raw) // (W * H) * W * H].reshape(-1, H, W).astype(np.float32)
     n = len(frames)
     # Each piece edge is a layout switch or a segment cut: snap it to the biggest whole-frame change
