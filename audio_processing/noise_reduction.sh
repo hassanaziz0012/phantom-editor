@@ -94,8 +94,10 @@ fi
 # Ensure the temp directory is cleaned up on exit
 trap 'rm -rf "$TMP_DIR"' EXIT
 
-# Detect available CPU cores
+# Detect available CPU cores, capped at 3: full-core jobs starve the desktop
+# (see broll_kit/heavy.sh), and deep-filter gains little from the 4th core.
 CORES=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1)
+CORES=$(( CORES > 3 ? 3 : CORES ))
 
 # Sample rate and exact length in samples: chunk boundaries are computed in
 # samples so the filtered chunks add back up to precisely the input length.
@@ -116,11 +118,13 @@ FINAL_CHUNK_DIR="$TMP_DIR/final_chunks"
 mkdir -p "$CHUNK_DIR" "$OUT_CHUNK_DIR" "$FINAL_CHUNK_DIR"
 
 if [[ "$DURATION" -ge 15 && "$CORES" -gt 1 ]]; then
-    # Fine-grained chunking instead of a coarse per-core split. A fixed short chunk
-    # keeps every unit of work small and roughly uniform, so no single chunk with
-    # heavy speech/noise can become a straggler that leaves the other cores idle.
-    # A 7-minute file yields ~21 chunks rather than 4 x ~105s chunks.
-    CHUNK_LEN=20
+    # Fine-grained chunking instead of a coarse per-core split: at least 4 chunks
+    # per core, so no single chunk with heavy speech/noise can become a straggler
+    # that leaves the other cores idle. But no shorter than needed: every chunk
+    # restarts deep-filter (~0.5 s of model loading), so chunks grow from 20 s up
+    # to 60 s on long files (a 15-minute file: 15 x 60 s instead of 45 x 20 s).
+    CHUNK_LEN=$(( DURATION / (CORES * 4) ))
+    CHUNK_LEN=$(( CHUNK_LEN < 20 ? 20 : (CHUNK_LEN > 60 ? 60 : CHUNK_LEN) ))
     JOBS=$CORES
     echo "Splitting audio into ${CHUNK_LEN}s chunks for dynamic scheduling across $CORES core(s)..."
 else

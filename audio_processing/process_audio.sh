@@ -81,6 +81,31 @@ make_tmp_dir() {
 # Processing recipe used everywhere: DeepFilterNet, then ONE loudnorm pass at 48 kHz.
 LOUDNORM="loudnorm=I=-16:TP=-1.5:LRA=11"
 
+# loudness_filter <wav>: the -af that levels <wav> to -16 LUFS.
+# Default: dynamic loudnorm (single-threaded, upsamples to 192 kHz: ~27 s per 20 min).
+# PHANTOM_FAST_LOUDNESS=1: measure the integrated loudness once (ebur128), then one
+# fixed gain plus a -1.5 dBFS limiter (~2.5 s per 20 min). It keeps the recording's own
+# dynamics instead of loudnorm's LRA=11 shaping, so it can sound slightly different.
+# The limiter's latency=1 compensates its lookahead, so the audio is not delayed.
+loudness_filter() {
+    if [ "${PHANTOM_FAST_LOUDNESS:-0}" != 1 ]; then
+        echo "$LOUDNORM"
+        return
+    fi
+    local I
+    I=$(ffmpeg -hide_banner -nostats -i "$1" -af ebur128=framelog=quiet -f null - 2>&1 \
+        | awk '/Integrated loudness:/ {s=1} s && $1 == "I:" {print $2; exit}')
+    if [[ ! "$I" =~ ^-?[0-9]+(\.[0-9]+)?$ ]] || [ "$I" = "-70.0" ]; then
+        echo "Fast loudness: could not measure '$1' (got '$I'); using loudnorm." >&2
+        echo "$LOUDNORM"
+        return
+    fi
+    local GAIN
+    GAIN=$(awk -v i="$I" 'BEGIN {printf "%.2f", -16 - i}')
+    echo "Fast loudness: measured $I LUFS, applying ${GAIN} dB + limiter." >&2
+    echo "volume=${GAIN}dB,alimiter=limit=0.84:level=false:latency=1"
+}
+
 # process_video <input> <output> <is_recursive> <is_pipeline_mode>
 #   pipeline mode:   <output> is the processed WAV path (no video remux)
 #   recursive mode:  <output> is the remuxed video path; the WAV is only an intermediate
@@ -122,7 +147,7 @@ process_video() {
 
     echo "--- Step 4: Applying normalization ---"
     ffmpeg -y -i "$NOISE_REDUCED_WAV" \
-        -af "$LOUDNORM" -c:a pcm_s24le -ar 48000 "$PROCESSED_WAV" \
+        -af "$(loudness_filter "$NOISE_REDUCED_WAV")" -c:a pcm_s24le -ar 48000 "$PROCESSED_WAV" \
         -hide_banner -loglevel warning
 
     if [ "$IS_PIPELINE_MODE" = "true" ]; then
