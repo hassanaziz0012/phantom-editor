@@ -76,7 +76,7 @@ trim-silences: 49/49, identical before/after.</li>
 <tr><td class="id">V4<span class="b ok">done</span></td><td>Metadata transcription waits for the export</td><td>serial</td><td>overlapped with the encode</td><td class="num">see totals</td><td class="ev">Processed audio vs final.mp4 audio: lag 0.00 ms at start, middle and end.</td></tr>
 <tr><td class="id">V5<span class="b ok">done</span></td><td>Audio review could overlap the encode</td><td>serial</td><td>overlapped</td><td class="num">see totals</td><td class="ev">Same review flags as before on the 5-min clip.</td></tr>
 <tr><td class="id">V6<span class="b ok">done</span></td><td>Step 1 transcribes the uncut raw; nothing reads it</td><td>24.2 s step</td><td>removed</td><td class="num">-100%</td><td class="ev">Nothing reads raw.srt (your decision).</td></tr>
-<tr><td class="id">V7<span class="b ok">done</span></td><td>loudnorm is the slow way to level volume</td><td>loudnorm 25.9 s / 15.5 min</td><td>fast mode 6.7 s</td><td class="num">-74% (opt-in)</td><td class="ev">Behind PHANTOM_FAST_LOUDNESS=1, loudnorm stays default. Fixed today: fast mode let the true peak reach -1.0 dBFS; it now limits at 4x rate → -1.5 dBFS, I -16.9 LUFS, lag 0. A/B WAVs sent separately.</td></tr>
+<tr><td class="id">V7<span class="b ok">done</span></td><td>loudnorm is the slow way to level volume</td><td>loudnorm 25.9 s / 15.5 min</td><td>fast mode 6.7 s</td><td class="num">-74%</td><td class="ev">Default since you A/B-listened (PHANTOM_FAST_LOUDNESS=0 brings loudnorm back). Fixed today: the fast mode let the true peak reach -1.0 dBFS; it now limits at 4x rate → -1.5 dBFS, I -16.9 LUFS, lag 0.</td></tr>
 <tr><td class="id">V8<span class="b ok">done</span></td><td>Audio goes to Colab as 24-bit WAV</td><td>15.4 MB WAV</td><td>10.5 MB FLAC</td><td class="num">-32% bytes</td><td class="ev">Lossless; same decoded samples.</td></tr>
 <tr><td class="id">V9<span class="b ok">done</span></td><td>trim-silences: one encode per interval</td><td>72.4 s, 178 CPU-s</td><td>36.0 s, 90 CPU-s</td><td class="num">-50%</td><td class="ev">A/V markers: 49/49 paired in both, offset 5.4 ms, drift 0.11 ms/min, identical before/after.</td></tr>
 <tr><td class="id">V10<span class="b ok">done</span></td><td>DeepFilterNet restarts every 20 s</td><td>133.8 s, 316 CPU-s</td><td>131.2 s, 290 CPU-s</td><td class="num">-2%</td><td class="ev">60 s chunks, max 3 cores. Correlation 0.9997 with the old output, lag 0; no dropouts at the 60 s edges (A2). Small win: the model dominates.</td></tr>
@@ -129,8 +129,7 @@ bottom h264_vaapi qp 18.</figcaption></figure>
 <li><b>First render with the window cache is slower</b> (B7): about 14 s of HyperFrames start-up per window, roughly
 +5 min on a full film. Every later render after an edit only redraws changed windows. <code>WIN_CACHE=0</code>
 turns it off.</li>
-<li><b>Fast loudness keeps your dynamics</b> (V7): it sounds slightly different from loudnorm, which is why it's
-opt-in. Listen to the A/B pair (same minute, 5:00–6:00) before switching.</li>
+<li><b>Fast loudness is the default</b> (V7): it keeps your recording's own dynamics instead of loudnorm's shaping. <code>PHANTOM_FAST_LOUDNESS=0</code> brings loudnorm back.</li>
 </ul>
 
 <h2>Also fixed along the way</h2>

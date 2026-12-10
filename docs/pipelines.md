@@ -160,7 +160,7 @@ It takes a single pre-composed recording (e.g. an OBS recording with scene switc
 | # | Step | What it does |
 | :--- | :--- | :--- |
 | 1 | Silence trim | Silero VAD + audio-only extraction -> `raw-audio.wav` |
-| 2 | Audio processing (`process_audio.sh`) | DeepFilterNet + loudnorm -> `processed-audio.wav` (`PHANTOM_FAST_LOUDNESS=1`: one measured gain + limiter instead of loudnorm, ~10x faster) |
+| 2 | Audio processing (`process_audio.sh`) | DeepFilterNet + one measured gain and a true-peak limiter -> `processed-audio.wav` (`PHANTOM_FAST_LOUDNESS=0`: the old dynamic loudnorm, ~4x slower) |
 | 3 | Metadata (`auto_create_metadata.py`) | Transcribes `processed-audio.wav` (the final cut's voice track, same timeline) -> `trimmed.srt`, then generates everything from it; background thread, overlapping the encode |
 | 4 | Audio review (`audio_review.py`) | Flags noises in `processed-audio.wav`; background thread overlapping the encode (with `--encoder local` it runs after the encode instead, which would fight it for the CPU) |
 | 5 | Final output | Single-pass encode + mux (+ BGM mixed inline, black-frame QC inline) -> `final.mp4`. Encodes on this machine's Intel iGPU (VAAPI) by default; `--relight` uses a free Colab T4 (NVENC), where the face is relit too |

@@ -78,19 +78,19 @@ make_tmp_dir() {
     mktemp -d "$(dirname "$INPUT_FILE")/.process-audio.XXXXXX"
 }
 
-# Processing recipe used everywhere: DeepFilterNet, then ONE loudnorm pass at 48 kHz.
+# Processing recipe used everywhere: DeepFilterNet, then ONE loudness pass at 48 kHz (see loudness_filter).
 LOUDNORM="loudnorm=I=-16:TP=-1.5:LRA=11"
 
 # loudness_filter <wav>: the -af that levels <wav> to -16 LUFS.
-# Default: dynamic loudnorm (single-threaded, upsamples to 192 kHz: ~27 s per 20 min).
-# PHANTOM_FAST_LOUDNESS=1: measure the integrated loudness once (ebur128), then one
-# fixed gain plus a -1.5 dBFS limiter (~7 s per 15 min). It keeps the recording's own
-# dynamics instead of loudnorm's LRA=11 shaping, so it can sound slightly different.
+# Default: measure the integrated loudness once (ebur128), then one fixed gain plus a -1.5 dBFS
+# limiter (~7 s per 15 min instead of ~26 s). It keeps the recording's own dynamics instead of
+# loudnorm's LRA=11 shaping (A/B-listened on 2026-12-10: both sound right, so the fast one is default).
 # The limiter runs at 4x the sample rate so it also catches inter-sample peaks (at 48 kHz the
 # true peak overshot the limit by ~1.4 dB). Its latency=1 compensates the lookahead and
 # aresample compensates its own delay, so the audio is not shifted (checked: lag 0 samples).
+# PHANTOM_FAST_LOUDNESS=0: the old dynamic loudnorm (single-threaded, upsamples to 192 kHz).
 loudness_filter() {
-    if [ "${PHANTOM_FAST_LOUDNESS:-0}" != 1 ]; then
+    if [ "${PHANTOM_FAST_LOUDNESS:-1}" = 0 ]; then
         echo "$LOUDNORM"
         return
     fi

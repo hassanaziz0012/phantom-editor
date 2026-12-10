@@ -22,7 +22,7 @@ End-to-end orchestration for the 8-stage YouTube content lifecycle and single-pa
 ### 🎙️ [Audio Processing](audio-processing.md)
 Tools for extracting, clean-up, and normalizing audio tracks.
 
-* **Pipeline**: WAV extraction $\rightarrow$ Deep Filter noise reduction $\rightarrow$ `loudnorm` normalization $\rightarrow$ video track replacement.
+* **Pipeline**: WAV extraction $\rightarrow$ Deep Filter noise reduction $\rightarrow$ loudness levelling (measured gain + true-peak limiter) $\rightarrow$ video track replacement.
 * **Main Script**: `process_audio.sh`
 
 ### 🎬 [Video Editing & Automation](video-editing.md)
