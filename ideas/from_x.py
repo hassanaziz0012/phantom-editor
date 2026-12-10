@@ -17,6 +17,7 @@ import argparse
 import asyncio
 import sys
 from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
 from shared.paths import REPO_ROOT
@@ -119,9 +120,11 @@ def main() -> None:
     from twitter.feed import rank_posts, scrape_feed
 
     print("Reading your X feed...", file=sys.stderr)
-    posts = rank_posts(asyncio.run(scrape_feed(FEED_POSTS)), max_age_hours=MAX_AGE_HOURS)[:PROMPT_POSTS]
-
-    hits, recent = channel_context()
+    # Studio is plain HTTP, so read it while the browser scrolls the feed
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        context = pool.submit(channel_context)
+        posts = rank_posts(asyncio.run(scrape_feed(FEED_POSTS)), max_age_hours=MAX_AGE_HOURS)[:PROMPT_POSTS]
+        hits, recent = context.result()
     prompt = load_prompt(
         "generate_ideas_from_x_feed",
         channel_hits=hits,
