@@ -39,10 +39,36 @@ if os.environ.get('FFMPEG_THREADS'):   # cap CPU: encoder + filter graph threads
     THREADS = ['-threads', os.environ['FFMPEG_THREADS'], '-filter_complex_threads', os.environ['FFMPEG_THREADS']]
 
 
-def run(cmd):
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    if r.returncode:
-        sys.exit('ffmpeg failed:\n' + r.stderr[-2500:])
+STALL = float(os.environ.get('ASSEMBLE_STALL', '180'))   # seconds without progress before ffmpeg is killed
+
+
+def run(cmd, progress=None):
+    """Run ffmpeg; exit with its error on failure. With ``progress`` (its -progress file), a watchdog kills it when
+    the file's frame count stops moving for STALL seconds: an assemble once sat at 340/360 frames with no CPU
+    use and never exited (render-issues C5), which also held the shared CPU lock."""
+    import tempfile
+    with tempfile.TemporaryFile('w+') as err:
+        p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=err, text=True)
+        last, since = None, time.time()
+        while p.poll() is None:
+            time.sleep(2)
+            if progress is None:
+                continue
+            try:
+                frames = re.findall(r'^frame=(\d+)', open(progress).read(), re.M)
+            except OSError:
+                frames = []
+            now = frames[-1] if frames else None
+            if now != last:
+                last, since = now, time.time()
+            elif time.time() - since > STALL:
+                p.kill()
+                p.wait()
+                sys.exit('ffmpeg stalled: no progress for %.0f s at frame %s; killed it. Re-run render.sh.'
+                         % (STALL, last))
+        err.seek(0)
+        if p.returncode:
+            sys.exit('ffmpeg failed:\n' + err.read()[-2500:])
 
 
 def rrect(cx, cy, half, rad):
@@ -213,7 +239,9 @@ def main(packed, out):
            '-i', packed] + a_args + base_args + pip_args + [
            '-/filter_complex', 'renders/assemble-graph.txt', '-map', '[vout]', '-map', '[afin]', '-r', str(fps)] + vargs + [
            '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-t', '%.3f' % (s1 - s0), out]
-    run(cmd)
+    if os.path.exists('research/assemble-progress.txt'):
+        os.remove('research/assemble-progress.txt')
+    run(cmd, progress='research/assemble-progress.txt')
     print('assembled %s (%.1f s of film) in %.0f s (%s)' % (out, s1 - s0, time.time() - t_start,
                                                             'iGPU h264_vaapi qp %d' % VAAPI_QP if use_vaapi else 'x264'))
 
