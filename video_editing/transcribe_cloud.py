@@ -81,11 +81,13 @@ def choose_cut(silences, start_time, total_duration, max_duration):
     return best if best is not None else target
 
 
-def prepare_audio_chunks(input_path, base_audio, scratch_dir):
+def prepare_audio_chunks(input_path, base_audio, scratch_dir, cut_points=None):
     """Checks audio file size and splits into chunks (guaranteeing <= 20 MB each) if exceeding Groq limit.
 
     Chunk files are written to scratch_dir. Cuts are placed at silences near the
-    5-minute mark so words are not lost at the seams.
+    5-minute mark so words are not lost at the seams. ``cut_points`` (seconds)
+    are known pauses, e.g. the joins between speech intervals in a silence-cut
+    video; when given, they replace the silencedetect pass over the audio.
     """
     file_size = os.path.getsize(base_audio)
 
@@ -107,7 +109,7 @@ def prepare_audio_chunks(input_path, base_audio, scratch_dir):
         audio_info = get_video_info(base_audio)
         total_duration = audio_info.duration
 
-    silences = detect_silences(base_audio)
+    silences = [(t, t) for t in cut_points] if cut_points else detect_silences(base_audio)
 
     audio_chunks = []
     chunk_index = 0
@@ -357,7 +359,7 @@ def write_srt_subtitles(output_srt_path, merged_segments, merged_words, max_word
     if merged_words:
         print(f"1-word captions saved to {one_word_srt_path}")
 
-def transcribe_video_cloud(input_path=None, model_name="whisper-large-v3", output_srt_path=None, max_words=None, uppercase=False, preview=False, max_threads=4, video_path=None):
+def transcribe_video_cloud(input_path=None, model_name="whisper-large-v3", output_srt_path=None, max_words=None, uppercase=False, preview=False, max_threads=4, video_path=None, cut_points=None):
     """Main orchestrator function to extract audio (if video), split chunks, transcribe, and save SRT."""
     if input_path is None:
         input_path = video_path
@@ -374,8 +376,10 @@ def transcribe_video_cloud(input_path=None, model_name="whisper-large-v3", outpu
         # 1. Determine if input is audio or video
         is_audio = is_audio_file(input_path)
 
-        if is_audio and not preview:
-            # Audio files do not need raw audio extraction unless preview slice is requested
+        if is_audio and not preview and os.path.getsize(input_path) <= SAFE_CHUNK_BYTES:
+            # Small audio files go as they are. Bigger ones (e.g. a WAV) are
+            # compressed to 16 kHz FLAC first, like a video's audio, so they
+            # are split into as few chunks as a video of the same length.
             base_audio = input_path
         else:
             extracted_audio = os.path.join(scratch_dir, "extracted.flac")
@@ -385,7 +389,7 @@ def transcribe_video_cloud(input_path=None, model_name="whisper-large-v3", outpu
             base_audio = extracted_audio
 
         # 2. Determine and split into audio chunks if needed
-        audio_chunks = prepare_audio_chunks(input_path, base_audio, scratch_dir)
+        audio_chunks = prepare_audio_chunks(input_path, base_audio, scratch_dir, cut_points)
 
         # 3. Transcribe audio chunks in parallel
         merged_segments, merged_words = transcribe_chunks_parallel(
@@ -448,6 +452,12 @@ if __name__ == "__main__":
         help="Path to save the generated subtitles SRT file (default: same name as input file with .srt extension in the same directory)."
     )
     parser.add_argument(
+        "--cut-points",
+        default=None,
+        help="JSON file with a list of known pause times (seconds) to split long audio at, instead of "
+             "running silencedetect (the pipeline passes the joins of its silence cut).",
+    )
+    parser.add_argument(
         "--threads", "-t",
         type=positive_int,
         default=4,
@@ -464,7 +474,14 @@ if __name__ == "__main__":
         input_name_without_ext, _ = os.path.splitext(os.path.basename(args.input_path))
         output_srt = os.path.join(input_dir, f"{input_name_without_ext}.srt")
 
+    cut_points = None
+    if args.cut_points:
+        import json
+        with open(args.cut_points) as f:
+            cut_points = [float(t) for t in json.load(f)]
+
     transcribe_video_cloud(
+        cut_points=cut_points,
         input_path=args.input_path,
         model_name=args.model,
         output_srt_path=output_srt,
