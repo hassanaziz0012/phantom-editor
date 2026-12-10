@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import random
 import re
 import sys
 import urllib.parse
@@ -139,7 +140,16 @@ async def _collect(page, url: str, ops: tuple[str, ...], max_posts: int, max_scr
     try:
         await page.goto(url, wait_until="domcontentloaded")
         await wait_for_x_page(page)
-        await page.wait_for_timeout(3500)
+        if max_posts:
+            await page.wait_for_timeout(3500)
+        else:
+            # Profile-only: the page is done once UserByScreenName has come back, so wait for that
+            # response instead of a fixed pause (5 s cap, about what the old pause plus a bit allowed)
+            for _ in range(50):
+                await asyncio.gather(*pending)
+                if users or limited:
+                    break
+                await page.wait_for_timeout(100)
         stalled = 0
         for _ in range(max_scrolls if max_posts else 0):
             if len(posts) >= max_posts:
@@ -170,7 +180,7 @@ async def _profiles_on(page, handles: list[str]) -> list[dict]:
             out.append(parse_user(users[0]) if users and users[0] else {"handle": handle, "error": "not found"})
         except Exception as e:
             out.append({"handle": handle, "error": str(e)})
-        await page.wait_for_timeout(1500)
+        await page.wait_for_timeout(random.randint(300, 800))
     return out
 
 
