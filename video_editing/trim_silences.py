@@ -161,10 +161,16 @@ def cut_video_with_ffmpeg(input_video, output_video, intervals, fps=30):
         video_chain += f",{VAAPI_UPLOAD}"
         video_args = vaapi_video_args(qp=22)
     else:
-        video_args = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p']
+        # A keyframe every second like the iGPU path: x264's default (250 frames, 8.3 s) makes frame-accurate
+        # seeks in the B-roll kit freeze and jump (docs/render-issues.md A4).
+        video_args = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
+                      '-g', str(fps), '-keyint_min', str(fps)]
     audio_chain = (f"aresample={audio_rate}:async=1:first_pts=0,asetnsamples=n={audio_rate // fps}:p=0,"
                    f"aselect='{select_expr}',asetpts=N/SR/TB")
 
+    # Written beside the output and renamed when complete: a crash never leaves a truncated file under the
+    # real name (docs/render-issues.md A10).
+    part = f"{output_video}.part"
     print(f"Cutting {len(frames)} intervals ({duration:.1f}s) in one pass"
           f" ({'iGPU h264_vaapi' if use_vaapi else 'x264'})...")
     subprocess.run([
@@ -176,8 +182,9 @@ def cut_video_with_ffmpeg(input_video, output_video, intervals, fps=30):
         '-fps_mode', 'cfr', *video_args,
         '-c:a', 'aac', '-b:a', '384k',
         '-frames:v', str(total_frames), '-t', f"{duration:.6f}",
-        output_video
+        '-f', 'mp4', part,
     ], check=True)
+    os.replace(part, output_video)
 
 def process_video(video_path, output_path, padding, min_silence, threshold):
     print(f"\nDecoding audio from {video_path}...")
