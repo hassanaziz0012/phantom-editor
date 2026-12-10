@@ -25,12 +25,26 @@ def _ids(text: str | None) -> list[str]:
     return [x.strip() for x in (text or "").split(",") if x.strip()]
 
 
+def _qc_failures(project, folder) -> list[str]:
+    """The render QC's failures for a Short's folder (qc/suite.py short_checks; cached per file)."""
+    if folder is None or not (folder / "short.mp4").is_file():
+        return []
+    from qc import suite
+    cache = suite.Cache(project)
+    try:
+        results = suite.short_checks(folder, project, cache)
+    finally:
+        cache.save()
+    return [f"{r.check}: {r.detail} [{', '.join(r.issues)}]" for r in results if r.failed]
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description="Approve or reject rendered Shorts (sheet Status + meta.json).")
     p.add_argument("project", nargs="?", default=".", help="Project folder or name (default: current directory)")
     p.add_argument("--approve", help="Clip IDs (comma-separated) to mark Approved, or 'all' (every Rendered row not rejected)")
     p.add_argument("--reject", help="Clip IDs (comma-separated) to mark Rejected")
     p.add_argument("--dry-run", action="store_true", help="Show the changes without writing")
+    p.add_argument("--skip-qc", action="store_true", help="Approve even if a Short fails the render QC")
     p.add_argument("--sheet-id", default=None, help="Google Sheets ID (default: CONTENT_CALENDAR_SHEET_ID)")
     args = p.parse_args()
 
@@ -67,6 +81,13 @@ def main() -> None:
             new = "Approved"
         else:
             continue
+        if new == "Approved" and old != new and not args.skip_qc:
+            failed = _qc_failures(project, find_folder(project, cid))
+            if failed:
+                print(f"❌ {cid:<15} not approved: the render QC fails (re-render it, or --skip-qc):")
+                for line in failed:
+                    print(f"     {line}")
+                continue
         print(f"{cid:<17} {old or '-'} -> {new}")
         if old == new:
             continue

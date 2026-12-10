@@ -174,7 +174,7 @@ def print_completion(ctx: PipelineContext, total: float) -> None:
     print_success(f" Final review video saved at: {ctx.outputs.final}")
     print_success(f" Project metadata saved at:   {ctx.outputs.metadata}")
     if not ctx.summary.encode_integrity_ok:
-        print_warning(" ⚠️  ENCODE INTEGRITY WARNING: final.mp4 looks truncated or stuck on a single frame.")
+        print_warning(" ⚠️  RENDER QC WARNING: final.mp4 failed the encode/QC checks (see the Verify step above).")
     print_info("-" * 60)
     print_info(" Step Execution Timing Summary:")
     for index, step in sorted(ctx.summary.steps.items()):

@@ -665,6 +665,8 @@ def main():
     parser.add_argument("video_path", help="Path to the .mp4 file to upload.")
     parser.add_argument("--skip-socials", action="store_true", help="Skip sharing the video on social platforms.")
     parser.add_argument("--skip-email", action="store_true", help="Skip sending the email broadcast.")
+    parser.add_argument("--skip-qc", action="store_true",
+                        help="Upload even if the render QC (phantom qc check) finds a failure.")
     parser.add_argument(
         "--playlist",
         help="Add the video to this playlist (ID, URL, or title; a new title creates a public playlist).",
@@ -729,6 +731,12 @@ def main():
         print(f"📅 Will upload privately and go public on {publish_at:%a %b %d %Y, %H:%M %Z}.")
 
     confirm_title(metadata, args.title, args.keep_title)
+
+    # Render QC of the file about to go out (corrupt encode, A/V length, keyframes, voice level/timing, true
+    # peak, dropouts made by the audio processing...): docs/render-issues.md. Cached per file, so it's instant
+    # when `phantom qc check` already ran on it.
+    from qc.cli import gate
+    gate(video_path.parent, {"final", "audio"}, args.skip_qc, f"checking {video_path.name}", video=video_path)
 
     thumbnail_file = find_thumbnail(video_path)
 

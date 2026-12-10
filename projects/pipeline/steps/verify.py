@@ -58,9 +58,19 @@ def verify_final(ctx: PipelineContext) -> None:
     final = ctx.outputs.final
     require_output(final)
     ok, detail = check_encode_integrity(final)
-    ctx.summary.encode_integrity_ok = ok
     if ok:
         print_info(f"{final.name}: {detail}")
     else:
         print_warning(f"Encode integrity check failed: {detail}")
         print_warning(f"{final.name} may be truncated or stuck on one frame; re-run with --force to re-encode.")
+    # The render QC (qc/): packets parse, A/V lengths, keyframes, frame rate, voice level and timing against
+    # processed-audio.wav, true peak, and dropouts the audio processing made. Its results are cached, so the
+    # upload's QC gate doesn't measure the same file again.
+    from qc import suite
+    results = suite.run_project(ctx.video_dir, {"final", "audio"}, video=final)
+    fails = suite.failures(results)
+    print(suite.report(results))
+    if fails:
+        print_warning(f"Render QC: {len(fails)} failure(s) (phantom publish yt will refuse this file; "
+                      "see docs/render-issues.md for each id).")
+    ctx.summary.encode_integrity_ok = ok and not fails

@@ -216,10 +216,28 @@ def first_slot(args, rows: list[tuple[int, dict]], exclude: set[int] = frozenset
     return after.date(), after
 
 
+# --skip-qc: upload Shorts whose render QC fails (set from the command line).
+SKIP_QC = False
+
+
+def qc_problems(s: Short) -> list[str]:
+    """The render QC's failures for this Short (stale render, A/V drift, flashes, black frames, captions over a
+    cut or the mouth, B-roll in the hook...: qc/suite.py short_checks). Cached per file."""
+    from qc import suite
+    cache = suite.Cache(s.project)
+    try:
+        results = suite.short_checks(s.folder, s.project, cache)
+    finally:
+        cache.save()
+    return [f"QC {r.check}: {r.detail} [{', '.join(r.issues)}]" for r in results if r.failed]
+
+
 def problems(s: Short, long_ids: dict[Path, str | None], long_issues: dict[Path, str]) -> list[str]:
     out = []
     if not s.video or not s.video.is_file():
         out.append(f"no short.mp4 in {s.project / 'shorts'}/{s.clip_id}-*")
+    elif not SKIP_QC:
+        out += qc_problems(s)
     if not s.title:
         out.append("no title")
     elif len(s.title) > MAX_TITLE:
@@ -412,12 +430,15 @@ def main() -> None:
     p.add_argument("--long-video", help="The long video's ID or URL; saved to metadata.json as videoId (one project only)")
     p.add_argument("--limit", type=int, help="Upload at most this many")
     p.add_argument("--dry-run", action="store_true", help="Print what would be uploaded; change nothing")
+    p.add_argument("--skip-qc", action="store_true", help="Upload even if a Short fails the render QC")
     p.add_argument("--test", action="store_true",
                    help="Upload the first queued Short private with no schedule, set and read back its related "
                         "video, then delete it. Writes nothing.")
     p.add_argument("--sheet-id", default=None, help="Google Sheets ID (default: CONTENT_CALENDAR_SHEET_ID)")
     args = p.parse_args()
 
+    global SKIP_QC
+    SKIP_QC = args.skip_qc
     try:
         windows = parse_windows(args.time)
     except ValueError as e:
