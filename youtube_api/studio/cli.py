@@ -267,12 +267,6 @@ def cmd_dump(args):
         print(f"  {name}: {len(data) if isinstance(data, list) else 'ok'}", file=sys.stderr)
         return data
 
-    def run_all(tasks: dict):
-        # Studio takes ~2s per query, so run them side by side
-        with ThreadPoolExecutor(max_workers=args.workers) as pool:
-            futures = {name: pool.submit(save, name, fn) for name, fn in tasks.items()}
-        return {name: f.result() for name, f in futures.items()}
-
     print(f"Saving Studio data to {out}", file=sys.stderr)
     tasks = {
         "content_all": lambda: content.list_videos(studio, "all"),
@@ -299,17 +293,19 @@ def cmd_dump(args):
             tasks[f"typical_{period}"] = lambda p=card_period: insights.typical(studio, period=p)
             tasks[f"funnel_{period}"] = lambda p=card_period: insights.funnel(studio, period=p)
             tasks[f"retention_channel_{period}"] = lambda p=card_period: insights.channel_retention(studio, p, curves=True)
-    videos = run_all(tasks)["content_all"]
-
-    if args.retention and videos:
-        recent = [v["video_id"] for v in videos if v["type"] == "video_on_demand" and v["privacy"] == "public"][: args.retention]
-        per_video = {}
-        for vid in recent:
-            per_video[f"retention_{vid}"] = lambda vid=vid: insights.retention(studio, vid)
-            per_video[f"typical_{vid}"] = lambda vid=vid: insights.typical(studio, vid, series=True)
-            per_video[f"funnel_{vid}"] = lambda vid=vid: insights.funnel(studio, vid)
-            per_video[f"rank_{vid}"] = lambda vid=vid: insights.ranking(studio, vid)
-        run_all(per_video)
+    # Studio takes ~2s per query, so run them side by side. One pool for everything: the per-video
+    # queries need the video list, so they are queued the moment content_all is back, while the
+    # reports are still running, instead of after every report has finished.
+    with ThreadPoolExecutor(max_workers=args.workers) as pool:
+        futures = {name: pool.submit(save, name, fn) for name, fn in tasks.items()}
+        videos = futures["content_all"].result()
+        if args.retention and videos:
+            recent = [v["video_id"] for v in videos if v["type"] == "video_on_demand" and v["privacy"] == "public"][: args.retention]
+            for vid in recent:
+                pool.submit(save, f"retention_{vid}", lambda vid=vid: insights.retention(studio, vid))
+                pool.submit(save, f"typical_{vid}", lambda vid=vid: insights.typical(studio, vid, series=True))
+                pool.submit(save, f"funnel_{vid}", lambda vid=vid: insights.funnel(studio, vid))
+                pool.submit(save, f"rank_{vid}", lambda vid=vid: insights.ranking(studio, vid))
 
     (out / "_meta.json").write_text(json.dumps({
         "channel_id": studio.channel_id, "saved": datetime.now().isoformat(timespec="seconds"),

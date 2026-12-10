@@ -154,10 +154,40 @@ def summarize_transcript(
         raise ValueError(f"Unexpected response format from ask_openrouter: {type(result)}")
 
 
+# ── Cache ──────────────────────────────────────────────────────────────────────
+# ~/.cache/phantom/summaries/<video_id>.json = {"transcript": str, "title": str,
+#   "summaries": {model: {"summary": str, "takeaways": [str]}}}
+# A video's audio never changes, so its transcript (the slow, paid part) is kept for good and the
+# summary is kept per model.
+
+def summary_cache_path(video_id: str) -> Path:
+    return Path.home() / ".cache" / "phantom" / "summaries" / f"{video_id}.json"
+
+
+def load_summary_cache(video_id: str) -> Dict[str, Any]:
+    try:
+        data = json.loads(summary_cache_path(video_id).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_summary_cache(video_id: str, cache: Dict[str, Any]) -> None:
+    path = summary_cache_path(video_id)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(cache, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(path)
+    except OSError as e:   # the cache is only a speed-up
+        logger.warning("Couldn't write the summary cache for %s: %s", video_id, e)
+
+
 def summarize_video(
     video_input: str,
     model: str = DEFAULT_MODEL,
     title: Optional[str] = None,
+    fresh: bool = False,
 ) -> Tuple[VideoSummaryResponse, str]:
     """
     Full pipeline to summarize a YouTube video:
@@ -168,6 +198,9 @@ def summarize_video(
 
     Pass ``title`` if the caller already knows it; otherwise yt-dlp's is used.
 
+    Results are cached (see above): a repeat call skips the download, transcription and LLM call.
+    ``fresh=True`` ignores the cache and redoes everything.
+
     Returns:
         (VideoSummaryResponse, video_id)
     """
@@ -175,25 +208,40 @@ def summarize_video(
     video_url = f"https://www.youtube.com/watch?v={video_id}"
     logger.info("Starting summarization for YouTube video: %s (%s)", video_id, video_url)
 
-    with tempfile.TemporaryDirectory(prefix=f"phantom_yt_{video_id}_") as temp_dir:
-        temp_path = Path(temp_dir)
+    cache = {} if fresh else load_summary_cache(video_id)
+    hit = (cache.get("summaries") or {}).get(model)
+    if hit:
+        logger.info("Using the cached summary for %s (%s).", video_id, model)
+        return VideoSummaryResponse.model_validate(hit), video_id
 
-        # 1. Download audio
-        audio_file, info = download_youtube_audio(video_url, temp_path)
-        title = title or info.get("title", "")
+    transcript_text = cache.get("transcript") or ""
+    if transcript_text:
+        logger.info("Using the cached transcript for %s.", video_id)
+        title = title or cache.get("title", "")
+    else:
+        with tempfile.TemporaryDirectory(prefix=f"phantom_yt_{video_id}_") as temp_dir:
+            temp_path = Path(temp_dir)
 
-        # 2. Transcribe
-        srt_file = temp_path / f"{video_id}.srt"
-        run_transcription(audio_file, srt_file)
+            # 1. Download audio
+            audio_file, info = download_youtube_audio(video_url, temp_path)
+            title = title or info.get("title", "")
 
-        # 3. Parse transcript
-        transcript_text = parse_srt_to_text(srt_file)
+            # 2. Transcribe
+            srt_file = temp_path / f"{video_id}.srt"
+            run_transcription(audio_file, srt_file)
+
+            # 3. Parse transcript
+            transcript_text = parse_srt_to_text(srt_file)
         if not transcript_text:
             raise ValueError("Parsed transcript is empty.")
-        logger.info("Extracted %d characters of transcript text.", len(transcript_text))
+        cache = {**cache, "transcript": transcript_text, "title": title or ""}
+        save_summary_cache(video_id, cache)
+    logger.info("Extracted %d characters of transcript text.", len(transcript_text))
 
-        # 4. Summarize via OpenRouter
-        summary_result = summarize_transcript(transcript_text, video_title=title, model=model)
+    # 4. Summarize via OpenRouter
+    summary_result = summarize_transcript(transcript_text, video_title=title, model=model)
+    cache.setdefault("summaries", {})[model] = summary_result.model_dump()
+    save_summary_cache(video_id, cache)
 
     return summary_result, video_id
 
@@ -216,6 +264,11 @@ def main():
         action="store_true",
         help="Output raw JSON instead of human-readable formatting.",
     )
+    parser.add_argument(
+        "--fresh",
+        action="store_true",
+        help="Ignore the cached transcript and summary and redo everything.",
+    )
 
     args = parser.parse_args()
     configure_logging()
@@ -224,6 +277,7 @@ def main():
         summary_obj, v_id = summarize_video(
             video_input=args.video,
             model=args.model,
+            fresh=args.fresh,
         )
 
         if args.json:

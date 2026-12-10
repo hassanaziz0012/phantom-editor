@@ -27,6 +27,9 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import requests
+from requests.adapters import HTTPAdapter
+from http.cookiejar import DefaultCookiePolicy
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Optional
@@ -108,6 +111,9 @@ def _update_cookies(session: dict, headers) -> bool:
     Apply a response's Set-Cookie headers to ``session`` and save. Under the lock the cookies
     other processes saved meanwhile are adopted first, so their rotations aren't overwritten.
     """
+    # Nearly every response sets nothing new, so compare in memory first and skip the lock and the file read
+    if not _apply_set_cookies({"cookies": dict(session["cookies"])}, headers):
+        return False
     with _file_lock():
         on_disk = _load().get("cookies")
         if on_disk:
@@ -167,7 +173,9 @@ def _cookie_header(cookies: dict) -> str:
 def _apply_set_cookies(session: dict, headers) -> bool:
     """Write Google's rotated cookies back into the session. True if anything changed."""
     changed = False
-    for header in headers.get_all("Set-Cookie") or []:
+    # email.message headers (urllib) have get_all; urllib3's (requests) have getlist
+    get_all = getattr(headers, "get_all", None) or headers.getlist
+    for header in get_all("Set-Cookie") or []:
         name, _, rest = header.partition("=")
         value, _, attrs = rest.partition(";")
         expired = False
@@ -220,6 +228,12 @@ class Studio:
         self._lock = threading.Lock()   # call() is safe from several threads at once
         self._login_lock = threading.Lock()   # one re-login at a time; the rest reuse its session
         self._login_count = 0
+        # One connection pool for every request, so threads reuse TLS connections instead of
+        # handshaking each time. The Cookie header is built by hand, so the jar must stay empty.
+        self._http = requests.Session()
+        self._http.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))
+        adapter = HTTPAdapter(pool_connections=4, pool_maxsize=16)
+        self._http.mount("https://", adapter)
         self.session = _load()
         if not self.session.get("cookies"):
             if not auto_login:
@@ -278,25 +292,24 @@ class Studio:
     def _post(self, path: str, body: dict) -> dict:
         data = json.dumps({"context": self.context(), **body}).encode()
         for attempt in range(3):
-            req = urllib.request.Request(f"{STUDIO_ORIGIN}/youtubei/v1/{path}?alt=json", data, self._headers())
             try:
-                with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-                    payload = json.loads(r.read())
-                    with self._lock:
-                        _update_cookies(self.session, r.headers)
-                    return payload
-            except urllib.error.HTTPError as e:
-                text = e.read().decode("utf-8", "replace")
-                if e.code in (401, 403):
-                    raise StudioAuthError(f"Studio rejected the session (HTTP {e.code}).") from e
-                if e.code in RETRY_STATUSES and attempt < 2:
-                    time.sleep(2 * (attempt + 1))
-                    continue
-                try:
-                    message = json.loads(text)["error"]["message"]
-                except (ValueError, KeyError, TypeError):
-                    message = text[:300]
-                raise StudioError(f"{path}: HTTP {e.code}: {message}") from e
+                r = self._http.post(f"{STUDIO_ORIGIN}/youtubei/v1/{path}?alt=json", data=data, headers=self._headers(), timeout=TIMEOUT)
+                if r.status_code >= 400:
+                    text = r.text
+                    if r.status_code in (401, 403):
+                        raise StudioAuthError(f"Studio rejected the session (HTTP {r.status_code}).")
+                    if r.status_code in RETRY_STATUSES and attempt < 2:
+                        time.sleep(2 * (attempt + 1))
+                        continue
+                    try:
+                        message = json.loads(text)["error"]["message"]
+                    except (ValueError, KeyError, TypeError):
+                        message = text[:300]
+                    raise StudioError(f"{path}: HTTP {r.status_code}: {message}")
+                payload = r.json()
+                with self._lock:
+                    _update_cookies(self.session, r.raw.headers)
+                return payload
             except (OSError, http.client.HTTPException) as e:   # URLError, RemoteDisconnected, TimeoutError, ...
                 if attempt < 2:
                     time.sleep(2 * (attempt + 1))

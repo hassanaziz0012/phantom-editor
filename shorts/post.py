@@ -265,6 +265,67 @@ def link_related(studio, video_id: str, related_id: str, related_title: str | No
     return False
 
 
+def link_many(studio, items: list[tuple[str, str, str | None]], on_done=None) -> dict[str, bool]:
+    """Link several Shorts to their long videos with one Chrome. Returns {video_id: linked}.
+
+    items are (video_id, related_id, related_title). Studio may not take a link until the upload is
+    processed as a Short, so the ones that fail are retried in the same Chrome, waiting longer
+    each round. on_done(video_id, ok) is called as soon as a Short is settled (linked, or out of tries).
+    """
+    from youtube_api.studio.content import get_related_video
+    from youtube_api.studio.related import RelatedLinker
+    from youtube_api.studio.session import StudioError
+
+    pending = {vid: (related, title) for vid, related, title in items}
+    status: dict[str, bool] = {}
+    last: dict[str, str] = {}
+
+    def settle(vid: str, ok: bool) -> None:
+        pending.pop(vid, None)
+        status[vid] = ok
+        if on_done:
+            on_done(vid, ok)
+
+    def read_back(vid: str, related: str) -> bool:
+        try:
+            got = get_related_video(studio, vid)
+        except StudioError as e:
+            last[vid] = str(e)
+            return False
+        if got == related:
+            print(f"   🔗 {vid}: related video {related} (read back OK)")
+            return True
+        last[vid] = f"read back {got!r}"
+        return False
+
+    with RelatedLinker() as linker:
+        for attempt in range(1, LINK_TRIES + 1):
+            to_set = []
+            for vid, (related, title) in list(pending.items()):
+                if read_back(vid, related):   # already linked (an earlier run, or Studio kept it)
+                    settle(vid, True)
+                else:
+                    to_set.append((vid, related, title))
+            if to_set:
+                errors = linker.set_many(to_set)
+                for vid, related, _ in to_set:
+                    if errors.get(vid):
+                        last[vid] = str(errors[vid])
+                    elif read_back(vid, related):
+                        settle(vid, True)
+            if not pending:
+                break
+            if attempt < LINK_TRIES:
+                wait = min(LINK_WAIT * attempt, 45)
+                print(f"   … related video not set yet on {len(pending)} Short(s) "
+                      f"({next(iter(last.values()), '')[:150]}); retrying in {wait}s")
+                time.sleep(wait)
+        for vid in list(pending):
+            print(f"   ❌ related video NOT set on {vid}: {last.get(vid)}. Re-run to retry.")
+            settle(vid, False)
+    return status
+
+
 def long_video_problems(studio, long_ids: dict) -> tuple[dict[str, str], dict[Path, str]]:
     """({long video ID: title}, {project: problem}) from Studio. The picker skips private videos."""
     from youtube_api.studio.content import get_videos
@@ -463,11 +524,16 @@ def main() -> None:
     from youtube_api.upload_video import get_authenticated_service
 
     youtube = get_authenticated_service()
+    run_real(studio, youtube, service, sheet_id, headers, queue, resumed, unlinked, when, long_ids, long_titles)
 
-    def link(s: Short) -> bool:
-        related = long_ids[s.project]
-        return link_related(studio, s.youtube["video_id"], related, long_titles.get(related))
 
+def run_real(studio, youtube, service, sheet_id, headers, queue, resumed, unlinked, when, long_ids, long_titles) -> None:
+    """Upload and schedule every queued Short first, then link them all to their long videos in one go.
+
+    Phase 1 (uploads) stores each Short's video ID in meta.json with related_linked = false before anything
+    else, so a crash or Ctrl-C in either phase is picked up by the next run: a Short with a video ID is never
+    uploaded twice, and one without a confirmed link is linked again.
+    """
     def finish(s: Short, publish_at: str) -> None:
         vid = s.youtube["video_id"]
         write_row(service, sheet_id, headers, s, {
@@ -476,15 +542,11 @@ def main() -> None:
             "posted urls": short_url(vid),
             "long video url": f"https://youtu.be/{long_ids[s.project]}",
         })
-        if not s.youtube.get("related_linked"):
-            s.meta["youtube"]["related_linked"] = link(s)
-            s.save_meta()
 
     for s in resumed:
         print(f"\n↻ {s.clip_id}: already uploaded as {s.youtube['video_id']}; updating the sheet")
         finish(s, s.youtube.get("publish_at", ""))
 
-    failed = 0
     done: list[tuple[Short, datetime]] = []
     for s in queue:
         publish_at = next(when)
@@ -501,14 +563,22 @@ def main() -> None:
         s.meta["source_video_id"] = long_ids[s.project]
         s.save_meta()   # first, so a crash after the upload never leads to a second upload
         finish(s, s.youtube["publish_at"])
-        failed += not s.youtube["related_linked"]
         done.append((s, publish_at))
 
-    for s in unlinked:
-        print(f"\n🔗 {s.clip_id}: retrying the related video on {s.youtube['video_id']}")
-        s.meta["youtube"]["related_linked"] = link(s)
-        s.save_meta()
-        failed += not s.meta["youtube"]["related_linked"]
+    # Phase 2: every Short whose link isn't confirmed (just uploaded, resumed, or left over from an earlier run)
+    by_video = {s.youtube["video_id"]: s for s in [*resumed, *(d[0] for d in done), *unlinked]
+                if not s.youtube.get("related_linked")}
+    failed = 0
+    if by_video:
+        print(f"\n🔗 Linking {len(by_video)} Short(s) to their long videos...")
+
+        def saved(vid: str, ok: bool) -> None:
+            by_video[vid].meta["youtube"]["related_linked"] = ok
+            by_video[vid].save_meta()
+
+        items = [(vid, long_ids[s.project], long_titles.get(long_ids[s.project])) for vid, s in by_video.items()]
+        status = link_many(studio, items, on_done=saved)
+        failed = sum(not ok for ok in status.values())
 
     if done:
         print("\nSummary:")

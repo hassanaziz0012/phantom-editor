@@ -33,8 +33,8 @@ logger = logging.getLogger("phantom.metadata.embed_videos")
 DEFAULT_INPUT_PATH = REPO_ROOT / "metadata" / "recommendations" / "my_videos.json"
 DEFAULT_OUTPUT_PATH = REPO_ROOT / "metadata" / "recommendations" / "my_videos_embeddings.npy"
 MODEL_NAME = "gemini-embedding-2"
-DEFAULT_BATCH_SIZE = 50
-DEFAULT_DELAY_SECONDS = 30.0
+DEFAULT_BATCH_SIZE = 100  # batchEmbedContents maximum
+DEFAULT_DELAY_SECONDS = 0.0  # 429s are handled by the Retry-After backoff in fetch_embeddings_batch
 DEFAULT_MAX_RETRIES = 3
 DEFAULT_RETRY_DELAY_SECONDS = 30.0
 

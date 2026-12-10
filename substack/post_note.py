@@ -43,6 +43,7 @@ from playwright.async_api import Error as PlaywrightError, Page
 
 from browser.cdp import scraper_page
 from shared.posting import read_post_text, validate_media
+from substack import api
 
 # ==============================================================================
 # Configuration & Constants
@@ -148,22 +149,89 @@ async def post_substack_note(
         return await _publish_note(new_page, text, resolved_images, resolved_video)
 
 
+_FETCH_JS = """async ([method, path, body]) => {
+    const r = await fetch(path, {
+        method, credentials: 'include',
+        headers: body ? {'Content-Type': 'application/json'} : {},
+        body: body ? JSON.stringify(body) : undefined,
+    });
+    return [r.status, await r.text()];
+}"""
+
+
+def _page_call(page: Page) -> api.Call:
+    """An API caller that runs fetch() inside the logged-in substack.com page, so it carries the session cookies."""
+    async def call(method: str, path: str, body: Optional[dict]):
+        status, text = await page.evaluate(_FETCH_JS, [method, path, body])
+        return status, text
+    return call
+
+
+async def _publish_note_api(page: Page, text: str, resolved_images: List[Path]) -> Optional[str]:
+    """
+    Posts the note through Substack's JSON API (see substack/api.py) instead of clicking through the page.
+    Raises api.ApiRejected if Substack refused before anything was posted (the caller can use the page instead).
+    """
+    print(f"Navigating to {SUBSTACK_URL}...")
+    await page.goto(SUBSTACK_URL, wait_until="domcontentloaded")
+    print("Posting the note through Substack's API...")
+    response = await api.create_note(_page_call(page), text, resolved_images)
+    print("Substack confirmed the note was sent.")
+
+    note_url = None
+    try:
+        handle = response.get("handle") or await _own_handle(page)
+        comment_id = api.note_id(response)
+        if handle and comment_id:
+            note_url = api.note_url(handle, comment_id)
+        elif handle:   # the response didn't say which note it created: find it on the profile
+            note_url = await _find_new_note_url(page, handle, None, text)
+    except Exception as e:
+        print(f"Warning: could not work out the note link: {e}", file=sys.stderr)
+
+    if note_url:
+        print("\n=======================================================")
+        print("Note published successfully!")
+        print(f"Direct Note URL: {note_url}")
+        print("=======================================================\n")
+    else:
+        print("\nNote published, but its link could not be verified automatically.", file=sys.stderr)
+    return note_url
+
+
 async def _publish_note(page: Page, text: str, resolved_images: List[Path], resolved_video: Optional[Path]) -> Optional[str]:
+    # API first: it doesn't depend on Substack's page layout. Videos still go through the composer.
+    if resolved_video is None and os.environ.get("SUBSTACK_DOM_ONLY") != "1":
+        try:
+            return await _publish_note_api(page, text, resolved_images)
+        except api.ApiRejected as e:
+            print(f"Warning: Substack's API refused the note ({e}); using the page instead.", file=sys.stderr)
+        except api.ApiUncertain as e:
+            raise RuntimeError(f"{e}. The note may have been posted: check your Substack profile before retrying.") from e
+    return await _publish_note_dom(page, text, resolved_images, resolved_video)
+
+
+async def _publish_note_dom(page: Page, text: str, resolved_images: List[Path], resolved_video: Optional[Path]) -> Optional[str]:
     print(f"Navigating to {SUBSTACK_URL}...")
     await page.goto(SUBSTACK_URL, wait_until="domcontentloaded")
 
-    # What's on the profile now, so the new note can be told apart from older ones afterwards
-    before: Optional[set] = None
-    handle = None
-    try:
-        handle = await _own_handle(page)
-        if handle:
-            notes = await _own_notes(page, handle, wait_for_note=True)
-            before = {n["href"] for n in notes} if notes is not None else None
-            await page.goto(SUBSTACK_URL, wait_until="domcontentloaded")
-    except Exception as e:
-        print(f"Warning: could not read your existing notes ({e}); the new note's link may not be verifiable.", file=sys.stderr)
+    # The new note's ID comes from the response to the click on Post, so the profile needs no visit before or after.
+    # If that response isn't seen, the note is found on the profile by its text instead.
+    created: dict = {}
 
+    def on_response(response):
+        if response.request.method == "POST" and response.url.split("?")[0].endswith("/api/v1/comment/feed"):
+            created["response"] = response
+
+    page.on("response", on_response)
+    try:
+        return await _compose_and_post(page, text, resolved_images, resolved_video, created)
+    finally:
+        page.remove_listener("response", on_response)
+
+
+async def _compose_and_post(page: Page, text: str, resolved_images: List[Path], resolved_video: Optional[Path],
+                            created: dict) -> Optional[str]:
     # ----------------------------------------------------------------------
     # Step 1: Open Composer Modal
     # ----------------------------------------------------------------------
@@ -271,13 +339,22 @@ async def _publish_note(page: Page, text: str, resolved_images: List[Path], reso
     print("Substack confirmed the note was sent.")
 
     # ----------------------------------------------------------------------
-    # Step 6: Find the link to our own new note (never someone else's)
+    # Step 6: Link to our own new note (never someone else's)
     # ----------------------------------------------------------------------
-    print("Looking up the note on your own profile...")
     note_url = None
     try:
-        if handle:
-            note_url = await _find_new_note_url(page, handle, before, text)
+        handle = await _own_handle(page)
+        comment_id = None
+        if "response" in created:
+            try:
+                comment_id = api.note_id(await created["response"].json())
+            except Exception:
+                comment_id = None
+        if handle and comment_id:
+            note_url = api.note_url(handle, comment_id)
+        elif handle:
+            print("Looking up the note on your own profile...")
+            note_url = await _find_new_note_url(page, handle, None, text)
     except Exception as e:
         print(f"Warning: could not look up the note link: {e}", file=sys.stderr)
 

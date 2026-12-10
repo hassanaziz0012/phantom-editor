@@ -46,10 +46,12 @@ def get_or_create_summary(
     video_id: str,
     model: Optional[str] = None,
     title: Optional[str] = None,
+    fresh: bool = False,
 ) -> Tuple[str, List[str]]:
     """
     Executes ideas/summarize_video.py to download, transcribe, and summarize
-    the video via OpenRouter and Groq Whisper.
+    the video via OpenRouter and Groq Whisper. A video summarized before comes from
+    ~/.cache/phantom/summaries unless ``fresh`` is set.
 
     Returns:
         (summary_text, takeaways_list)
@@ -58,7 +60,7 @@ def get_or_create_summary(
 
     summary_model = model or DEFAULT_MODEL
     logger.info("Summarizing video %s via OpenRouter (%s)...", video_id, summary_model)
-    summary_obj, _ = summarize_video(video_id, model=summary_model, title=title)
+    summary_obj, _ = summarize_video(video_id, model=summary_model, title=title, fresh=fresh)
 
     return summary_obj.summary, summary_obj.takeaways
 
@@ -194,6 +196,11 @@ def main():
         help="Browser profile name for browserllm (e.g. cdp, p9222, p9223).",
     )
     parser.add_argument(
+        "--fresh",
+        action="store_true",
+        help="Ignore the cached transcript and summary of this video and redo them.",
+    )
+    parser.add_argument(
         "--sheet-id",
         type=str,
         default=None,
@@ -258,6 +265,7 @@ def main():
                 video_id=video_id,
                 model=args.model,
                 title=title,
+                fresh=args.fresh,
             )
         except Exception as e:
             fail(f"Summarization failed: {e}")
