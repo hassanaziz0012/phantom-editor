@@ -33,7 +33,7 @@ ul { padding-left:20px } li { margin:4px 0 } code { font-size:12.5px }
 <div class="kpis">
  <div class="kpi"><b>13m51s → 6m59s</b><span>27-min recording through the pipeline (fake Groq/LLM)</span></div>
  <div class="kpi"><b>2166 → 1063 CPU-s</b><span>same run, CPU time</span></div>
- <div class="kpi"><b>909 → 670 s</b><span>B-roll full-film assemble (1663 → 1044 CPU-s)</span></div>
+ <div class="kpi"><b>909 → 436 s</b><span>B-roll full-film assemble (1663 → 813 CPU-s)</span></div>
  <div class="kpi"><b>465 → 118 s</b><span>B-roll re-render with nothing changed (window cache)</span></div>
  <div class="kpi"><b>57 → 34 s</b><span>one Short, final compose and encode</span></div>
 </div>
@@ -94,7 +94,7 @@ trim-silences: 49/49, identical before/after.</li>
 <tr><td class="id">B6<span class="b ok">done</span></td><td>QC decodes on the CPU</td><td>full-film QC 172 s, 256 CPU-s</td><td>141 s, 117 CPU-s</td><td class="num">-18%</td><td class="ev">iGPU decode is bit-exact here (framemd5 equal at QC scale and at full size). Both kits give the same verdict and counts on the same file.</td></tr>
 <tr><td class="id">B7<span class="b warn">trade-off</span></td><td>No per-window render cache</td><td>every re-render redraws all windows</td><td>unchanged re-render: 465 s → 118 s</td><td class="num">-75% warm</td><td class="ev">Cold (nothing cached) costs one HyperFrames start-up per window: 465 s vs 414 s single render on 4 windows, so expect about +5 min on a first full render. WIN_CACHE=0 gives the old behaviour. Cached and fresh packed renders byte-identical.</td></tr>
 <tr><td class="id">B8<span class="b ok">done</span></td><td>A Short&#x27;s B-roll render draws face-only beats</td><td>36.5 s</td><td>28.1 s</td><td class="num">-23%</td><td class="ev">Windows SSIM 0.99987 vs the old render; composed Short 708 frames, as before.</td></tr>
-<tr><td class="id">B9<span class="b warn">partly</span></td><td>Assemble decodes face.mp4 under covered B-roll</td><td>98 s (CPU decode)</td><td>109 s (iGPU decode)</td><td class="num">+11% (rejected)</td><td class="ev">The easy fix (iGPU decode) was measured slower and costs VMAF (NV12 hand-off), so it is not shipped. The fuller fix (join face and B-roll pieces instead of overlaying) is not done: see follow-ups.</td></tr>
+<tr><td class="id">B9<span class="b ok">done</span></td><td>Assemble decodes face.mp4 under covered B-roll</td><td>597 s / 1224 CPU-s (full film)</td><td>436 s / 813 CPU-s</td><td class="num">-27% wall, -34% CPU</td><td class="ev">The base is now a concat of face trims (the gaps) and packed B-roll trims (the windows) instead of every window overlaid on a full face decode, so the face under the B-roll is never decoded. 90 s span: 102 s to 63 s. The filter output before encoding is byte-identical to master for all 27849 frames and the audio (md5 of every raw frame). The encoded files differ only by iGPU encoder noise (two master runs differ the same way; worst frame PSNR 54 dB). VMAF vs master is 97.9, the same score bit-identical frames get here, so the guide's 99 bar can't be reached even by an identical file. The easy fix (iGPU decode) was measured slower (109 s vs 98 s on the span) and is not used.</td></tr>
 <tr><td class="id">B10<span class="b ok">done</span></td><td>Screenshots: fixed waits, one page at a time</td><td>77.0 s</td><td>31.6 s</td><td class="num">-59%</td><td class="ev">SSIM 0.998–1.000 on all 9 PNGs, box JSONs identical.</td></tr>
 <tr><td class="id">B11<span class="b ok">done</span></td><td>Layout check re-probes every scene</td><td>49.1 s</td><td>2.4 s (unchanged rerun)</td><td class="num">-95%</td><td class="ev">Byte-identical findings; an edited scene is re-probed alone.</td></tr>
 <tr><td class="id">B12<span class="b ok">done</span></td><td>Face detection and jump search redone on recompose</td><td>101.4 s</td><td>48.6 s</td><td class="num">-52%</td><td class="ev">short.mp4 md5 identical; 14 of 18 ffmpeg calls gone on a recompose.</td></tr>
@@ -141,9 +141,6 @@ turns it off.</li>
 <h2>Not done</h2>
 <ul>
 <li><b>V11</b>: skipped by your choice.</li>
-<li><b>B9, fuller fix</b>: build the assemble from face pieces and B-roll pieces instead of overlaying every window on
-a full face decode. With the encode on the iGPU, that overlay graph is now what sets assemble's pace, so this is the
-biggest B-roll win left. It rewrites frame-exact timing code, so it needs the same A/V checks as above.</li>
 <li>Pre-existing: the real project's <code>broll/scripts/node</code> link still points at the old kit location
 (<code>.claude/skills/excalidraw-broll/kit/node</code>); setup.sh recreates it the next time it runs.</li>
 </ul>

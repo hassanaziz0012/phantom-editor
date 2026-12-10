@@ -2,8 +2,8 @@
 """Rebuild the film from the packed B-roll render (render.sh step 'assemble'). Run from the broll/ folder:
     python3 scripts/plumbing/assemble.py renders/packed.mp4 renders/broll.mp4
 Reads research/render-plan.json (written by build.py). One ffmpeg pass:
-  * base = assets/video/face.mp4 (the face-only film); every packed B-roll window is laid back over it at its
-    original time (setpts remap + overlay enabled only inside the windows), so face gaps cost no browser time;
+  * base = a concat of face.mp4 trims (the gaps between B-roll windows) and packed.mp4 trims (the windows), in
+    film order, so face gaps cost no browser time and the hidden face under the B-roll is never decoded;
   * the face square = assets/video/pip.mp4 with a rounded mask, dark border and soft shadow (PNG decor made
     once with ffmpeg), popping in/out per B-roll run like the old in-browser version (back.out 1.6 / power3.in);
   * the soundtrack = voice + BGM (fade-in) + every SFX at its slot, mixed here instead of in the browser,
@@ -11,7 +11,9 @@ Reads research/render-plan.json (written by build.py). One ffmpeg pass:
 ffmpeg writes progress to research/assemble-progress.txt (progress.py reads it).
 """
 import json
+import math
 import os
+import re
 import subprocess
 import sys
 import time
@@ -117,28 +119,63 @@ def audio_graph(ev, first_input):
     return args, lines, '[aout]'
 
 
+def face_tb():
+    """face.mp4's video time base (e.g. 1/15360), so the rebuilt base carries the timestamps a decode of it had."""
+    r = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=time_base',
+                        '-of', 'csv=p=0', FACE], capture_output=True, text=True)
+    tb = r.stdout.strip()
+    return tb if r.returncode == 0 and re.fullmatch(r'\d+/\d+', tb) else '1/15360'
+
+
 def main(packed, out):
     t_start = time.time()
     plan = json.load(open(PLAN))
     fps, (s0, s1) = plan['fps'], plan['span']
     decor()
     # ---- video
-    wins = plan['windows']
-    remap = '0'
-    for a, z, o in wins:   # packed frame N -> film time (latest window tested first: it wraps the earlier ones)
-        remap = 'if(gte(N,%d),(N-%d)/%d+%.6f,%s)' % (round(o * fps), round(o * fps), fps, a, remap)
-    enable = '+'.join('between(t,%.4f,%.4f)' % (a - 0.5 / fps, z - 0.5 / fps) for a, z, _ in wins) or '0'
-    px, py, pw, ph = plan['pip_box']
-    ax, ay = px + pw, py + ph                  # the square's bottom-right corner stays put while it scales
-    v = ['[0:v]setpts=PTS-STARTPTS[face]',
-         "[1:v]setpts='(%s)/TB'[pk]" % remap,
-         "[face][pk]overlay=eof_action=pass:repeatlast=0:enable='%s'[base0]" % enable]
-    a_args, a_lines, a_out = audio_graph(plan['audio'], 2)
+    # The base is built frame-exactly: film frame n shows B-roll when a window a..z has a*fps <= n < z*fps (what
+    # the old overlay's between(t, a-0.5/fps, z-0.5/fps) picked), and that window's packed frame O + n - a*fps.
+    # Only the span's frames (plus one: the final trim cuts it) are built. The concat is stamped n/fps in face.mp4's
+    # time base, so every later filter sees the same timestamps as when the base was a full face.mp4 decode.
+    # Old way (one overlay of every window on a full face decode): 670 s / 1044 CPU-s for a 928 s film.
+    f0, f1 = math.ceil(s0 * fps - 1e-6), math.ceil(s1 * fps - 1e-6) + 1
+    segs, cur_f = [], f0              # ('face'|'pk', first frame, frame count); pk first frame is in packed.mp4
+    for a, z, o in plan['windows']:
+        fa, fz = max(round(a * fps), f0), min(round(z * fps), f1)
+        if fz <= fa:
+            continue
+        if fa > cur_f:
+            segs.append(('face', cur_f, fa - cur_f))
+        segs.append(('pk', round(o * fps) + fa - round(a * fps), fz - fa))
+        cur_f = fz
+    if f1 > cur_f:
+        segs.append(('face', cur_f, f1 - cur_f))
+    a_args, a_lines, a_out = audio_graph(plan['audio'], 1)
+    k = 1 + len(a_args) // 2
+    n_pk = sum(1 for g in segs if g[0] == 'pk')
+    v, base_args, labels = [], [], []
+    if n_pk:   # one packed decode, split per window: the windows are consumed in packed order, so nothing queues
+        v.append('[0:v]split=%d%s' % (n_pk, ''.join('[pks%d]' % j for j in range(n_pk))) if n_pk > 1
+                 else '[0:v]null[pks0]')
+    j = 0
+    for i, (kind, first, n) in enumerate(segs):
+        if kind == 'pk':
+            v.append('[pks%d]trim=start_frame=%d:end_frame=%d,setpts=PTS-STARTPTS[g%d]' % (j, first, first + n, i))
+            j += 1
+        else:   # seek a quarter frame early (an accurate seek to the exact time can drop the first frame)
+            base_args += ['-ss', '%.4f' % max((first - 0.25) / fps, 0), '-t', '%.4f' % ((n + 1) / fps), '-i', FACE]
+            v.append('[%d:v]trim=end_frame=%d,setpts=PTS-STARTPTS[g%d]' % (k, n, i))
+            k += 1
+        labels.append('[g%d]' % i)
+    v.append("%sconcat=n=%d:v=1:a=0,settb=%s,setpts='(N+%d)/(%d*TB)'[base0]"
+             % (''.join(labels), len(labels), face_tb(), f0, fps))
     # Face square: every run gets its OWN short inputs (pip.mp4 seeked to the run, decor + mask looped for its
     # length). One [pd]split=N + trims made ffmpeg queue raw RGBA frames for every not-yet-reached run: ~10 GB
     # by minute 5 of an 11 min film, and the laptop froze twice (Chinese-models video, Nov 2026).
     runs = [r for r in plan['pip_runs'] if r[1] > s0 and r[0] < s1]
-    pip_args, k = [], 2 + len(a_args) // 2
+    px, py, pw, ph = plan['pip_box']
+    ax, ay = px + pw, py + ph                  # the square's bottom-right corner stays put while it scales
+    pip_args = []
     cur = 'base0'
     for i, (a, z) in enumerate(runs):
         dur = z - a
@@ -162,18 +199,18 @@ def main(packed, out):
     # The frames go to the iGPU only as the last filter, after the trim has fixed every timestamp.
     upload = ',' + hwenc.VAAPI_UPLOAD if use_vaapi else ''
     v.append('[%s]trim=start=%.3f:end=%.3f,setpts=PTS-STARTPTS%s[vout]' % (cur, s0, s1, upload))
-    # ---- audio (inputs 2.. ; built above, before the face-square inputs)
+    # ---- audio (inputs 1.. ; built above, before the face-gap and face-square inputs)
     a_lines.append('%satrim=start=%.3f:end=%.3f,asetpts=PTS-STARTPTS[afin]' % (a_out, s0, s1))
     graph = ';\n'.join(v + a_lines)
     os.makedirs('renders', exist_ok=True)
     with open('renders/assemble-graph.txt', 'w') as f:
         f.write(graph)
     # Decoding stays on the CPU: an iGPU decode with the frames downloaded measured slower here (90 s span:
-    # 109 s vs 98 s), because the overlay graph, not the decode, sets the pace.
+    # 109 s vs 98 s) and cost VMAF (the NV12 frames take another conversion path into the overlays).
     venc = (hwenc.vaapi_input_args() if use_vaapi else [])
     vargs = THREADS + (hwenc.encode_args(VAAPI_QP) if use_vaapi else X264)
     cmd = ['ffmpeg', '-v', 'error', '-y', '-nostdin', '-progress', 'research/assemble-progress.txt'] + venc + [
-           '-i', FACE, '-i', packed] + a_args + pip_args + [
+           '-i', packed] + a_args + base_args + pip_args + [
            '-/filter_complex', 'renders/assemble-graph.txt', '-map', '[vout]', '-map', '[afin]', '-r', str(fps)] + vargs + [
            '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-t', '%.3f' % (s1 - s0), out]
     run(cmd)
