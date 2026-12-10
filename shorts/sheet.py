@@ -216,9 +216,26 @@ def _status(current: str, rendered: bool) -> str:
 
 # ---------------------------------------------------------------- sync
 
-def sync_project(project: Path, plan: dict | None = None, service=None, spreadsheet_id: str | None = None,
-                 dry_run: bool = False) -> dict:
-    """Upserts the project's clips into the tab by Project + Clip ID. Returns counts of what changed."""
+def read_sheet_state(service, sheet_id: str, dry_run: bool = False) -> tuple[list[str], list[tuple[int, dict]]]:
+    """(headers, existing rows) of the tab. Read once and shared by every project of a sync."""
+    if not dry_run:
+        headers = ensure_headers(service, sheet_id)
+        return headers, read_rows(service, sheet_id, headers)
+    if _tab_id(service, sheet_id) is None:
+        return list(HEADERS), []
+    # a dry run adds no headers: use row 1 plus the missing ones
+    headers = _read_headers(service, sheet_id)
+    existing = read_rows(service, sheet_id, headers)
+    headers += [h for h in HEADERS if _key(h) not in {_key(x) for x in headers}]
+    return headers, existing
+
+
+def plan_sync(project: Path, plan: dict | None, headers: list[str], existing: list[tuple[int, dict]],
+              dry_run: bool = False) -> dict:
+    """What syncing the project would change, without writing to the sheet.
+
+    Returns the counts plus "cells" ([(row, col, value)] edits) and "new_rows" (rows to add, in header order).
+    """
     project = Path(project).expanduser().resolve()
     if plan is None:
         plan = plans.load_plan(project)
@@ -227,21 +244,8 @@ def sync_project(project: Path, plan: dict | None = None, service=None, spreadsh
     if plans.assign_ids(plan, project, write_meta=not dry_run) and not dry_run:
         plans.save_plan(project, plan)
 
-    sheet_id = get_spreadsheet_id(spreadsheet_id)
-    service = service or get_sheets_service()
-    if not dry_run:
-        headers = ensure_headers(service, sheet_id)
-        existing = read_rows(service, sheet_id, headers)
-    elif _tab_id(service, sheet_id) is None:
-        headers, existing = list(HEADERS), []
-    else:   # a dry run adds no headers: use row 1 plus the missing ones
-        headers = _read_headers(service, sheet_id)
-        existing = read_rows(service, sheet_id, headers)
-        headers += [h for h in HEADERS if _key(h) not in {_key(x) for x in headers}]
     col = {_key(h): i for i, h in enumerate(headers)}
-
     mine = {r["clip id"]: (n, r) for n, r in existing if r.get("project") == project.name}
-    last_row = max((n for n, _ in existing), default=1)
     cells: list[tuple[int, int, object]] = []   # (row, col, value)
     new_rows: list[list] = []
     summary = {"added": 0, "updated": 0, "replaced": 0, "unchanged": 0}
@@ -270,10 +274,17 @@ def sync_project(project: Path, plan: dict | None = None, service=None, spreadsh
             cells += [(n, col["rank"], ""), (n, col["verdict"], REPLACED)]
             summary["replaced"] += 1
 
+    summary["_cells"] = cells
+    summary["new_rows"] = new_rows
     if dry_run:
         summary["cells"] = [(f"{column_letter(c)}{r}", v) for r, c, v in cells]
-        summary["new_rows"] = new_rows
-        return summary
+    return summary
+
+
+def write_sync(service, sheet_id: str, headers: list[str], existing: list[tuple[int, dict]],
+               cells: list[tuple[int, int, object]], new_rows: list[list]) -> None:
+    """Writes the edits of one or more projects: one values.batchUpdate for the cells, one update for the new rows."""
+    last_row = max((n for n, _ in existing), default=1)
     if cells:
         service.spreadsheets().values().batchUpdate(spreadsheetId=sheet_id, body={
             "valueInputOption": "RAW",
@@ -285,6 +296,43 @@ def sync_project(project: Path, plan: dict | None = None, service=None, spreadsh
             range=f"'{SHEET_NAME}'!A{last_row + 1}:{column_letter(len(headers) - 1)}{last_row + len(new_rows)}",
             valueInputOption="RAW", body={"values": new_rows},
         ).execute()
+
+
+def sync_projects(projects: list[Path], service=None, spreadsheet_id: str | None = None,
+                  dry_run: bool = False, plans_by_project: dict | None = None) -> list[tuple[Path, dict]]:
+    """Syncs several projects with one read of the sheet and one write. Returns [(project, summary)].
+
+    A project that fails to plan (no plan.json, say) doesn't stop the ones before it from being written;
+    its error is raised after they are.
+    """
+    sheet_id = get_spreadsheet_id(spreadsheet_id)
+    service = service or get_sheets_service()
+    headers, existing = read_sheet_state(service, sheet_id, dry_run)
+    results: list[tuple[Path, dict]] = []
+    cells: list = []
+    new_rows: list = []
+    error = None
+    for project in projects:
+        try:
+            summary = plan_sync(project, (plans_by_project or {}).get(project), headers, existing, dry_run)
+        except Exception as e:
+            error = e
+            break
+        cells += summary.pop("_cells")
+        new_rows += summary["new_rows"]
+        results.append((Path(project).expanduser().resolve(), summary))
+    if not dry_run:
+        write_sync(service, sheet_id, headers, existing, cells, new_rows)
+    if error:
+        raise error
+    return results
+
+
+def sync_project(project: Path, plan: dict | None = None, service=None, spreadsheet_id: str | None = None,
+                 dry_run: bool = False) -> dict:
+    """Upserts the project's clips into the tab by Project + Clip ID. Returns counts of what changed."""
+    project = Path(project).expanduser().resolve()
+    [(_, summary)] = sync_projects([project], service, spreadsheet_id, dry_run, {project: plan} if plan else None)
     return summary
 
 
@@ -338,9 +386,7 @@ def main() -> None:
     )
     if not projects:
         sys.exit("No project with a shorts/plan.json found.")
-    service = get_sheets_service()
-    for project in projects:
-        s = sync_project(project, service=service, spreadsheet_id=args.sheet_id, dry_run=args.dry_run)
+    for project, s in sync_projects(projects, spreadsheet_id=args.sheet_id, dry_run=args.dry_run):
         print_summary(project, s, args.dry_run)
 
 
