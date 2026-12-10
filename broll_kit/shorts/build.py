@@ -84,9 +84,6 @@ for i, (t, fn, kw) in enumerate(board):
 scenes.register()
 core.build(only=set(sys.argv[1:]) or None)
 
-# render.html: the whole Short, scenes only, no audio. Face beats stay blank; make.py never uses them.
-core.write_packed('render.html', [[0.0, round(TOTAL, 3), 0.0]], '', TOTAL)
-
 # beats for make.py, in Short time: [start, end, 'face' | 'stacked' | 'broll'] (make.py's name for full-screen)
 beats = []
 for i, (t, fn, kw) in enumerate(board):
@@ -96,7 +93,34 @@ for i, (t, fn, kw) in enumerate(board):
         beats[-1][1] = round(t1, 3)
     else:
         beats.append([round(t, 3), round(t1, 3), kind])
-json.dump(dict(fps=FPS, total=round(TOTAL, 3), segments=SHORT['segments'], beats=beats, audio=core.audio_events()),
+
+# render.html: only the stacked / full-screen beats, scenes only, no audio. Face beats are never read by make.py,
+# so Chrome doesn't draw them. Each window is a run of such beats plus PAD_BLANK of blank paper either side (make.py
+# folds a face piece shorter than 0.5 s into its neighbour, which then shows that blank), on the frame grid, packed
+# back to back: window [a, z, o] = Short time a..z sits at o in renders/broll.mp4. Same sampling as a whole-Short
+# render: a frame's scene time is the same, only the file offset moves. make.py maps through plan['windows'].
+PAD_BLANK = 0.6
+packed, wins = [], []
+for a, z, k in beats:
+    if k == 'face':
+        continue
+    # window edges on a 3-frame (0.1 s) grid: HyperFrames starts a scene at a whole ms, and a shift of a multiple of
+    # 100 ms (= 3 frames) keeps that rounding identical to the whole-Short render, so a counter reads the same
+    w = [max(0.0, 3 * math.floor((a - PAD_BLANK) * FPS / 3 + 1e-6) / FPS),
+         min(TOTAL, 3 * math.ceil((z + PAD_BLANK) * FPS / 3 - 1e-6) / FPS)]
+    if wins and w[0] <= wins[-1][1] + 1e-6:
+        wins[-1][1] = max(wins[-1][1], w[1])
+    else:
+        wins.append(w)
+o_fr, exact = 0, []
+for a, z in wins:
+    exact.append([a, z, o_fr / FPS])   # unrounded: Chrome's scene placement uses these
+    packed.append([round(a, 4), round(z, 4), round(o_fr / FPS, 4)])
+    o_fr += round((z - a) * FPS)
+packed_total = o_fr / FPS
+core.write_packed('render.html', exact, '', max(packed_total, 1.0 / FPS))
+json.dump(dict(fps=FPS, total=round(TOTAL, 3), segments=SHORT['segments'], beats=beats, windows=packed,
+               packed_total=round(packed_total, 3), audio=core.audio_events()),
           open(os.path.join(ROOT, 'research/render-plan.json'), 'w'), indent=1)
 
 # layout.py rules per scene

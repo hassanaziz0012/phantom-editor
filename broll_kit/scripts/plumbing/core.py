@@ -258,7 +258,12 @@ def write_packed(rel, windows, underlay, total):
     for sid, t0, dur, label in HOSTS:
         for a, z, o in windows:
             if a - 1e-6 <= t0 and t0 + dur <= z + 1e-6:
-                hosts.append(_host(sid, o + t0 - a, dur, label))
+                # Shift by whole frames, on the frame numbers: a float sum like o + t0 - a can fall on the other side of
+                # a half-frame tie than t0 alone, moving a scene one frame against the same scene in another packing
+                # (a Short's per-window render, the long-form window cache) and so its animation too.
+                fps, n = CFG['fps'], round((o - a) * CFG['fps'])
+                ks, ke = round(t0 * fps) + n, round((t0 + dur) * fps) + n
+                hosts.append(_host(sid, ks / fps, (ke - ks) / fps, label))
                 break
         else:
             if any(t0 < z and t0 + dur > a for a, z, _ in windows):

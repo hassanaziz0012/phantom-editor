@@ -536,6 +536,9 @@ class ShortBroll:
     video: Path
     fx: Path | None
     beats: list[tuple[float, float, str]]  # (start, end, "face"|"stacked"|"broll"), short time
+    # (short a, short z, offset in video): video holds only these spans, back to back. None = the whole Short
+    # from 0 (a plan built before windows existed).
+    windows: list[tuple[float, float, float]] | None = None
 
 
 def load_short_broll(clip_dir: Path, segments: list[Segment]) -> ShortBroll | None:
@@ -561,7 +564,23 @@ def load_short_broll(clip_dir: Path, segments: list[Segment]) -> ShortBroll | No
         print("   ⚠️  shorts B-roll plan has an unknown beat kind: ignoring it")
         return None
     fx = clip_dir / "broll" / "renders" / "fx.m4a"
-    return ShortBroll(video, fx if fx.is_file() else None, beats)
+    try:
+        windows = [(float(a), float(z), float(o)) for a, z, o in plan["windows"]] if "windows" in plan else None
+    except (ValueError, TypeError):
+        print("   ⚠️  shorts B-roll plan has unreadable windows: ignoring it")
+        return None
+    return ShortBroll(video, fx if fx.is_file() else None, beats, windows)
+
+
+def broll_frame(short_broll: ShortBroll, k0: int) -> int:
+    """Frame of short_broll.video that shows Short frame k0 (windows: the video holds only the B-roll beats)."""
+    if short_broll.windows is None:
+        return k0
+    for ws, we, o in short_broll.windows:
+        k_a = round(ws * FPS)
+        if k_a <= k0 < round(we * FPS):
+            return round(o * FPS) + k0 - k_a
+    return k0
 
 
 def split_by_beats(seg: Segment, out_t: float, beats) -> list[tuple[float, float, str, float]]:
@@ -699,7 +718,7 @@ def _render_clip(project: Path, segments: list[Segment], scenes, out: Path, face
         def grid(short_a: float, dur: float) -> tuple[float, float]:
             """Seek into the per-Short B-roll (on the Short's own frame grid) so that the piece's output frame k
             is B-roll frame k. Seeking between frames lets fps pick the neighbour: a blank frame from the next beat."""
-            k0 = round(short_a * FPS)
+            k0 = broll_frame(short_broll, round(short_a * FPS)) if short_broll else round(short_a * FPS)
             return max((k0 - 0.5) / FPS, 0.0), dur + 1.0 / FPS
 
         px, py, pw, ph = PIP_BOX
