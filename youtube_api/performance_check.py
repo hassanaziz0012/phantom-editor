@@ -25,7 +25,10 @@ they're compared by perceptual hash rather than by bytes.
 """
 
 import io
+import json
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from datetime import UTC, datetime, timedelta
 from typing import Optional
 from zoneinfo import ZoneInfo
@@ -173,6 +176,33 @@ def _download_image(url: str) -> Image.Image:
         return Image.open(io.BytesIO(response.read()))
 
 
+def _hash_cache_path() -> Path:
+    return Path.home() / ".cache" / "phantom" / "thumbnail_hashes.json"
+
+
+def _local_thumbnail_hashes(paths, cache: dict) -> list[int]:
+    """Hashes of the local thumbnails, reusing `cache` entries keyed by (path, mtime_ns, size)."""
+    hashes = []
+    for path in paths:
+        try:
+            stat = Path(path).stat()
+            key = f"{path}|{stat.st_mtime_ns}|{stat.st_size}"
+            if key not in cache:
+                cache[key] = thumbnail_hash(Image.open(path))
+            hashes.append(cache[key])
+        except OSError:
+            pass
+    return hashes
+
+
+def _live_thumbnail_hash(url: str):
+    """The hash of the live thumbnail, or the OSError that stopped it (returned so a thread pool can carry it)."""
+    try:
+        return thumbnail_hash(_download_image(url))
+    except OSError as e:
+        return e
+
+
 def check_repackaged(projects: dict[str, dict]) -> dict[str, dict]:
     """
     Compare each video's live title and thumbnail with its project's originals. Takes
@@ -183,6 +213,27 @@ def check_repackaged(projects: dict[str, dict]) -> dict[str, dict]:
     """
     videos = {v.video_id: v for v in fetch_video_details(get_youtube_client(), list(projects))}
 
+    try:
+        cache = json.loads(_hash_cache_path().read_text())
+    except (OSError, ValueError):
+        cache = {}
+    cache_before = dict(cache)
+    local = {
+        video_id: _local_thumbnail_hashes(original["thumbnails"], cache)
+        for video_id, original in projects.items() if video_id in videos
+    }
+    if cache != cache_before:
+        try:
+            _hash_cache_path().parent.mkdir(parents=True, exist_ok=True)
+            _hash_cache_path().write_text(json.dumps(cache))
+        except OSError:
+            pass  # the cache is only a speed-up
+
+    # The live thumbnails are independent downloads, so fetch them side by side
+    to_fetch = [video_id for video_id, hashes in local.items() if hashes]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        live_hashes = dict(zip(to_fetch, pool.map(_live_thumbnail_hash, (videos[v].thumbnail_url for v in to_fetch))))
+
     results = {}
     for video_id, original in projects.items():
         video = videos.get(video_id)
@@ -192,17 +243,11 @@ def check_repackaged(projects: dict[str, dict]) -> dict[str, dict]:
 
         title_changed = video.title.strip() != (original["title"] or "").strip()
         thumbnail_changed = None
-        local_hashes = []
-        for path in original["thumbnails"]:
-            try:
-                local_hashes.append(thumbnail_hash(Image.open(path)))
-            except OSError:
-                pass
+        local_hashes = local[video_id]
         if local_hashes:
-            try:
-                live_hash = thumbnail_hash(_download_image(video.thumbnail_url))
-            except OSError as e:
-                results[video_id] = {"status": "error", "reason": f"Couldn't download the YouTube thumbnail: {e}"}
+            live_hash = live_hashes[video_id]
+            if isinstance(live_hash, OSError):
+                results[video_id] = {"status": "error", "reason": f"Couldn't download the YouTube thumbnail: {live_hash}"}
                 continue
             # Any of the project's thumbnails may be the one that was uploaded
             thumbnail_changed = all(bin(live_hash ^ h).count("1") > THUMBNAIL_MATCH_BITS for h in local_hashes)
