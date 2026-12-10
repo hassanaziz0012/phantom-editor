@@ -69,7 +69,10 @@ for (ta, fa, _), (tb, fb, _) in zip(board, board[1:]):
 
 
 def hook_end():
-    """End of the hook in Short time: the moved hook segment, else the first sentence."""
+    """End of the hook in Short time: make.py's hook_end (its last word, even for a multi-sentence hook that opens
+    the body); for an older meta.json, the moved hook segment, else the first sentence."""
+    if SHORT.get('hook_end') is not None:
+        return SHORT['hook_end']
     if SHORT.get('hook') and len(SHORT['segments']) > 1:
         a, z = SHORT['segments'][0]
         return z - a

@@ -40,12 +40,14 @@ from __future__ import annotations
 import argparse
 import itertools
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from PIL import Image
@@ -443,6 +445,29 @@ def _gap(before: Word, after: Word, loud: Loudness | None) -> tuple[float, float
     return (before.end, max(before.end, after.start))
 
 
+RENDER_EPOCH, CAPTIONS_FILE = qc.RENDER_EPOCH, qc.CAPTIONS_FILE
+
+
+def render_stamp(video: Path) -> dict:
+    """What meta.json records about the render: the epoch, when, and the file it made (to spot a replaced file)."""
+    st = video.stat()
+    return {"epoch": RENDER_EPOCH, "at": datetime.now().isoformat(timespec="seconds"),
+            "size": st.st_size, "mtime_ns": st.st_mtime_ns}
+
+
+def hook_end(segments: list[Segment], sentences: list[Sentence], hook: tuple[int, int] | None) -> float | None:
+    """Short time at which the hook's last word ends (segments play back to back, the hook's first)."""
+    if not hook or not segments:
+        return None
+    last = sentences[hook[1]].words[-1]
+    t = 0.0
+    for seg in segments:
+        if any(w is last for w in seg.words):
+            return round(t + min(last.end, seg.end) - seg.start, 3)
+        t += seg.duration
+    return None
+
+
 def build_segments(clip: dict, sentences: list[Sentence], all_words: list[Word],
                    loud: Loudness | None = None) -> list[Segment]:
     """Turns a clip's hook/body sentence ranges into cut segments, hook first.
@@ -803,6 +828,7 @@ def _render_clip(project: Path, segments: list[Segment], scenes, out: Path, face
         # On the frame grid, rounded down: the old line is gone by the new take's first frame.
         cuts = [int(c * FPS + 1e-6) / FPS for c in itertools.accumulate(s.duration for s in segments)][:-1]
         build_ass(words, pieces, tmpd / "c.ass", caption_style, cuts=cuts)
+        part = out.with_name(f"{out.stem}.part{out.suffix}")
 
         filters.append(f"{''.join(vlabels)}concat=n={len(vlabels)}:v=1:a=0[vc]")
         if short_broll and short_broll.fx:
@@ -829,9 +855,12 @@ def _render_clip(project: Path, segments: list[Segment], scenes, out: Path, face
             "-map", "[vout]", "-map", "[aout]",
             *video_args,
             "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
-            str(out.resolve()),
+            str(part.resolve()),
         ]
         subprocess.run(cmd, check=True, cwd=tmpd)
+        # Kept beside short.mp4: the QC checks read the cue times (no caption over a cut, render-issues B7).
+        shutil.copyfile(tmpd / "c.ass", out.parent / CAPTIONS_FILE)
+    os.replace(part, out)   # never a half-written short.mp4 under the real name
     return layout
 
 
@@ -968,6 +997,8 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
             # where a word's transcript times reach past the cut (broll_kit/shorts/setup.py reads this).
             "word_starts": [[round(s.words[0].start, 3), round(s.words[-1].start, 3)] for s in segments],
             "transcript": " ".join(w.text for s in segments for w in s.words),
+            # Short time where the hook's last word ends (the hook must show the face up to here).
+            "hook_end": hook_end(segments, sentences, hook),
             "layout": layout,
             "broll_source": "short" if short_broll else "long",
             "caption_style": args.captions,
@@ -979,10 +1010,11 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
             old = clip_dir / "meta.json"
             try:   # keep what an earlier full run measured (the layout and QC of the short.mp4 still there)
                 prev = json.loads(old.read_text())
-                if "layout" in prev:
-                    meta["layout"] = prev["layout"]
-                if "qc" in prev:
-                    meta["qc"] = prev["qc"]
+                # ...but only while the cut is the same: a new cut makes them describe a different video.
+                if prev.get("segments") == meta["segments"]:
+                    for key in ("layout", "qc", "render"):
+                        if key in prev:
+                            meta[key] = prev[key]
             except (OSError, ValueError):
                 pass
             if meta["layout"] is None:
@@ -992,6 +1024,7 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
             plans.save_plan(project, plan)
             print(f"✂️  {clip['id']}  {clip_dir}  ({length:.0f}s, cuts only: meta.json written, no short.mp4)", flush=True)
             continue
+        meta["render"] = render_stamp(clip_dir / "short.mp4")
         # Independent check of the rendered file: a face shot a few frames long (shorts/qc.py).
         flashes = qc.find_flashes(clip_dir / "short.mp4", qc.layout_times(meta))
         meta["qc"] = {"flashes": flashes}

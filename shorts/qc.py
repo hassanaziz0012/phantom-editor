@@ -19,10 +19,16 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
 from shared.hwenc import run_ffmpeg_hw
 import sys
 from pathlib import Path
+
+# Bumped whenever a fix changes what a render looks or sounds like. A short.mp4 rendered at an older epoch is
+# stale: QC fails it (render-issues B12, a Short uploaded from before a render fix). History:
+#   1  2026-12-06 (86d653a): pieces on one frame grid (A/V drift), cuts aligned to jump cuts, captions end at cuts
+#   2  2026-12-10: voice at unity on both channels under the B-roll SFX, true-peak limiter without make-up gain
+RENDER_EPOCH = 2
+CAPTIONS_FILE = "captions.ass"   # the burnt-in captions, kept beside short.mp4
 
 FPS = 30
 MIN_SHOT = 5          # face shots shorter than this many frames are flashes (5 frames = 0.17 s)

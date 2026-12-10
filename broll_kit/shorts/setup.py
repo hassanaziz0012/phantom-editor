@@ -212,7 +212,7 @@ def setup(project, clip_dir):
     words, total = retime(load_words(project, parent), segments, meta.get('word_starts'))
     with open(os.path.join(B, 'research/words.txt'), 'w') as f:
         f.write(''.join('%.3f %.3f %s\n' % w for w in words))
-    json.dump(dict(title=meta.get('title'), hook=meta.get('hook'), segments=segments, total=total,
+    json.dump(dict(title=meta.get('title'), hook=meta.get('hook'), hook_end=meta.get('hook_end'), segments=segments, total=total,
                    clip_dir=clip_dir, project=project), open(os.path.join(B, 'research/short.json'), 'w'), indent=1)
 
     # fonts, SFX, the long-form build's real assets (hard links: no copies, no re-fetching)
