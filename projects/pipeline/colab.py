@@ -1,26 +1,27 @@
-"""Run the Step 4 encode on a free Google Colab T4 (NVENC) instead of local x264.
+"""Run the final encode on a free Google Colab T4 (NVENC) instead of locally.
 
 Driven through Google's ``colab`` CLI (``uv tool install google-colab-cli``,
-then ``colab whoami`` once to log in). The VM start (~2 min) and the raw.mp4
-upload (the slow part: it is bound by the home uplink) run on a background
-thread from the start of the pipeline, so they overlap Steps 1-3. Step 4 then
-uploads the small audio inputs, runs the same ffmpeg command on the VM and
-downloads final.mp4.
+then ``colab whoami`` once to log in). The VM starts (~2 min) on a background
+thread from the start of the pipeline. As soon as the speech step has found the
+speech intervals, the same thread uploads the raw video (the slow part: it is
+bound by the home uplink), cut down to just the speech spans when that is safe
+(see precut.py). The encode step then uploads the audio inputs (WAVs as FLAC),
+runs the same ffmpeg command on the VM and downloads final.mp4.
 
 Files travel over ``colab ssh`` stdin/stdout: ``colab upload`` goes through
 Jupyter's contents API, which fails on files this large. Colab allows only one
 ``colab ssh`` connection per runtime, so transfers run one at a time.
 
 A dropped upload is resumed from the bytes already on the VM (UPLOAD_ATTEMPTS
-tries). Any other failure raises ColabUnavailable, and Step 4 falls back to the
-local encode, or stops with an error under --relight.
+tries). Any other failure raises ColabUnavailable, and the encode step falls back
+to a local encode, or stops with an error under --relight.
 
 With ``relight=True`` (``--relight``) the encode also relights the face on the
 T4: remote/relight.py sits between an NVDEC decode of the cut timeline and the
 usual NVENC encode. Its setup (script, models, mediapipe) runs over ``colab
 exec``, i.e. through the notebook kernel rather than ssh, so it overlaps the raw
-upload. A relight failure raises RelightFailed with the VM still up, and Step 4
-retries as a plain Colab encode.
+upload. A relight failure raises RelightFailed with the VM still up, and the
+encode step retries as a plain Colab encode.
 """
 
 import base64
@@ -40,6 +41,7 @@ from pathlib import Path
 from video_editing.utils import print_info, print_success, run_ffmpeg_with_progress
 
 from projects.pipeline.ffmpeg import KEYFRAME_INTERVAL
+from projects.pipeline.precut import Precut, build_precut
 
 # One session per project (see session_name), so a second pipeline run on another
 # project never stops the first one's VM.
@@ -146,6 +148,11 @@ class ColabEncoder:
         self._relight_error: str | None = None
         self._uploaded: dict[Path, str] = {}
         self.remote_video = f"{REMOTE_DIR}/raw{main_video.suffix or '.mp4'}"
+        # The upload waits for the speech step's intervals (provide_intervals), so it can
+        # send only the speech spans of the raw video (see precut.py).
+        self._intervals: list[tuple[float, float]] | None = None
+        self._intervals_ready = threading.Event()
+        self.precut: Precut | None = None
         self._thread: threading.Thread | None = None
         self._error: str | None = None
         self._started = False
@@ -160,6 +167,36 @@ class ColabEncoder:
         self._thread = threading.Thread(name="colab-prepare", target=self._prepare, daemon=True)
         self._thread.start()
         print_info(f"Colab: starting a {GPU} VM and uploading {self.main_video.name} in the background.")
+
+    def provide_intervals(self, intervals: list[tuple[float, float]] | None) -> None:
+        """Hand over the speech intervals (None: upload the whole raw). The upload starts once this is called."""
+        if not self._intervals_ready.is_set():
+            self._intervals = list(intervals) if intervals else None
+            self._intervals_ready.set()
+
+    def _upload_source(self) -> None:
+        """Upload the precut speech spans, or the whole raw video if a precut isn't possible."""
+        while not self._intervals_ready.wait(1.0):
+            if self._stopped:
+                raise ColabUnavailable("cancelled")
+        source = self.main_video
+        if self._intervals:
+            precut_path = self.main_video.with_name(f".{self.main_video.stem}.colab-precut.mp4")
+            try:
+                self.precut = build_precut(self.main_video, self._intervals, KEYFRAME_INTERVAL, precut_path)
+            except Exception as e:  # noqa: BLE001 - a precut is only an optimisation
+                print_info(f"Colab: precut failed ({type(e).__name__}: {e}); uploading the whole raw video.")
+                self.precut = None
+                precut_path.unlink(missing_ok=True)
+            if self.precut is not None:
+                source = self.precut.path
+                print_info(f"Colab: uploading only the speech spans of {self.main_video.name} "
+                           f"({self.precut.saved_fraction:.0%} smaller).")
+        try:
+            self.upload(source, self.remote_video)
+        finally:
+            if self.precut is not None:
+                self.precut.path.unlink(missing_ok=True)
 
     def wait_ready(self) -> None:
         """Block until the VM is up and the raw video uploaded; raise if that failed."""
@@ -208,7 +245,7 @@ class ColabEncoder:
                 self._relight_thread = threading.Thread(name="colab-relight-setup", target=self._setup_relight,
                                                         daemon=True)
                 self._relight_thread.start()
-            self.upload(self.main_video, self.remote_video)
+            self._upload_source()
         except ColabUnavailable as e:
             self._error = str(e)
         except Exception as e:  # noqa: BLE001 - never let the worker thread die silently
@@ -418,6 +455,28 @@ class ColabEncoder:
             raise RelightFailed(str(e)) from e
         self.relit = True
 
+    def _upload_input(self, local: Path, index: int) -> str:
+        """Upload one input of the encode; a WAV goes as lossless FLAC (~half the bytes, same samples)."""
+        if local.suffix.lower() == ".wav":
+            flac = local.with_name(f".{local.stem}.colab-upload.flac")
+            try:
+                subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", str(local),
+                                "-map", "0:a", "-c:a", "flac", "-compression_level", "5", str(flac)],
+                               check=True, capture_output=True)
+                remote = f"{REMOTE_DIR}/input{index}.flac"
+                print_info(f"Colab: uploading {local.name} (as FLAC, {flac.stat().st_size / 1e6:.0f} MB "
+                           f"instead of {local.stat().st_size / 1e6:.0f} MB)...")
+                self.upload(flac, remote)
+                return remote
+            except (subprocess.CalledProcessError, OSError) as e:
+                print_info(f"Colab: FLAC conversion of {local.name} failed ({e}); uploading the WAV.")
+            finally:
+                flac.unlink(missing_ok=True)
+        remote = f"{REMOTE_DIR}/input{index}{local.suffix}"
+        print_info(f"Colab: uploading {local.name}...")
+        self.upload(local, remote)
+        return remote
+
     @property
     def label(self) -> str:
         return f"{ENCODER_LABEL} + face relight" if self.relit else ENCODER_LABEL
@@ -432,7 +491,7 @@ class ColabEncoder:
             check=True, stdin=subprocess.DEVNULL,
         )
 
-    # ----- the Step 4 encode -----
+    # ----- the final encode -----
 
     def encode(
         self,
@@ -455,10 +514,7 @@ class ColabEncoder:
         paths = {self.main_video: self.remote_video}
         for index, local in enumerate(extra_inputs, start=1):
             if local not in self._uploaded:   # a plain retry after a failed relight reuses them
-                remote = f"{REMOTE_DIR}/input{index}{local.suffix}"
-                print_info(f"Colab: uploading {local.name}...")
-                self.upload(local, remote)
-                self._uploaded[local] = remote
+                self._uploaded[local] = self._upload_input(local, index)
             paths[local] = self._uploaded[local]
 
         if relight_cmds is not None:

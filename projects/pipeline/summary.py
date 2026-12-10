@@ -93,19 +93,19 @@ class RunSummary:
     steps: dict[int, StepRecord] = field(default_factory=dict)
     audio_flags: list[AudioFlag] = field(default_factory=list)
     video_flags: list[VideoFlag] = field(default_factory=list)
-    # Step 8: passages that repeat something said earlier (from repetition.json).
+    # The repetition step: passages that repeat something said earlier (from repetition.json).
     repetition_flags: list[RepetitionFlag] = field(default_factory=list)
     # Why the repetition flags are incomplete (judge or embeddings failed, or a
     # skipped step reusing an earlier repetition.json); empty when all went well.
     repetition_note: str = ""
-    # Set when a skipped Step 7 reports the flags of an earlier review of the same final.mp4.
+    # Set when a skipped review step reports the flags of an earlier review of the same final.mp4.
     review_note: str = ""
-    # True when Step 4 already ran black-screen detection inline, so Step 7
+    # True when the encode step already ran black-screen detection inline, so the review step
     # does not need the standalone video inspector.
     inline_video_qc: bool = False
-    # False when Step 5 found final.mp4 truncated or stuck on one frame.
+    # False when the verify step found final.mp4 truncated or stuck on one frame.
     encode_integrity_ok: bool = True
-    # Which encoder made final.mp4 on this run (empty when Step 4 was skipped).
+    # Which encoder made final.mp4 on this run (empty when the encode step was skipped).
     encoder: str = ""
     output_files: list[str] = field(default_factory=list)
     total_execution_time: float = 0.0

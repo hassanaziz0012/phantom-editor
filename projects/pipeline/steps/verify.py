@@ -1,4 +1,4 @@
-"""Step 5: structural integrity check of the final video."""
+"""The verify step: structural integrity check of the final video."""
 
 import subprocess
 from pathlib import Path

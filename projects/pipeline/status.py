@@ -42,13 +42,15 @@ def print_overview(ctx: PipelineContext, steps: list[Step], plan: dict[int, Deci
     else:
         print_info(f" Resolution:       {ctx.summary.resolution}")
     if args.encoder == "colab":
-        print_info(" Encoder:          Colab T4 GPU (NVENC), falls back to local x264")
+        print_info(" Encoder:          Colab T4 GPU (NVENC), falls back to a local encode")
+    elif args.encoder == "vaapi":
+        print_info(" Encoder:          local Intel iGPU (VAAPI), falls back to x264")
     else:
         print_info(" Encoder:          local x264")
     if args.relight:
-        from projects.pipeline.steps import ENCODE_STEP
-        if not plan[ENCODE_STEP].skip:
-            print_info(" Face relight:     ON (Colab T4 during Step 4; plain encode if it fails)")
+        from projects.pipeline.steps import step_index
+        if not plan[step_index(steps, "encode")].skip:
+            print_info(" Face relight:     ON (Colab T4 during the encode step; plain encode if it fails)")
         else:
             print_warning(" Face relight:     final.mp4 was already encoded with --relight; pass -f to re-encode")
     if args.force:

@@ -21,24 +21,19 @@ TARGET_SIZE = (1920, 1080)
 class Outputs:
     """Files the pipeline produces inside the project directory."""
 
-    srt: Path
-    srt_1word: Path
     # Captions of final.mp4 (silences and cuts removed), for the metadata step.
     trimmed_srt: Path
-    # Trimmed speech audio (Step 2), cleaned up into processed_audio by Step 3.
+    # Trimmed speech audio (the speech step), cleaned up into processed_audio by the audio step.
     raw_audio: Path
     processed_audio: Path
     final: Path
     metadata: Path
-    # Step 8's repetition review of trimmed.srt.
+    # The repetition review of trimmed.srt.
     repetition: Path
 
     @classmethod
     def for_project(cls, main_video: Path, video_dir: Path) -> "Outputs":
-        stem = main_video.stem
         return cls(
-            srt=video_dir / f"{stem}.srt",
-            srt_1word=video_dir / f"{stem}-1word.srt",
             trimmed_srt=video_dir / "trimmed.srt",
             raw_audio=video_dir / "raw-audio.wav",
             processed_audio=video_dir / "processed-audio.wav",
@@ -92,12 +87,12 @@ class PipelineContext:
     force_reason: str | None = None
     # Extra data a running step wants kept in its .pipeline-state.json record.
     step_data: dict[str, dict] = field(default_factory=dict)
-    # Speech intervals detected in Step 2, reused by the Step 4 encode.
+    # Speech intervals detected in the speech step, reused by the encode step.
     speech_intervals: list[tuple[float, float]] | None = None
     # The project's cuts.txt (if any) and the ranges it removes.
     cuts_file: Path | None = None
     cuts: list[tuple[float, float]] = field(default_factory=list)
-    # Set with --encoder colab when Step 4 will run: the T4 session that encodes it.
+    # Set with --encoder colab when the encode step will run: the T4 session that encodes it.
     colab: ColabEncoder | None = None
 
     @property

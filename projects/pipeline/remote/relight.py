@@ -1,4 +1,4 @@
-"""Face relight for Step 4, run on the Colab T4 (never imported locally: it needs CUDA, torch, mediapipe).
+"""Face relight for the encode step, run on the Colab T4 (never imported locally: it needs CUDA, torch, mediapipe).
 
 The look (approved 2026-11-15): the face is cleaner and brighter (skin-only retouch that keeps pores
 and natural shine, gentle key light, sharper eyes), and the room is dimmed and desaturated through a

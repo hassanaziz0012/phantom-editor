@@ -1,7 +1,7 @@
 """Steps 2 and 4: cut a single pre-composed recording (e.g. OBS).
 
-Step 2 extracts only the speech audio, so Step 3 can clean it before any video
-is encoded. Step 4 then encodes the video straight from the source through the
+The speech step extracts only the speech audio, so the audio step can clean it before any video
+is encoded. The encode step then encodes the video straight from the source through the
 same speech-interval timeline, muxing in the processed audio (and BGM) in one
 pass. No trimmed intermediate video is ever written.
 
@@ -15,7 +15,7 @@ lead-in into the output and shifted every cut.)
 Ranges listed in the project's cuts.txt (bad takes) are removed from the speech
 intervals before snapping, so they are cut by this same encode.
 
-With --relight, Step 4 on Colab splits into decode -> face relight -> encode on
+With --relight, the encode step on Colab splits into decode -> face relight -> encode on
 the VM (see colab.py and remote/relight.py); the cut, audio mix, BGM and inline
 QC are the same.
 """
@@ -31,9 +31,10 @@ from projects.pipeline.colab import ColabUnavailable, RelightFailed
 from projects.pipeline.common import PipelineError, is_valid_file, part_path, promote, remove_quietly, require_output
 from projects.pipeline.context import TARGET_SIZE, PipelineContext
 from projects.pipeline.cuts import subtract_cuts
-from projects.pipeline.ffmpeg import AAC_ARGS, X264_ARGS, ffmpeg_cmd, resolve_bgm_path
+from projects.pipeline.ffmpeg import AAC_ARGS, KEYFRAME_INTERVAL, X264_ARGS, ffmpeg_cmd, resolve_bgm_path
 from projects.pipeline.state import file_fingerprint
 from projects.pipeline.summary import VideoFlag
+from shared.hwenc import VAAPI_UPLOAD, vaapi_input_args, vaapi_ok, vaapi_video_args
 
 FPS = 30
 AUDIO_RATE = 48000
@@ -43,8 +44,13 @@ SAMPLES_PER_FRAME = AUDIO_RATE // FPS
 # plenty for blackdetect's luminance math and costs almost nothing.
 # Freeze detection is deliberately absent: this branch sees the encoder's
 # *input*, where static screen recordings look frozen. Real encoder stalls are
-# caught on the finished file by Step 5.
+# caught on the finished file by the verify step.
 INLINE_QC_FILTER = "scale=320:-2:flags=fast_bilinear,blackdetect=d=0.1:pic_th=0.98:pix_th=0.10"
+
+# h264_vaapi's constant QP for final.mp4. On a real recording, against a lossless encode
+# of the same cut: x264 veryfast CRF 20 scored VMAF 92.0 / SSIM 0.9916, qp 22 scored
+# 93.8 / 0.9923 at 1.5x the file size (qp 23 fell just under x264's SSIM).
+VAAPI_QP = 22
 
 # The face relight is tuned for (and only tested on) 1080p frames.
 RELIGHT_SIZE = TARGET_SIZE
@@ -118,7 +124,7 @@ def encode_inputs(ctx: PipelineContext) -> dict:
 
 
 def speech_legacy_complete(ctx: PipelineContext) -> bool:
-    """Before .pipeline-state.json, a finished Step 2 wrote the cuts hash after raw-audio.wav.
+    """Before .pipeline-state.json, a finished speech step wrote the cuts hash after raw-audio.wav.
 
     Adopt raw-audio.wav only with that hash, for the current cuts, and no older than the
     file (a later, interrupted rewrite of raw-audio.wav would be newer than its hash).
@@ -132,7 +138,7 @@ def speech_legacy_complete(ctx: PipelineContext) -> bool:
 
 
 def _saved_speech_intervals(ctx: PipelineContext) -> list[tuple[float, float]] | None:
-    """The speech intervals Step 2 recorded, if they belong to the current raw video and cuts."""
+    """The speech intervals the speech step recorded, if they belong to the current raw video and cuts."""
     record = ctx.state.get("speech") or {}
     intervals = record.get("speech_intervals")
     if record.get("inputs") != speech_inputs(ctx) or not isinstance(intervals, list):
@@ -144,7 +150,7 @@ def _saved_speech_intervals(ctx: PipelineContext) -> list[tuple[float, float]] |
 
 
 def extract_speech(ctx: PipelineContext) -> None:
-    """Step 2: detect speech with Silero VAD and extract just that audio (no video decode)."""
+    """The speech step: detect speech with Silero VAD and extract just that audio (no video decode)."""
     print_info("Analyzing audio for speech intervals with Silero VAD...")
     intervals = _detect_speech(ctx)
     ctx.speech_intervals = intervals
@@ -162,7 +168,7 @@ def extract_speech(ctx: PipelineContext) -> None:
     partial = part_path(output)
 
     # async fills any timestamp gaps first, so the frame-sized chunks stay on
-    # the same 1/30 s grid that Step 4 cuts the video on.
+    # the same 1/30 s grid that the encode step cuts the video on.
     audio_filter = f"aresample={AUDIO_RATE}:async=1:first_pts=0"
     if intervals:
         audio_filter += (
@@ -186,6 +192,24 @@ def extract_speech(ctx: PipelineContext) -> None:
     # .pipeline-state.json replaces it; a stale one must not vouch for this file later.
     remove_quietly(_legacy_cuts_hash_file(ctx))
     ctx.step_data["speech"] = {"speech_intervals": [list(interval) for interval in intervals]}
+    if ctx.colab is not None:
+        ctx.colab.provide_intervals(intervals)
+
+
+def speech_joins(ctx: PipelineContext) -> list[float]:
+    """Where the cut video joins one speech interval to the next (times in final.mp4): natural pauses."""
+    intervals = ctx.speech_intervals if ctx.speech_intervals is not None else _saved_speech_intervals(ctx)
+    joins, t = [], 0.0
+    for start, end in (intervals or [])[:-1]:
+        t += end - start
+        joins.append(t)
+    return joins
+
+
+def speech_skipped(ctx: PipelineContext) -> None:
+    """The speech step is up to date: its recorded intervals can start the (precut) Colab upload right away."""
+    if ctx.colab is not None:
+        ctx.colab.provide_intervals(_saved_speech_intervals(ctx))
 
 
 def _drop_stale_face_copy(ctx: PipelineContext) -> None:
@@ -232,21 +256,21 @@ def _encode_on_colab(ctx: PipelineContext, build_cmd, relight_cmds, bgm_file: Pa
             # --relight only runs on the T4; a silent local encode would drop it.
             raise PipelineError(f"Colab encode failed ({e}), so the face relight can't run. Re-run to try "
                                 "Colab again, or drop --relight to accept a local x264 encode.") from e
-        print_warning(f"Colab encode unavailable ({e}); encoding locally with x264 instead.")
+        print_warning(f"Colab encode unavailable ({e}); encoding locally instead.")
         return None
     ctx.summary.encoder = ctx.colab.label
     return qc
 
 
 def encode_final(ctx: PipelineContext) -> None:
-    """Step 4: encode the trimmed video and mux the processed audio (+ BGM) in one pass."""
+    """The encode step: encode the trimmed video and mux the processed audio (+ BGM) in one pass."""
     if not is_valid_file(ctx.outputs.processed_audio):
         raise PipelineError(f"processed audio missing at '{ctx.outputs.processed_audio}'")
     bgm_file = resolve_bgm_path(ctx.args.bgm) if ctx.args.bgm else None
 
     intervals = ctx.speech_intervals
     if intervals is None:
-        # Step 2 was skipped on this run: reuse the intervals it recorded.
+        # The speech step was skipped on this run: reuse the intervals it recorded.
         intervals = _saved_speech_intervals(ctx)
     if intervals is None:
         print_info("Re-running Silero VAD to rebuild the speech timeline...")
@@ -254,17 +278,23 @@ def encode_final(ctx: PipelineContext) -> None:
     duration = _speech_duration(intervals)
 
     info = ctx.video_info
-    # fps first puts the frames on the grid the select expression assumes.
-    video_filter = f"fps={FPS}"
-    if intervals:
-        video_filter += f",select='{_select_expr(intervals)}'"
-    video_filter += f",setpts=N/{FPS}/TB"
     out_size = ctx.output_size
+
+    def make_video_filter(kept: list[tuple[float, float]]) -> str:
+        # fps first puts the frames on the grid the select expression assumes.
+        vf = f"fps={FPS}"
+        if kept:
+            vf += f",select='{_select_expr(kept)}'"
+        vf += f",setpts=N/{FPS}/TB"
+        if ctx.needs_downscale:
+            vf += f",scale={out_size[0]}:{out_size[1]}:flags=bicubic"
+        return vf
+
+    video_filter = make_video_filter(intervals)
     if ctx.needs_downscale:
         # Only ever down: build_context refused anything that isn't 16:9.
         print_warning(f"Video resolution {info.width}x{info.height} exceeds 1080p; downscaling to "
                       f"{out_size[0]}x{out_size[1]}.")
-        video_filter += f",scale={out_size[0]}:{out_size[1]}:flags=bicubic"
 
     if bgm_file is not None:
         # Loop the BGM for the whole video; amix duration=first stops it at the
@@ -287,15 +317,18 @@ def encode_final(ctx: PipelineContext) -> None:
         audio_filter = ""
 
     def build_cmd(paths: dict[Path, str], output: str, video_args: list[str], main_input_args: list[str],
-                  video_input: list[str] | None = None, vf: str = video_filter) -> list[str]:
+                  video_input: list[str] | None = None, vf: str = video_filter, hw_upload: bool = False) -> list[str]:
         """The encode's ffmpeg argv, with each local input mapped through ``paths``.
 
         ``video_input`` replaces the source video input (the relight feeds raw frames on
-        stdin, already cut, so it passes ``vf="null"``).
+        stdin, already cut, so it passes ``vf="null"``). ``hw_upload`` uploads the
+        encoder's frames to the GPU as the very last filter (for h264_vaapi), after
+        the cut has fixed every frame's timestamp.
         """
         # [v_enc] feeds the encoder; [v_qc] runs blackdetect on the same decoded
         # frames, so black-frame QC needs no separate pass over the output.
-        filter_complex = f"[0:v]{vf},split=2[v_enc][v_qc];[v_qc]{INLINE_QC_FILTER}[v_qc_out]{audio_filter}"
+        enc_branch = f"[v_pre][v_qc];[v_pre]{VAAPI_UPLOAD}[v_enc]" if hw_upload else "[v_enc][v_qc]"
+        filter_complex = f"[0:v]{vf},split=2{enc_branch};[v_qc]{INLINE_QC_FILTER}[v_qc_out]{audio_filter}"
         if video_input is None:
             video_input = ["-i", paths[ctx.main_video]]
         input_args = [*main_input_args, *video_input, "-i", paths[ctx.outputs.processed_audio]]
@@ -312,12 +345,12 @@ def encode_final(ctx: PipelineContext) -> None:
             cmd += ["-t", f"{duration:.3f}"]
         return cmd + ["-movflags", "+faststart", output, "-map", "[v_qc_out]", "-f", "null", "-"]
 
-    def relight_cmds(paths: dict[Path, str], output: str, video_args: list[str]):
+    def relight_cmds(paths: dict[Path, str], output: str, video_args: list[str], vf: str = video_filter):
         """Remote decode (cut timeline -> raw NV12 on stdout) and encode (raw NV12 on stdin) argvs."""
         w, h = out_size
         decode = [
             "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-hwaccel", "cuda",
-            "-i", paths[ctx.main_video], "-map", "0:v:0", "-vf", video_filter, "-fps_mode", "passthrough",
+            "-i", paths[ctx.main_video], "-map", "0:v:0", "-vf", vf, "-fps_mode", "passthrough",
         ]
         if duration > 0:
             decode += ["-t", f"{duration:.3f}"]
@@ -334,16 +367,44 @@ def encode_final(ctx: PipelineContext) -> None:
         use_relight = False
 
     description = "Final Encode & Multiplex"
-    qc = _encode_on_colab(ctx, build_cmd, relight_cmds if use_relight else None, bgm_file, duration, description)
+    if ctx.colab is not None:
+        ctx.colab.provide_intervals(intervals)   # no-op if the speech step already did
+
+        def colab_vf() -> str:
+            # The VM holds only the speech spans when the upload was precut; cut on their timeline.
+            precut = ctx.colab.precut
+            if precut is None:
+                return video_filter
+            try:
+                return make_video_filter(precut.remap(intervals))
+            except ValueError as e:  # the upload was cut for other intervals: encode locally instead
+                raise ColabUnavailable(f"the uploaded precut doesn't cover this cut ({e})") from e
+
+        def colab_build_cmd(paths, output, video_args, main_input_args):
+            return build_cmd(paths, output, video_args, main_input_args, vf=colab_vf())
+
+        def colab_relight_cmds(paths, output, video_args):
+            return relight_cmds(paths, output, video_args, vf=colab_vf())
+    else:
+        colab_build_cmd, colab_relight_cmds = build_cmd, relight_cmds
+    qc = _encode_on_colab(ctx, colab_build_cmd, colab_relight_cmds if use_relight else None, bgm_file, duration,
+                          description)
     if qc is None:
         local_paths = {p: str(p) for p in (ctx.main_video, ctx.outputs.processed_audio, bgm_file) if p is not None}
-        cmd = build_cmd(local_paths, str(ctx.outputs.final), X264_ARGS, [])
+        use_vaapi = ctx.args.encoder != "local" and vaapi_ok()
+        if use_vaapi:
+            cmd = build_cmd(local_paths, str(ctx.outputs.final), vaapi_video_args(VAAPI_QP, KEYFRAME_INTERVAL),
+                            vaapi_input_args(), hw_upload=True)
+        else:
+            if ctx.args.encoder == "vaapi":
+                print_warning("The iGPU (VAAPI) encoder is unavailable; encoding with x264 instead.")
+            cmd = build_cmd(local_paths, str(ctx.outputs.final), X264_ARGS, [])
         if use_relight:
             print_warning("Face relight needs the Colab T4; this local encode is not relit.")
         qc = VideoQCCollector()
         print(f"Executing: {' '.join(cmd)}")
         _run_ffmpeg(cmd, duration, description, stderr_line_callback=qc.handle_line)
-        ctx.summary.encoder = "local (libx264)"
+        ctx.summary.encoder = f"local iGPU (h264_vaapi qp {VAAPI_QP})" if use_vaapi else "local (libx264)"
     qc.finalize(duration)
     require_output(ctx.outputs.final)
     _drop_stale_face_copy(ctx)

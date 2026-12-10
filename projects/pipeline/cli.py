@@ -14,7 +14,7 @@ from projects.pipeline.cuts import CUTS_FILENAME, load_cuts
 from projects.pipeline.runner import PipelineRunner, plan_steps
 from projects.pipeline.state import PipelineState
 from projects.pipeline.status import RULE, confirm_execution, print_overview
-from projects.pipeline.steps import ENCODE_STEP, REPETITION_STEP, REVIEW_STEP, build_steps
+from projects.pipeline.steps import build_steps, step_index
 from projects.pipeline.summary import RunSummary, format_duration, write_summary
 
 # Widescreen only: anything else would need cropping or padding, which the pipeline
@@ -43,8 +43,8 @@ def _volume_percent(text: str) -> int:
 def parse_cli_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Full video processing pipeline for a pre-composed recording (e.g. OBS): "
-                    "Groq cloud transcription, silence trimming, audio processing, BGM addition, "
-                    "review and metadata generation."
+                    "silence trimming, audio processing, BGM addition, encode, review and metadata "
+                    "generation (with a Groq cloud transcription of the cut)."
     )
     parser.add_argument("video", nargs="?", default=None, help="Path to the raw video file.")
     # --raw <path> (or -r) is the usual way to pass the recording; the positional works too.
@@ -59,14 +59,16 @@ def parse_cli_args() -> argparse.Namespace:
                         help="Force re-execution of all pipeline steps, ignoring existing step files.")
     parser.add_argument("--skip-review", action="store_true", help="Skip the review steps (audio/video inspection and repetition review).")
     parser.add_argument(
-        "--encoder", choices=("colab", "local"), default="colab",
-        help="Where Step 4 encodes final.mp4: 'colab' (free Colab T4 GPU, NVENC; the default) or "
-             "'local' (x264 on this machine). 'colab' falls back to 'local' if the T4 is unavailable.",
+        "--encoder", choices=("vaapi", "colab", "local"), default=None,
+        help="Where the encode step encodes final.mp4: 'vaapi' (this machine's Intel iGPU; the default), "
+             "'colab' (free Colab T4 GPU, NVENC; the default with --relight) or 'local' (x264 on the CPU). "
+             "'vaapi' falls back to x264 if the iGPU can't encode; 'colab' falls back to a local encode "
+             "if the T4 is unavailable.",
     )
     parser.add_argument(
         "--relight", action="store_true",
-        help="Relight the face during Step 4 on the Colab T4: cleaner, brighter face and a softly dimmed, "
-             "muted room (AI matte with a feathered light falloff). 1080p only; needs --encoder colab. "
+        help="Relight the face during the encode step on the Colab T4: cleaner, brighter face and a softly dimmed, "
+             "muted room (AI matte with a feathered light falloff). 1080p only; implies --encoder colab. "
              "Falls back to a plain Colab encode if the relight fails; stops with an error (no local "
              "fallback) if Colab itself is unavailable.",
     )
@@ -76,8 +78,11 @@ def parse_cli_args() -> argparse.Namespace:
     )
 
     args = parser.parse_args()
+    if args.encoder is None:
+        # Uploading the raw to Colab costs more than the iGPU encode it saves; only the relight needs the T4.
+        args.encoder = "colab" if args.relight else "vaapi"
     if args.relight and args.encoder != "colab":
-        parser.error("--relight runs on the Colab T4 GPU; it can't be combined with --encoder local")
+        parser.error(f"--relight runs on the Colab T4 GPU; it can't be combined with --encoder {args.encoder}")
     if not get_main_input(args):
         print_error("Error: Input raw video file is required.")
         parser.print_help()
@@ -144,14 +149,14 @@ def build_context(args: argparse.Namespace) -> PipelineContext:
 def existing_output_names(ctx: PipelineContext) -> list[str]:
     o = ctx.outputs
     candidates = [
-        o.srt, o.srt_1word, o.raw_audio, o.processed_audio, o.final, o.metadata,
+        o.raw_audio, o.processed_audio, o.final, o.metadata,
         o.trimmed_srt, ctx.video_dir / "trimmed-1word.srt", o.repetition,
     ]
     return list(dict.fromkeys(p.name for p in candidates if p.exists()))
 
 
 def clean_intermediates(ctx: PipelineContext) -> None:
-    """Delete the Step 2 intermediate. processed-audio.wav stays: Step 7 reviews it."""
+    """Delete the speech step's intermediate. processed-audio.wav stays: the audio review reads it."""
     path = ctx.outputs.raw_audio
     if not path.exists():
         return
@@ -191,7 +196,8 @@ def finish_summary(ctx: PipelineContext, total: float, ok: bool = False) -> None
     if ctx.args.clean_intermediates and ok and final.exists() and summary.encode_integrity_ok:
         clean_intermediates(ctx)
     summary.output_files = existing_output_names(ctx)
-    path = write_summary(summary, REVIEW_STEP, REPETITION_STEP, ctx.video_dir)
+    steps = build_steps(ctx)
+    path = write_summary(summary, step_index(steps, "review"), step_index(steps, "repetition"), ctx.video_dir)
     print_success(f" Run summary saved at: {path}")
 
 
@@ -207,8 +213,9 @@ def main() -> None:
 
     print_overview(ctx, steps, plan)
     confirm_execution(args.yes)
-    if args.encoder == "colab" and not plan[ENCODE_STEP].skip:
-        # Start the VM and the raw upload now so they overlap Steps 1-3.
+    if args.encoder == "colab" and not plan[step_index(steps, "encode")].skip:
+        # Start the VM now so it boots during the speech and audio steps; the upload of the
+        # raw video's speech spans starts as soon as the speech step has found them.
         ctx.colab = ColabEncoder(ctx.main_video, relight=args.relight, project=ctx.video_dir.name)
         ctx.colab.start()
 

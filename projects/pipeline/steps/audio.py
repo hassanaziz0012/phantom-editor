@@ -1,4 +1,4 @@
-"""Step 3: clean up the speech audio (DeepFilterNet + loudness normalization)."""
+"""The audio step: clean up the speech audio (DeepFilterNet + loudness normalization)."""
 
 from projects.pipeline.common import is_valid_file, part_path, promote, remove_quietly, run_command
 from projects.pipeline.context import PipelineContext

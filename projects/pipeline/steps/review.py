@@ -1,4 +1,8 @@
-"""Step 7: automated audio and video review of the final output."""
+"""Automated review: the audio review of processed-audio.wav (PANNs) and the video review of final.mp4.
+
+The audio review only reads processed-audio.wav, so it is its own step: with
+the iGPU or Colab encoder it runs in the background, alongside the encode.
+"""
 
 import json
 import os
@@ -42,30 +46,41 @@ def review_skip_check(ctx: PipelineContext, force_reason: str | None) -> Decisio
 
 
 def restore_review(ctx: PipelineContext) -> None:
-    """Put the flags of the earlier review of this final.mp4 into this run's summary."""
+    """Put the video flags of the earlier review of this final.mp4 into this run's summary."""
     record = ctx.state.get("review") or {}
     flags = record.get("flags")
     if ctx.args.skip_review or not isinstance(flags, dict):
         return
-    ctx.summary.audio_flags = [AudioFlag(**item) for item in flags.get("audio", [])]
     ctx.summary.video_flags = [VideoFlag(**item) for item in flags.get("video", [])]
     ctx.summary.review_note = "from an earlier run (final.mp4 unchanged)"
+
+
+def restore_audio_review(ctx: PipelineContext) -> None:
+    """Put the flags of the earlier audio review of this processed-audio.wav into this run's summary."""
+    record = ctx.state.get("audio_review") or {}
+    flags = record.get("flags")
+    if ctx.args.skip_review or not isinstance(flags, list):
+        return
+    ctx.summary.audio_flags = [AudioFlag(**item) for item in flags]
+    ctx.summary.review_note = ctx.summary.review_note or "audio flags from an earlier run (audio unchanged)"
+
+
+def audio_review(ctx: PipelineContext) -> None:
+    print_info(f"Running audio review on '{ctx.outputs.processed_audio.name}'...")
+    audio_data = run_review_script(
+        ctx.scripts.audio_review, [str(ctx.outputs.processed_audio), "--hop-sec", "1.0"]
+    )
+    ctx.summary.audio_flags = [AudioFlag.from_json(item) for item in audio_data or []]
+    # Kept in the step's state record, so a skipped review still reports them.
+    ctx.step_data["audio_review"] = {"flags": [asdict(flag) for flag in ctx.summary.audio_flags]}
 
 
 def review(ctx: PipelineContext) -> None:
     final = ctx.outputs.final
     require_output(final)
 
-    print_info(f"Running audio review on '{ctx.outputs.processed_audio.name}'...")
-    audio_data = run_review_script(
-        ctx.scripts.audio_review, [str(ctx.outputs.processed_audio), "--hop-sec", "1.0"]
-    )
-    ctx.summary.audio_flags = [AudioFlag.from_json(item) for item in audio_data or []]
-
-    print()
     if ctx.summary.inline_video_qc:
-        # Step 4 already ran blackdetect while encoding; skipping the inspector
-        # leaves every CPU core to the audio review.
+        # The encode step already ran blackdetect while encoding.
         print_success("Video inspector not needed: black frames were checked during the encode.")
     else:
         print_info(f"Running video quality inspector on '{final.name}'...")
@@ -74,7 +89,4 @@ def review(ctx: PipelineContext) -> None:
             ctx.summary.video_flags += [VideoFlag.from_json(kind, item) for item in video_data.get(key, [])]
 
     # Kept in the step's state record, so a skipped review still reports them.
-    ctx.step_data["review"] = {"flags": {
-        "audio": [asdict(flag) for flag in ctx.summary.audio_flags],
-        "video": [asdict(flag) for flag in ctx.summary.video_flags],
-    }}
+    ctx.step_data["review"] = {"flags": {"video": [asdict(flag) for flag in ctx.summary.video_flags]}}

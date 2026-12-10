@@ -1,4 +1,4 @@
-"""Step 8: find passages that repeat something said earlier, from trimmed.srt."""
+"""The repetition step: find passages that repeat something said earlier, from trimmed.srt."""
 
 import json
 
@@ -35,7 +35,7 @@ def repetition_skip_check(ctx: PipelineContext, force_reason: str | None) -> Dec
     if force_reason:
         return Decision.run(force_reason)
     report_path, srt = ctx.outputs.repetition, ctx.outputs.trimmed_srt
-    # Checked again when the step's turn comes (after Step 6 has rewritten trimmed.srt),
+    # Checked again when the step's turn comes (after the metadata step has rewritten trimmed.srt),
     # so a fresh transcription is always reviewed.
     if not (is_valid_file(report_path) and srt.exists()):
         return Decision.run()
@@ -56,7 +56,7 @@ def restore_repetition(ctx: PipelineContext) -> None:
 def review_repetition(ctx: PipelineContext) -> None:
     srt = ctx.outputs.trimmed_srt
     if not is_valid_file(srt):
-        raise PipelineError(f"trimmed.srt missing at '{srt}' (Step 6 makes it)")
+        raise PipelineError(f"trimmed.srt missing at '{srt}' (the metadata step makes it)")
 
     # The script already survives embedding and judge failures; anything worse costs
     # only these flags, never the run, since final.mp4 and metadata are done by now.

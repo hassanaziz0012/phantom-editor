@@ -159,16 +159,20 @@ It takes a single pre-composed recording (e.g. an OBS recording with scene switc
 
 | # | Step | What it does |
 | :--- | :--- | :--- |
-| 1 | Transcription (`transcribe_cloud.py`) | Background thread |
-| 2 | Silence trim | Silero VAD + audio-only extraction -> `raw-audio.wav` |
-| 3 | Audio processing (`process_audio.sh`) | DeepFilterNet + loudnorm -> `processed-audio.wav` |
-| 4 | Final output | Single-pass encode + mux (+ BGM mixed inline, black-frame QC inline) -> `final.mp4`. Runs on a free Colab T4 (NVENC) by default; with `--relight` the face is relit there too |
-| 5 | Verify | Structural check that `final.mp4` is not truncated or stuck on one frame |
-| 6 | Metadata (`auto_create_metadata.py`) | Transcribes `final.mp4` -> `trimmed.srt`, then generates everything from it; background thread, overlapping Step 7 |
-| 7 | Review (`audio_review.py`) | Audio review (black frames were checked in Step 4) |
-| 8 | Repetition review (`repetition_review.py`) | Finds repeated passages in `trimmed.srt` -> `repetition.json`; waits for Step 6 |
+| 1 | Silence trim | Silero VAD + audio-only extraction -> `raw-audio.wav` |
+| 2 | Audio processing (`process_audio.sh`) | DeepFilterNet + loudnorm -> `processed-audio.wav` (`PHANTOM_FAST_LOUDNESS=1`: one measured gain + limiter instead of loudnorm, ~10x faster) |
+| 3 | Metadata (`auto_create_metadata.py`) | Transcribes `processed-audio.wav` (the final cut's voice track, same timeline) -> `trimmed.srt`, then generates everything from it; background thread, overlapping the encode |
+| 4 | Audio review (`audio_review.py`) | Flags noises in `processed-audio.wav`; background thread overlapping the encode (with `--encoder local` it runs after the encode instead, which would fight it for the CPU) |
+| 5 | Final output | Single-pass encode + mux (+ BGM mixed inline, black-frame QC inline) -> `final.mp4`. Encodes on this machine's Intel iGPU (VAAPI) by default; `--relight` uses a free Colab T4 (NVENC), where the face is relit too |
+| 6 | Verify | Structural check that `final.mp4` is not truncated or stuck on one frame |
+| 7 | Video review (`video_inspector.py`) | Only when the encode didn't already check black frames inline |
+| 8 | Repetition review (`repetition_review.py`) | Finds repeated passages in `trimmed.srt` -> `repetition.json`; waits for the metadata step |
 
-The recording must be 16:9 (a tiny rounding difference such as 1920x1088 is fine). Anything else, or a file with no readable video, is refused before any step runs: fix the recording first. Recordings larger than 1080p are downscaled to 1920x1080 in Step 4; smaller ones keep their size (never upscaled).
+With `--encoder local` the audio review moves after the verify step, so the numbers shift. The raw recording is no longer transcribed on its own (nothing read that `.srt`).
+
+**Encoders** (`--encoder`): `vaapi` (default) encodes on the Intel iGPU (`/dev/dri/renderD129`, h264_vaapi qp 22: VMAF 93.8 against 92.0 for the old x264 CRF 20, files ~1.5x bigger) and falls back to x264 if the iGPU can't encode (`PHANTOM_X264=1` forces x264). Frames are decoded and cut on the CPU and only uploaded to the GPU as the last filter, so the A/V timing is exactly the x264 path's. `colab` uploads to a Colab T4 (the default with `--relight`): the upload starts once the speech intervals are known and sends only the keyframe-aligned speech spans of the raw (stream-copied, frame-identical; ~35-50% smaller), and WAV inputs go as FLAC. `local` is x264 on the CPU.
+
+The recording must be 16:9 (a tiny rounding difference such as 1920x1088 is fine). Anything else, or a file with no readable video, is refused before any step runs: fix the recording first. Recordings larger than 1080p are downscaled to 1920x1080 in the encode step; smaller ones keep their size (never upscaled).
 
 ### Manual Cuts
 
@@ -179,17 +183,17 @@ To cut bad takes, put a `cuts.txt` next to the raw video with one `START-END` ra
 06:30-06:37.5
 ```
 
-The ranges are removed from the speech intervals before Steps 2 and 4 cut, so they cost no extra encode. They are listed in the pre-run overview and in `summary.md`. A malformed line stops the run before anything is processed. All metadata (description, tweet, chapters) is generated from `trimmed.srt`, so cut takes never reach it.
+The ranges are removed from the speech intervals before the speech and encode steps cut, so they cost no extra encode. They are listed in the pre-run overview and in `summary.md`. A malformed line stops the run before anything is processed. All metadata (description, tweet, chapters) is generated from `trimmed.srt`, so cut takes never reach it.
 
 ### Face Relight (`--relight`)
 
 Makes the talking head look lit by a soft key light in a dimmer room: the face gets a skin-only retouch (pores and natural shine kept), a gentle key light and sharper eyes, and the room is dimmed and desaturated. An AI matte (RobustVideoMatting) finds the person, but it is only used through a wide, feathered light-falloff map, so nothing changes sharply at the outline and matte errors never show as edges. No background blur, no colour cast. Posters and other faces on the wall are ignored: only matte regions connected to the tracked face or the body count.
 
-It runs inside Step 4 on the Colab T4: the cut timeline is decoded with NVDEC, `remote/relight.py` processes the frames, and the usual NVENC encode (audio, BGM, black-frame QC) takes them. The script, its models and mediapipe are installed over `colab exec` while the raw video uploads. On a free T4 it runs at about 80 fps for 1080p (2.7x realtime: a 17-minute recording takes ~6.5 minutes). If the relight fails, Step 4 retries as a plain Colab encode.
+It runs inside the encode step on the Colab T4: the cut timeline is decoded with NVDEC, `remote/relight.py` processes the frames, and the usual NVENC encode (audio, BGM, black-frame QC) takes them. The script, its models and mediapipe are installed over `colab exec` while the raw video uploads. On a free T4 it runs at about 80 fps for 1080p (2.7x realtime: a 17-minute recording takes ~6.5 minutes). If the relight fails, the encode step retries as a plain Colab encode.
 
 ### Smart Resumption
 
-Each finished step is recorded in the project's `.pipeline-state.json`, with what it was made from: the raw video's name, size and modified time, the `cuts.txt` ranges, the BGM file and volume, and the encoder options (`--encoder`, `--relight`). A step is skipped only when its outputs are valid and its record matches. When an input changed, that step and the later steps it affects re-run, and the run prints why (e.g. `Running Step 4: BGM volume changed since the last run`). Metadata (Step 6) is regenerated only when the speech cut changes (new raw video or `cuts.txt`), never for a music or encoder change, and it merges into the existing `metadata.json`, keeping an approved title and upload details. A step's record is removed when it starts and written only after it finishes, and outputs are written under a `.part` name and renamed once complete, so an interrupted run never leaves a half-written file that a later run trusts. Step 2 also records its speech intervals, so a later Step 4 doesn't re-run the VAD. The review (Step 7) runs once per `final.mp4`; when skipped, `summary.md` repeats its earlier flags with a note. Projects processed before the state file existed keep outputs that are provably complete. Pass `--force` to re-run everything.
+Each finished step is recorded in the project's `.pipeline-state.json`, with what it was made from: the raw video's name, size and modified time, the `cuts.txt` ranges, the BGM file and volume, and the encoder options (`--encoder`, `--relight`). A step is skipped only when its outputs are valid and its record matches. When an input changed, that step and the later steps it affects re-run, and the run prints why (e.g. `Running Step 5: BGM volume changed since the last run`). Metadata is regenerated only when the speech cut changes (new raw video or `cuts.txt`), never for a music or encoder change, and it merges into the existing `metadata.json`, keeping an approved title and upload details. A step's record is removed when it starts and written only after it finishes, and outputs are written under a `.part` name and renamed once complete, so an interrupted run never leaves a half-written file that a later run trusts. The speech step also records its speech intervals, so a later encode doesn't re-run the VAD. The video review runs once per `final.mp4` and the audio review once per `processed-audio.wav`; when skipped, `summary.md` repeats its earlier flags with a note. Projects processed before the state file existed keep outputs that are provably complete. Pass `--force` to re-run everything.
 
 ### Code Layout (`projects/pipeline/`)
 
@@ -205,7 +209,8 @@ Each finished step is recorded in the project's `.pipeline-state.json`, with wha
 | `status.py` | Pre-run overview and confirmation prompt |
 | `summary.py` | `RunSummary`, review flags and the `summary.md` report |
 | `ffmpeg.py`, `common.py` | Shared FFmpeg presets and helpers (`PipelineError`, output validation) |
-| `colab.py` | Step 4 on a Colab T4: VM start, raw upload overlapping Steps 1-3, NVENC encode, download; relight setup |
+| `colab.py` | The encode on a Colab T4: VM start, upload of the precut speech spans (from `precut.py`) once the speech step is done, NVENC encode, download; relight setup |
+| `precut.py` | Stream-copies the keyframe-aligned speech spans of the raw for the Colab upload, and maps the cut onto them |
 | `remote/relight.py` | Face relight script that runs on the VM only (torch, mediapipe, RobustVideoMatting) |
 
 ### CLI Options
@@ -220,10 +225,10 @@ phantom projects process <raw_video> [options]
 | `--title` | `-t` | str | `None` | Optional custom title for the video project (defaults to folder name). |
 | `--bgm` | `--bgm-track` | str | `None` | Background music track name or file path. |
 | `--volume` | | int (0–100) | `10` | Volume percentage for background music. |
-| `--skip-review` | | flag | `False` | Skip the review steps: audio and video inspection (Step 7) and the repetition review (Step 8). |
-| `--encoder` | | `colab`/`local` | `colab` | Where Step 4 encodes: a free Colab T4 (NVENC), or local x264. `colab` falls back to `local` if the T4 is unavailable. |
-| `--relight` | | flag | `False` | Relight the face during Step 4 on the Colab T4 (see below). 1080p only; needs `--encoder colab`. |
-| `--clean-intermediates` | | flag | `False` | Delete the Step 2 intermediate (`raw-audio.wav`) once `final.mp4` exists. |
+| `--skip-review` | | flag | `False` | Skip the review steps: the audio review, the video review and the repetition review. |
+| `--encoder` | | `vaapi`/`colab`/`local` | `vaapi` (`colab` with `--relight`) | Where the encode runs: this machine's Intel iGPU, a free Colab T4 (NVENC), or local x264. `vaapi` falls back to x264 if the iGPU can't encode; `colab` falls back to a local encode if the T4 is unavailable. |
+| `--relight` | | flag | `False` | Relight the face during the encode on the Colab T4 (see below). 1080p only; implies `--encoder colab`. |
+| `--clean-intermediates` | | flag | `False` | Delete the speech step's intermediate (`raw-audio.wav`) once `final.mp4` exists. |
 | `--yes` | `-y` | flag | `False` | Skip interactive confirmation prompts and run automatically. |
 | `--force` | `-f` | flag | `False` | Force re-execution of all pipeline steps regardless of cached files. |
 

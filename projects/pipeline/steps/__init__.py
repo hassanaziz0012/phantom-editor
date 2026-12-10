@@ -6,71 +6,91 @@ from projects.pipeline.steps import raw
 from projects.pipeline.steps.audio import process_audio, processed_audio_legacy_complete
 from projects.pipeline.steps.metadata import create_metadata
 from projects.pipeline.steps.repetition import repetition_skip_check, restore_repetition, review_repetition
-from projects.pipeline.steps.review import restore_review, review, review_skip_check
-from projects.pipeline.steps.transcribe import transcribe
+from projects.pipeline.steps.review import (
+    audio_review, restore_audio_review, restore_review, review, review_skip_check,
+)
 from projects.pipeline.steps.verify import verify_final
 
-ENCODE_STEP = 4
-METADATA_STEP = 6
-REVIEW_STEP = 7
-REPETITION_STEP = 8
+
+def step_index(steps: list[Step], key: str) -> int:
+    """The number of the step with ``key`` (step numbers follow the run order, which depends on the encoder)."""
+    return next(step.index for step in steps if step.key == key)
 
 
 def build_steps(ctx: PipelineContext) -> list[Step]:
     """Steps in execution order (and numbered in that order).
 
-    Step 6 (metadata) only needs final.mp4 (which it transcribes into
-    trimmed.srt), so it starts in the background and its transcription and LLM
-    calls overlap the Step 7 review. Step 1 also runs in the background: nothing
-    before the metadata step needs it. Step 8 (repetition review) reads
-    trimmed.srt, so it waits for Step 6.
+    The metadata step transcribes processed-audio.wav (final.mp4's voice track),
+    so it starts in the background as soon as the audio is processed and its
+    transcription and LLM calls overlap the encode. The repetition review reads
+    its trimmed.srt, so it waits for it.
+
+    The audio review only reads processed-audio.wav too. With the iGPU or Colab
+    encoder the CPU is mostly free during the encode, so it runs alongside it in
+    the background; under x264 it waits for the encode, which would fight it for
+    the CPU.
     """
     args = ctx.args
-    return [
-        Step(
-            1, "transcribe", "Transcription", "Transcribe Video (Groq Cloud)",
-            "Transcribe via Groq cloud -> captions .srt",
-            transcribe, outputs=lambda o: (o.srt_1word, o.srt), inputs=raw.raw_inputs,
-            background=True, invalidates_downstream=False, legacy_complete=lambda ctx: True,
-        ),
-        Step(
-            2, "speech", "Speech Extraction", "Speech Extraction (Silero VAD + Audio-Only Trim)",
-            "Extract speech (Silero VAD) -> raw-audio.wav",
-            raw.extract_speech, outputs=lambda o: (o.raw_audio,), inputs=raw.speech_inputs,
-            legacy_complete=raw.speech_legacy_complete,
-        ),
-        Step(
-            3, "audio", "Audio Processing", "Process Audio (DeepFilterNet + Normalize)",
-            "Process audio (DeepFilterNet + normalize) -> processed-audio.wav",
-            process_audio, outputs=lambda o: (o.processed_audio,),
-            legacy_complete=processed_audio_legacy_complete,
-        ),
-        Step(
-            ENCODE_STEP, "encode", "Final Encode & Multiplex", "Final Encode & Multiplex (Single Pass)",
-            f"Encode video + processed audio{' + BGM' if args.bgm else ''} -> final.mp4",
-            raw.encode_final, outputs=lambda o: (o.final,), inputs=raw.encode_inputs,
-            legacy_complete=lambda ctx: True,
-        ),
-        Step(
-            5, "verify", "Verify Final", "Verify Final Output",
-            "Verify final output (encode integrity)",
-            verify_final, skip_check=lambda ctx, force_reason: Decision.run(), invalidates_downstream=False,
-        ),
-        Step(
-            METADATA_STEP, "metadata", "Auto Create Metadata", "Generate Project Metadata",
-            "Transcribe final video + generate project metadata -> metadata.json",
-            create_metadata, outputs=lambda o: (o.metadata,), legacy_complete=lambda ctx: True,
-            invalidates_downstream=False, background=True, affected_by=(2,),
-        ),
-        Step(
-            REVIEW_STEP, "review", "Audio & Video Review", "Review Final Video (Audio & Video Inspection)",
-            "Review final video (audio_review.py + video_inspector.py)",
-            review, skip_check=review_skip_check, on_skip=restore_review, invalidates_downstream=False,
-        ),
-        Step(
-            REPETITION_STEP, "repetition", "Repetition Review", "Review Transcript for Repetition",
-            "Find repeated passages in trimmed.srt (phrases + Gemini + Claude) -> repetition.json",
-            review_repetition, skip_check=repetition_skip_check, on_skip=restore_repetition,
-            invalidates_downstream=False, waits_for=(METADATA_STEP,),
-        ),
-    ]
+    overlap_audio_review = args.encoder != "local"
+
+    speech = dict(
+        key="speech", name="Speech Extraction", title="Speech Extraction (Silero VAD + Audio-Only Trim)",
+        description="Extract speech (Silero VAD) -> raw-audio.wav",
+        run=raw.extract_speech, outputs=lambda o: (o.raw_audio,), inputs=raw.speech_inputs,
+        legacy_complete=raw.speech_legacy_complete, on_skip=raw.speech_skipped,
+    )
+    audio = dict(
+        key="audio", name="Audio Processing", title="Process Audio (DeepFilterNet + Normalize)",
+        description="Process audio (DeepFilterNet + normalize) -> processed-audio.wav",
+        run=process_audio, outputs=lambda o: (o.processed_audio,),
+        legacy_complete=processed_audio_legacy_complete,
+    )
+    metadata = dict(
+        key="metadata", name="Auto Create Metadata", title="Generate Project Metadata",
+        description="Transcribe processed audio + generate project metadata -> metadata.json",
+        run=create_metadata, outputs=lambda o: (o.metadata,), legacy_complete=lambda ctx: True,
+        invalidates_downstream=False, background=True, affected_by=("speech",),
+    )
+    audio_rev = dict(
+        key="audio_review", name="Audio Review", title="Review Processed Audio (audio_review.py)",
+        description="Review processed audio for noises (audio_review.py)",
+        run=audio_review, skip_check=review_skip_check, on_skip=restore_audio_review,
+        invalidates_downstream=False, background=overlap_audio_review, affected_by=("speech", "audio"),
+    )
+    encode = dict(
+        key="encode", name="Final Encode & Multiplex", title="Final Encode & Multiplex (Single Pass)",
+        description=f"Encode video + processed audio{' + BGM' if args.bgm else ''} -> final.mp4",
+        run=raw.encode_final, outputs=lambda o: (o.final,), inputs=raw.encode_inputs,
+        legacy_complete=lambda ctx: True,
+    )
+    verify = dict(
+        key="verify", name="Verify Final", title="Verify Final Output",
+        description="Verify final output (encode integrity)",
+        run=verify_final, skip_check=lambda ctx, force_reason: Decision.run(), invalidates_downstream=False,
+    )
+    video_rev = dict(
+        key="review", name="Video Review", title="Review Final Video (Video Inspection)",
+        description="Review final video (video_inspector.py, unless the encode already checked it)",
+        run=review, skip_check=review_skip_check, on_skip=restore_review, invalidates_downstream=False,
+        waits_for=("audio_review",),
+    )
+    repetition = dict(
+        key="repetition", name="Repetition Review", title="Review Transcript for Repetition",
+        description="Find repeated passages in trimmed.srt (phrases + Gemini + Claude) -> repetition.json",
+        run=review_repetition, skip_check=repetition_skip_check, on_skip=restore_repetition,
+        invalidates_downstream=False, waits_for=("metadata",),
+    )
+
+    if overlap_audio_review:
+        order = [speech, audio, metadata, audio_rev, encode, verify, video_rev, repetition]
+    else:
+        order = [speech, audio, metadata, encode, verify, audio_rev, video_rev, repetition]
+    index = {spec["key"]: i for i, spec in enumerate(order, start=1)}
+    steps = []
+    for i, spec in enumerate(order, start=1):
+        spec = dict(spec)
+        if spec.get("affected_by") is not None:
+            spec["affected_by"] = tuple(index[key] for key in spec["affected_by"])
+        spec["waits_for"] = tuple(index[key] for key in spec.get("waits_for", ()))
+        steps.append(Step(index=i, **spec))
+    return steps
