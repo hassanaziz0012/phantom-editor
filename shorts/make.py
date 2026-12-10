@@ -53,6 +53,7 @@ from PIL import Image
 import metadata.utils as utils
 from shorts import plan as plans
 from shorts import qc
+from shared.audio_filters import MONO_TO_STEREO, TRUE_PEAK_LIMITER
 from shared.hwenc import VAAPI_UPLOAD, run_ffmpeg_hw, vaapi_input_args, vaapi_ok, vaapi_video_args
 from shared.media import probe_duration
 from shared.paths import YT_PROJECTS_DIR
@@ -808,7 +809,10 @@ def _render_clip(project: Path, segments: list[Segment], scenes, out: Path, face
             filters.append(f"{''.join(alabels)}concat=n={len(alabels)}:v=0:a=1[voice]")
             fx_in = add_input(short_broll.fx, 0.0, out_t)
             filters.append(f"[{fx_in}:a]aresample=48000,asetpts=PTS-STARTPTS[fx]")
-            filters.append("[voice][fx]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.95[aout]")
+            # Voice at unity on both sides (a plain upmix is -3 dB per side) and a true-peak limiter with no
+            # make-up gain or delay: shared/audio_filters.py.
+            filters.append(f"[voice]{MONO_TO_STEREO}[voice2]")
+            filters.append(f"[voice2][fx]amix=inputs=2:normalize=0:duration=first,{TRUE_PEAK_LIMITER}[aout]")
         else:
             filters.append(f"{''.join(alabels)}concat=n={len(alabels)}:v=0:a=1[aout]")
         # The captions are drawn on the CPU (libass) and only the finished frames go to the iGPU encoder

@@ -113,7 +113,7 @@ def audio_graph(ev, first_input):
     """Inputs and filter lines for the film's soundtrack; returns (input args, filter lines, out label)."""
     args, lines, labels = audio_inputs(ev, first_input)
     lines.append('%samix=inputs=%d:normalize=0:dropout_transition=0,atrim=0:%.3f,'
-                 'alimiter=limit=0.9:level=disabled:attack=5:release=50,aresample=48000,'
+                 'aresample=192000,alimiter=limit=0.84:level=disabled:latency=1:attack=5:release=50,aresample=48000,'
                  'aformat=channel_layouts=mono,pan=stereo|c0=c0|c1=c0[aout]'   # mono voice on both sides, as HyperFrames did
                  % (''.join(labels), len(labels), ev['total']))
     return args, lines, '[aout]'

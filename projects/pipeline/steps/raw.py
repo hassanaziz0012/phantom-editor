@@ -34,6 +34,7 @@ from projects.pipeline.cuts import subtract_cuts
 from projects.pipeline.ffmpeg import AAC_ARGS, KEYFRAME_INTERVAL, X264_ARGS, ffmpeg_cmd, resolve_bgm_path
 from projects.pipeline.state import file_fingerprint
 from projects.pipeline.summary import VideoFlag
+from shared.audio_filters import MONO_TO_STEREO, TRUE_PEAK_LIMITER
 from shared.hwenc import VAAPI_UPLOAD, vaapi_input_args, vaapi_ok, vaapi_video_args
 
 FPS = 30
@@ -56,6 +57,19 @@ VAAPI_QP = 22
 RELIGHT_SIZE = TARGET_SIZE
 # The relight works in BT.709 limited range; tag both its raw frames and the output so.
 BT709_TAGS = ["-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
+
+
+def bgm_audio_filter(volume: float, voice: str, music: str, out: str) -> str:
+    """Filtergraph mixing the processed voice (input label ``voice``) with looped BGM (``music``) at ``volume`` %.
+
+    The voice keeps its level: normalize=0 (amix's default halved it, render-issues A6), on both channels at
+    unity (a plain upmix is -3 dB per side), and a true-peak limiter with no make-up gain or delay guards the sum
+    (shared/audio_filters.py). Both go stereo so the mono voice doesn't collapse the music's stereo image.
+    """
+    return (f"[{voice}]aresample={AUDIO_RATE},{MONO_TO_STEREO}[main_a];"
+            f"[{music}]aresample={AUDIO_RATE},volume={volume}/100,aformat=channel_layouts=stereo[music];"
+            "[main_a][music]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
+            f"{TRUE_PEAK_LIMITER}[{out}]")
 
 
 def _detect_speech(ctx: PipelineContext) -> list[tuple[float, float]]:
@@ -300,13 +314,9 @@ def encode_final(ctx: PipelineContext) -> None:
         # Loop the BGM for the whole video; amix duration=first stops it at the
         # end of the speech (normalize=0 keeps the voice at its level; the limiter
         # guards the sum). Both tracks go stereo first so the mono voice
-        # does not collapse the music's stereo image.
-        audio_filter = (
-            f";[1:a]aresample={AUDIO_RATE},aformat=channel_layouts=stereo[main_a];"
-            f"[2:a]aresample={AUDIO_RATE},volume={ctx.args.volume}/100,aformat=channel_layouts=stereo[music];"
-            "[main_a][music]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
-            "alimiter=limit=0.95[out_a]"
-        )
+        # does not collapse the music's stereo image; the voice at unity on both
+        # sides, as a player plays the mono no-BGM final (shared/audio_filters.py).
+        audio_filter = ";" + bgm_audio_filter(ctx.args.volume, "1:a", "2:a", "out_a")
         audio_map = "[out_a]"
         channels = "2"
     else:

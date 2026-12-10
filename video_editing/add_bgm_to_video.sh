@@ -118,11 +118,18 @@ process_video() {
 
     # Mix the video's original audio with BGM (clips with no audio get the BGM alone)
     local FILTER
-    if [ -n "$(ffprobe -v error -select_streams a:0 -show_entries stream=index -of csv=p=0 "$VIDEO_FILE")" ]; then
-        FILTER="[1:a]volume=${VOLUME}/100[music];[0:a][music]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[mix]"
+    # The limiter is 4x oversampled with no make-up gain and no delay, and a mono voice goes to both sides at
+    # unity (a plain upmix is -3 dB per side): the same snippets as shared/audio_filters.py.
+    local LIMITER="aresample=192000,alimiter=limit=0.84:level=false:latency=1,aresample=48000"
+    local VOICE_CH
+    VOICE_CH=$(ffprobe -v error -select_streams a:0 -show_entries stream=channels -of csv=p=0 "$VIDEO_FILE")
+    if [ -n "$VOICE_CH" ]; then
+        local VOICE="anull"
+        [ "$VOICE_CH" = "1" ] && VOICE="pan=stereo|c0=c0|c1=c0"
+        FILTER="[0:a]${VOICE}[voice];[1:a]volume=${VOLUME}/100,aformat=channel_layouts=stereo[music];[voice][music]amix=inputs=2:duration=first:normalize=0,${LIMITER}[mix]"
     else
         echo "No audio track in the video; using the BGM alone."
-        FILTER="[1:a]volume=${VOLUME}/100,alimiter=limit=0.95[mix]"
+        FILTER="[1:a]volume=${VOLUME}/100,${LIMITER}[mix]"
     fi
     # Copy the video when MP4 can hold the codec; otherwise (vp8/vp9 .webm, wmv, ...) re-encode it
     local VCODEC_ARGS=(-c:v copy)
