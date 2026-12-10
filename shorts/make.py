@@ -3,7 +3,7 @@
 Cut vertical Shorts out of a finished long-form project.
 
     phantom shorts make [<project>] [--count N] [--replan] [--only 1,b45_48h46] [--selected] [--face-x F]
-                        [--no-short-broll] [--no-sheet] [--plan-only]
+                        [--no-short-broll] [--cut-only] [--no-sheet] [--plan-only]
 
 1. Two LLM passes over the project's sentences (from trimmed-1word.srt). Pass 1 finds every
    candidate clip (no fixed count; --count is only a hint). Pass 2 tightens, scores (hook,
@@ -309,7 +309,66 @@ class Loudness:
         return (a * self.STEP, z * self.STEP)
 
 
+class AnalysisCache:
+    """Memo of find_jumps / detect_face answers in <clip_dir>/.analysis-cache.json.
+
+    A recompose of the same Short (after B-roll edits) re-asks the same questions about the same stretches of
+    final-face.mp4, each one an ffmpeg decode. Keyed by (abs path, size, mtime_ns, a, z, function version), so a
+    changed video or changed function misses. Inactive (no file) until render_clip sets it for a clip.
+    """
+    VERSION = {"find_jumps": 1, "detect_face": 1}   # bump when the function's output could change
+    FILE = ".analysis-cache.json"
+
+    def __init__(self, clip_dir: Path):
+        self.path = clip_dir / self.FILE
+        try:
+            self.data = json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            self.data = {}
+        self.dirty = False
+
+    def key(self, fn: str, video: Path, a: float, z: float) -> str:
+        st = video.resolve().stat()
+        return json.dumps([str(video.resolve()), st.st_size, st.st_mtime_ns, f"{a:.4f}", f"{z:.4f}", fn,
+                           self.VERSION[fn]])
+
+    def get(self, fn: str, video: Path, a: float, z: float, compute):
+        k = self.key(fn, video, a, z)
+        if k not in self.data:
+            self.data[k] = compute()
+            self.dirty = True
+        return self.data[k]
+
+    def save(self) -> None:
+        if self.dirty:
+            self.path.write_text(json.dumps(self.data))
+            self.dirty = False
+
+
+_CACHE: AnalysisCache | None = None
+
+
 def find_jumps(video: Path, lo: float, hi: float) -> list[float]:
+    """Memoised per clip (see AnalysisCache); the decode itself is _find_jumps."""
+    if _CACHE is None:
+        return _find_jumps(video, lo, hi)
+    return _CACHE.get("find_jumps", video, lo, hi, lambda: _find_jumps(video, lo, hi))
+
+
+def cached_detect_face(video: Path, a: float, z: float, fallback_x: float = 0.5):
+    """detect_face, memoised per clip. The fallback x only applies when no face is found, so it stays out of the key."""
+    from shorts.face import FaceBox
+    if _CACHE is None:
+        return detect_face(video, a, z, fallback_x=fallback_x)
+    d = _CACHE.get("detect_face", video, a, z,
+                   lambda: (lambda b: dict(cx=b.cx, top=b.top, bottom=b.bottom, height=b.height, found=b.found))(
+                       detect_face(video, a, z, fallback_x=0.5)))
+    if not d["found"]:
+        return FaceBox(fallback_x, d["top"], d["bottom"], d["height"], found=False)
+    return FaceBox(**d)
+
+
+def _find_jumps(video: Path, lo: float, hi: float) -> list[float]:
     """Times of the frames in video, between lo and hi, that follow a hard cut (a jump cut in the long-form edit).
 
     A hard cut is a frame that differs from the one before it far more than the talking-head motion around it.
@@ -481,6 +540,9 @@ class ShortBroll:
     video: Path
     fx: Path | None
     beats: list[tuple[float, float, str]]  # (start, end, "face"|"stacked"|"broll"), short time
+    # (short a, short z, offset in video): video holds only these spans, back to back. None = the whole Short
+    # from 0 (a plan built before windows existed).
+    windows: list[tuple[float, float, float]] | None = None
 
 
 def load_short_broll(clip_dir: Path, segments: list[Segment]) -> ShortBroll | None:
@@ -506,7 +568,23 @@ def load_short_broll(clip_dir: Path, segments: list[Segment]) -> ShortBroll | No
         print("   ⚠️  shorts B-roll plan has an unknown beat kind: ignoring it")
         return None
     fx = clip_dir / "broll" / "renders" / "fx.m4a"
-    return ShortBroll(video, fx if fx.is_file() else None, beats)
+    try:
+        windows = [(float(a), float(z), float(o)) for a, z, o in plan["windows"]] if "windows" in plan else None
+    except (ValueError, TypeError):
+        print("   ⚠️  shorts B-roll plan has unreadable windows: ignoring it")
+        return None
+    return ShortBroll(video, fx if fx.is_file() else None, beats, windows)
+
+
+def broll_frame(short_broll: ShortBroll, k0: int) -> int:
+    """Frame of short_broll.video that shows Short frame k0 (windows: the video holds only the B-roll beats)."""
+    if short_broll.windows is None:
+        return k0
+    for ws, we, o in short_broll.windows:
+        k_a = round(ws * FPS)
+        if k_a <= k0 < round(we * FPS):
+            return round(o * FPS) + k0 - k_a
+    return k0
 
 
 def split_by_beats(seg: Segment, out_t: float, beats) -> list[tuple[float, float, str, float]]:
@@ -606,6 +684,18 @@ def render_clip(project: Path, segments: list[Segment], scenes, out: Path, face_
                 broll: BrollSource, caption_style: str = DEFAULT_STYLE,
                 short_broll: ShortBroll | None = None) -> list[dict]:
     """Renders the Short. Returns the layout pieces it used, for meta.json."""
+    global _CACHE
+    _CACHE = AnalysisCache(out.parent)
+    try:
+        return _render_clip(project, segments, scenes, out, face_x, bg, broll, caption_style, short_broll)
+    finally:
+        _CACHE.save()
+        _CACHE = None
+
+
+def _render_clip(project: Path, segments: list[Segment], scenes, out: Path, face_x: float | None, bg: str,
+                 broll: BrollSource, caption_style: str = DEFAULT_STYLE,
+                 short_broll: ShortBroll | None = None) -> list[dict]:
     final, face = project / "final.mp4", project / "final-face.mp4"
     if not face.is_file():   # no long-form B-roll: final.mp4 is already all face
         face = final
@@ -632,7 +722,7 @@ def render_clip(project: Path, segments: list[Segment], scenes, out: Path, face_
         def grid(short_a: float, dur: float) -> tuple[float, float]:
             """Seek into the per-Short B-roll (on the Short's own frame grid) so that the piece's output frame k
             is B-roll frame k. Seeking between frames lets fps pick the neighbour: a blank frame from the next beat."""
-            k0 = round(short_a * FPS)
+            k0 = broll_frame(short_broll, round(short_a * FPS)) if short_broll else round(short_a * FPS)
             return max((k0 - 0.5) / FPS, 0.0), dur + 1.0 / FPS
 
         px, py, pw, ph = PIP_BOX
@@ -660,7 +750,7 @@ def render_clip(project: Path, segments: list[Segment], scenes, out: Path, face_
                     filters.append(f"[{b_in}:v]scale={W}:{H},setsar=1,{fit}[{tag}]")
                     vlabels.append(f"[{tag}]")
                     continue
-                box = detect_face(face, a, z, fallback_x=last_x)
+                box = cached_detect_face(face, a, z, fallback_x=last_x)
                 if face_x is not None:
                     box.cx = face_x
                 fx = last_x = box.cx
@@ -810,11 +900,13 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
         return
 
     final = project / "final.mp4"
+    cut_only = bool(getattr(args, "cut_only", False))
     scenes = bg = broll = loud = None
     if not args.plan_only:   # planning needs no B-roll scenes, background sample or audio decode (cuts are approximate)
-        scenes = load_broll_scenes(project, probe_duration(final))
-        bg = sample_broll_background(final, scenes)
-        broll = BrollSource(project)
+        if not cut_only:   # a cut-only run renders nothing: it needs the exact cuts (loud) and no layout inputs
+            scenes = load_broll_scenes(project, probe_duration(final))
+            bg = sample_broll_background(final, scenes)
+            broll = BrollSource(project)
         loud = Loudness(final)
     video_id = None
     meta_path = project / "metadata.json"
@@ -847,12 +939,14 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
         clip_dir = plans.clip_dir(project, clip)
         clip_dir.mkdir(exist_ok=True)
         clip["dir"] = clip_dir.name
-        short_broll = None if args.no_short_broll else load_short_broll(clip_dir, segments)
+        short_broll = None if args.no_short_broll or cut_only else load_short_broll(clip_dir, segments)
         if short_broll:
             vprint(f"   🎞  per-Short B-roll: {short_broll.video.relative_to(project)}"
                   f"{' + fx.m4a' if short_broll.fx else ''}")
-        layout = render_clip(project, segments, scenes, clip_dir / "short.mp4", args.face_x, bg, broll,
-                             args.captions, short_broll)
+        # --cut-only: the cuts and meta.json only (what broll_kit/shorts/setup.py reads), no encode, no QC, no
+        # face work. The B-roll flow composes the real short.mp4 afterwards (shorts-broll's finish.sh).
+        layout = None if cut_only else render_clip(project, segments, scenes, clip_dir / "short.mp4", args.face_x,
+                                                 bg, broll, args.captions, short_broll)
         meta = {
             "id": clip["id"],
             "title": clip.get("title"),
@@ -877,6 +971,23 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
             "source_video_id": video_id,
             "status": "pending_review",
         }
+        if cut_only:
+            old = clip_dir / "meta.json"
+            try:   # keep what an earlier full run measured (the layout and QC of the short.mp4 still there)
+                prev = json.loads(old.read_text())
+                if "layout" in prev:
+                    meta["layout"] = prev["layout"]
+                if "qc" in prev:
+                    meta["qc"] = prev["qc"]
+            except (OSError, ValueError):
+                pass
+            if meta["layout"] is None:
+                meta["layout"] = []
+                meta["cut_only"] = True   # no short.mp4 yet: the next full run rewrites this meta.json
+            old.write_text(json.dumps(meta, indent=2, ensure_ascii=False))
+            plans.save_plan(project, plan)
+            print(f"✂️  {clip['id']}  {clip_dir}  ({length:.0f}s, cuts only: meta.json written, no short.mp4)", flush=True)
+            continue
         # Independent check of the rendered file: a face shot a few frames long (shorts/qc.py).
         flashes = qc.find_flashes(clip_dir / "short.mp4", qc.layout_times(meta))
         meta["qc"] = {"flashes": flashes}
@@ -912,6 +1023,10 @@ def main() -> None:
                    help="Ignore the per-Short B-roll (<clip>/broll) and use the long-form B-roll")
     p.add_argument("--captions", choices=sorted(STYLES), default=DEFAULT_STYLE,
                    help=f"Caption look (default {DEFAULT_STYLE})")
+    p.add_argument("--cut-only", action="store_true",
+                   help="Only cut: write each clip's meta.json (segments, word_starts, title...) and skip the "
+                        "encode, the QC and the face work. For Shorts that get B-roll, which recompose short.mp4 "
+                        "afterwards (shorts-broll). The sheet is not updated")
     p.add_argument("--no-sheet", action="store_true", help="Don't read or update the 'Short Videos' sheet tab")
     p.add_argument("--plan-only", action="store_true",
                    help="Plan and rank the clips and sync them to the sheet, without rendering")

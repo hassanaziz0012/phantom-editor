@@ -4,6 +4,8 @@
 Run from the broll/ folder, after a build:
   python3 scripts/plumbing/layout.py            all scenes
   python3 scripts/plumbing/layout.py s05 s12    only these scenes
+  --no-cache                                    probe every scene (default: a scene whose composition, canvas and this
+                                                script are unchanged reuses its findings from research/.layout-cache.json)
 
 Each scene is opened on its own (no video, a few seconds for the whole film), its timeline is stepped
 every 0.5 s, and the position of every text, image, logo and shape is read from the page. Prints one
@@ -30,7 +32,7 @@ under_captions or under_ui.
 A Shorts build writes research/canvas.json (canvas size, minimum text size and, per scene, the visible frame,
 safe area and keep-out zones); without it the long-form 1920x1080 rules above apply.
 """
-import asyncio, json, os, re, sys
+import asyncio, hashlib, json, os, re, sys
 
 from playwright.async_api import async_playwright
 
@@ -340,15 +342,52 @@ def analyse(samples, dur, face=False, geo=None):
     return found
 
 
-async def main(only):
+CACHE_FILE = os.path.join(ROOT, 'research', '.layout-cache.json')
+
+
+def scene_key(sid, name, dur, face, gsap):
+    """sha1 of what a scene's findings depend on: its composition, canvas.json, this script (and sketch.py's
+    PIP_CLEAR), the scene's length/face flag, the resolved geometry and the gsap build it loads."""
+    h = hashlib.sha1()
+    for path in (os.path.join(ROOT, 'compositions/%s.html' % sid), os.path.join(ROOT, 'research', 'canvas.json'),
+                 os.path.abspath(__file__)):
+        h.update(open(path, 'rb').read() if os.path.exists(path) else b'-')
+        h.update(b'\0')
+    comp = os.path.join(ROOT, 'compositions/%s.html' % sid)
+    for ref in sorted(set(re.findall(r'assets/[\w./@%+-]+', open(comp).read() if os.path.exists(comp) else ''))):
+        try:   # an image's size decides where its element lands: a re-shot screenshot must re-probe the scene
+            st = os.stat(os.path.join(ROOT, ref))
+            h.update(('%s:%d:%d;' % (ref, st.st_size, st.st_mtime_ns)).encode())
+        except OSError:
+            h.update((ref + ':-;').encode())
+    h.update(repr((name, round(dur, 3), face, geometry(sid, face), gsap, W, H, MIN_TEXT, PIP_CLEAR)).encode())
+    return h.hexdigest()
+
+
+async def main(only, use_cache=True):
     sc, gsap = scenes()
     if only:
         sc = [s for s in sc if s[0] in only]
+    try:
+        cache = json.load(open(CACHE_FILE)) if use_cache else {}
+    except (OSError, ValueError):
+        cache = {}
+    new_cache, cached = {}, 0
     bad = total = 0
     async with async_playwright() as pw:
         br = await pw.chromium.launch()
         page = await br.new_page(viewport={'width': W, 'height': H})
         for sid, name, t0, dur, face in sc:
+            key = scene_key(sid, name, dur, face, gsap)
+            hit = cache.get(sid)
+            if hit and hit['key'] == key:   # nothing this scene's findings depend on has changed
+                cached += 1
+                new_cache[sid] = hit
+                for code, line in hit['lines']:
+                    print(line)
+                    total += 1
+                    bad += code in HARD
+                continue
             tmp = os.path.join(ROOT, 'research', '.layout-%s.html' % sid)
             open(tmp, 'w').write(page_html(sid, gsap))
             try:
@@ -371,12 +410,20 @@ async def main(only):
                 print('%s %-18s could not be read (no #%s-cam)' % (sid, name, sid))
                 continue
             found = analyse(samples, dur, face, geometry(sid, face))
+            lines = []
             for (code, _), msg in sorted(found.items(), key=lambda kv: (kv[0][0] not in HARD, kv[0])):
-                print('%s %-18s %-13s %s' % (sid, name[:18], code, msg))
+                line = '%s %-18s %-13s %s' % (sid, name[:18], code, msg)
+                print(line)
+                lines.append((code, line))
                 total += 1
                 bad += code in HARD
+            new_cache[sid] = {'key': key, 'lines': lines}
         await br.close()
-    print('layout: %d scenes, %d findings (%d must fix)' % (len(sc), total, bad))
+    if use_cache:   # scenes not in this run (only=...) keep their entries
+        json.dump({**{k: v for k, v in cache.items() if k not in new_cache}, **new_cache}, open(CACHE_FILE + '.tmp', 'w'))
+        os.replace(CACHE_FILE + '.tmp', CACHE_FILE)
+    print('layout: %d scenes, %d findings (%d must fix)%s' % (len(sc), total, bad,
+                                                              ', %d unchanged scenes skipped' % cached if cached else ''))
     return 1 if bad else 0
 
 
@@ -384,4 +431,4 @@ if __name__ == '__main__':
     if len(sys.argv) > 1 and sys.argv[1] in ('-h', '--help'):
         print(__doc__)
         sys.exit(0)
-    sys.exit(asyncio.run(main(set(sys.argv[1:]))))
+    sys.exit(asyncio.run(main(set(a for a in sys.argv[1:] if not a.startswith('--')), '--no-cache' not in sys.argv)))

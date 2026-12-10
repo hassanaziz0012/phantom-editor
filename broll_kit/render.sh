@@ -14,6 +14,8 @@
 #   deliver    ../final.mp4 (the face-only original is kept as ../final-face.mp4)
 # Progress at any time: python3 <kit>/progress.py "<project>/broll"  (or cat research/progress.txt)
 # Load (env): RENDER_WORKERS=N caps Chrome workers (default auto); FFMPEG_THREADS=N caps assemble's ffmpeg;
+#   Chrome renders each window separately and caches it in renders/win/<sha1>.mp4 (WIN_CACHE=0: one render of render.html);
+#   after an edit only the windows whose scenes/assets changed render again (research/render-windows.log).
 #   REUSE_PACKED=1 skips Chrome when renders/packed.mp4 already has the plan's packed length (resume after a
 #   crash in assemble). REUSE_CUT=1 also skips assemble when renders/broll.mp4 is newer than packed.mp4, has the
 #   film's length and decodes to the end (resume after a crash in verify/qc/sheet/deliver; set both). For a gentle render on this 4-core laptop wrap it in a CPU quota:
@@ -69,8 +71,26 @@ PK=renders/packed.mp4; [ -n "$TEST" ] && PK=renders/packed-test.mp4   # a test n
 HAVE=$( [ -f "$PK" ] && ffprobe -v error -show_entries format=duration -of csv=p=0 "$PK" || echo 0)
 if [ "${REUSE_PACKED:-}" = 1 ] && python3 -c "import sys;sys.exit(abs($HAVE-$PACKED)>0.2)"; then
   echo "reusing $PK ($HAVE s)"
+elif [ "${WIN_CACHE:-1}" = 0 ] || ! python3 -c "import json,sys;sys.exit('window_html' not in json.load(open('$PLAN')))"; then
+  hf_render render.html "$PK" 12   # one render of the whole packed composition (WIN_CACHE=0, or a plan without per-window files)
 else
-  hf_render render.html "$PK" 12
+  # One render per window, cached by content in renders/win/<sha1>.mp4 (plumbing/wincache.py): only a window whose scenes,
+  # assets, HyperFrames version or hf_render settings changed is rendered again; then the windows are joined with -c copy.
+  export WIN_SALT="hf=$(python3 -c "import json;print(json.load(open('$KIT/node/node_modules/hyperframes/package.json'))['version'])" 2>/dev/null) crf=12 render=$(declare -f hf_render | sha1sum | cut -c1-12)"
+  : > research/render-windows.log
+  NWIN=0; NMISS=0
+  while IFS=$'\t' read -r wi whtml wcache whit; do
+    NWIN=$((NWIN + 1))
+    if [ "$whit" = hit ]; then echo "window $wi: cached" | tee -a research/render-windows.log; continue; fi
+    NMISS=$((NMISS + 1))
+    echo "window $wi: rendering $whtml -> $wcache" | tee -a research/render-windows.log
+    hf_render "$whtml" "$wcache.part.mp4" 12 < /dev/null
+    mv "$wcache.part.mp4" "$wcache"
+    { echo "== window $wi"; cat research/render.log; } >> research/render-windows.log
+  done < <(python3 scripts/plumbing/wincache.py plan)
+  echo "windows: $NWIN, rendered $NMISS, cached $((NWIN - NMISS))" | tee -a research/render-windows.log
+  python3 scripts/plumbing/wincache.py concat "$PK"
+  [ -n "$TEST" ] || python3 scripts/plumbing/wincache.py prune
 fi
 
 stage assemble

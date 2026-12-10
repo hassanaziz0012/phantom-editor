@@ -21,7 +21,8 @@ write full paths, or set `KIT=...` / `B=...` in the same command that uses them.
 
 - Which Shorts: the ones the user names (by clip ID like `b45_48h46`, or rank), else all in `<project>/shorts/`. Projects live in
   `~/Videos/YT Projects/<name>/`; match a loose name with `ls`. If `shorts/` has no `meta.json`, run
-  `phantom shorts make "<project>"` first.
+  `phantom shorts make "<project>" --cut-only` first (the B-roll build only reads `meta.json`; add `--only <id>` for
+  one Short). Drop `--cut-only` for Shorts that get no B-roll.
 - About 70% of each Short is B-roll (stacked + full), with 2-4 full-screen beats per Short. Quiet BGM
   (the long video's) plus SFX, mixed by make.py.
 - Reuse first: the long-form build's real assets are already hard-linked into each Short. Fetch new ones
@@ -33,8 +34,10 @@ write full paths, or set `KIT=...` / `B=...` in the same command that uses them.
 The user picks Shorts in the content calendar's **Short Videos** tab (Decision = Selected). When asked
 to finalize them:
 
-1. `phantom shorts make --selected` (add the project to limit it to one). It renders every Selected row
-   whose Status is Candidate and sets Status = Rendered. Note the clip IDs and folders it prints.
+1. `phantom shorts make --selected --cut-only` (add the project to limit it to one). It cuts every Selected row
+   whose Status is Candidate: writes each clip's `meta.json` but no `short.mp4` (no encode, no QC, no sheet update;
+   the builder's `finish.sh` composes the real one with the B-roll). Note the clip IDs and folders it prints.
+   The sheet's Status becomes Rendered at step 3's `phantom shorts sync`, once `short.mp4` exists.
 2. Start one `shorts-broll-builder` agent per clip, all in one message, with `run_in_background: true`
    and the prompt `Project: <project path>` / `Clip ID: <id>`. Don't build them here.
 3. When all have finished, `phantom shorts sync "<project>"` and report per Short: path, face / stacked / full

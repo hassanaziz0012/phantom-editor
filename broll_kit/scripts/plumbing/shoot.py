@@ -4,7 +4,7 @@
 Usage:
   python3 shoot.py OUT_DIR name=https://example.com other=https://...
   python3 shoot.py OUT_DIR targets.json          # {"name": "url"} or {"name": {"url": ..., "texts": [...]}}
-Options (env): VIEW=1600x1000  SCALE=1.25  TALL=3200 (css px)  WAIT=4500 (ms)
+Options (env): VIEW=1600x1000  SCALE=1.25  TALL=3200 (css px)  WAIT=4500 (ms, the network-idle timeout)  SHOOT_JOBS=3 (pages at once)
 Images are VIEW * SCALE pixels (default 2000x1250). Cookie banners are clicked away when possible.
 
 targets.json entries can do everything a scene usually needs, cropped AT CAPTURE so no ffmpeg crop is needed
@@ -73,7 +73,17 @@ async def open_page(ctx, url):
     """New page at url, waited, consent clicked, banners removed, scrolled to top."""
     p = await ctx.new_page()
     await p.goto(url, wait_until='domcontentloaded', timeout=30000)
-    await p.wait_for_timeout(WAIT)
+    # Settled, not a fixed sleep: network idle (WAIT ms at most; pages that never go idle cost the old wait),
+    # then fonts, then a short beat for the last paint.
+    try:
+        await p.wait_for_load_state('networkidle', timeout=WAIT)
+    except Exception:
+        pass
+    try:
+        await p.evaluate('document.fonts.ready.then(() => true)')
+    except Exception:
+        pass
+    await p.wait_for_timeout(400)
     for t in CONSENT:
         el = p.get_by_role('button', name=t, exact=True).first
         try:
@@ -274,12 +284,17 @@ async def main(out, tg):
     os.makedirs(out, exist_ok=True)
     async with async_playwright() as pw:
         b = await pw.chromium.launch()
-        for n, t in tg.items():
-            try:
-                await shoot_one(b, out, n, t)
-            except Exception as e:
-                failed += 1
-                print('fail', n, str(e).split('\n')[0][:150])
+        sem = asyncio.Semaphore(int(os.environ.get('SHOOT_JOBS', '3')))   # 3 pages at once on the one browser
+
+        async def one(n, t):
+            nonlocal failed
+            async with sem:
+                try:
+                    await shoot_one(b, out, n, t)
+                except Exception as e:
+                    failed += 1
+                    print('fail', n, str(e).split('\n')[0][:150])
+        await asyncio.gather(*(one(n, t) for n, t in tg.items()))
         await b.close()
     return failed
 

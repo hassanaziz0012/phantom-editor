@@ -41,8 +41,10 @@ Do not pick clips for the user.
 ### B1. Render
 
 ```bash
-phantom shorts make --selected "<project>"
+phantom shorts make --selected --cut-only "<project>"
 ```
+
+`--cut-only` writes each clip's `meta.json` (what the B-roll build reads) and skips the encode, the QC and the sheet update: the builders' `finish.sh` composes the real `short.mp4` once the B-roll is rendered, so a first full encode would only be thrown away. (A Short that gets no B-roll: run it without `--cut-only`.)
 
 Write down every clip ID and folder it prints (IDs look like `b45_48h46`, folders like `shorts/b45_48h46-some-title/`). If it says no rows are Selected, tell the user to mark some in the sheet and stop.
 
@@ -65,7 +67,7 @@ read their output files. You are notified as each one finishes.
 
 ### B3. When the builders have finished
 
-1. Sync the sheet once all are done: `phantom shorts sync "<project>"`
+1. Sync the sheet once all are done (this is what sets Status = Rendered, since `--cut-only` skips it): `phantom shorts sync "<project>"`
 2. If a builder reported a failure, continue that same agent once with `SendMessage` (to its agent ID) quoting
    the problem. Do not redo its work yourself.
 3. Report to the user, one line per Short: title, path to `short.mp4`, and what its builder said to check.
