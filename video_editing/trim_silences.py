@@ -3,7 +3,6 @@ import os
 import sys
 import argparse
 import subprocess
-import tempfile
 import numpy as np
 
 from shared.media import is_video_file
@@ -116,13 +115,22 @@ def get_silence_trim_expressions(intervals):
 
 def cut_video_with_ffmpeg(input_video, output_video, intervals, fps=30):
     """
-    Encodes each speech interval as its own clip, then joins the clips.
+    Cuts the speech intervals out of the video in ONE decode and ONE encode.
+
+    Each interval is widened to whole frames on a 1/fps grid. The video keeps
+    the grid frames inside the intervals (fps + select); the audio is resampled
+    to 48 kHz, split into frame-sized blocks (1600 samples) and the same select
+    expression keeps the same blocks, so every interval has exactly the same
+    length in both streams and the cuts can't drift apart. (This is the cut the
+    project pipeline uses; the old version encoded one clip per interval and
+    joined them, ~2x slower.)
 
     Don't cut with the concat demuxer's inpoint/outpoint on the source: inpoint
     seeks land on the previous keyframe (every 4 s in OBS recordings), and the
-    extra lead-in makes words go missing. With -ss before -i on a re-encode,
-    ffmpeg decodes from that keyframe and discards everything before the cut.
+    extra lead-in makes words go missing.
     """
+    from shared.hwenc import VAAPI_UPLOAD, vaapi_input_args, vaapi_ok, vaapi_video_args
+
     if not intervals:
         print("No active speech intervals found to keep.")
         return
@@ -131,49 +139,45 @@ def cut_video_with_ffmpeg(input_video, output_video, intervals, fps=30):
     source_fps = get_video_info(abs_input).fps
     if abs(source_fps - fps) > 0.01:
         print(f"WARNING: source is {source_fps:g} fps; output will be {fps} fps.")
-    output_dir = os.path.dirname(os.path.abspath(output_video))
-    ffmpeg = ['ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin', '-y']
 
-    # The clips live next to the output: /tmp is often RAM-backed and too small.
-    with tempfile.TemporaryDirectory(prefix=".trim-clips-", dir=output_dir) as clip_dir:
-        clip_names = []
-        for i, (start, end) in enumerate(intervals):
-            print(f"\rCutting clip {i + 1}/{len(intervals)}...", end="", flush=True)
-            # Widen to whole frames so each clip's audio and video are the same
-            # length, which keeps them in sync across many cuts.
-            first_frame = math.floor(start * fps)
-            frames = math.ceil(end * fps) - first_frame
-            clip_name = f"{i:05d}.mov"
-            subprocess.run(ffmpeg + [
-                '-ss', f"{first_frame / fps:.6f}",
-                '-i', abs_input,
-                '-t', f"{frames / fps:.6f}",
-                '-vf', f"fps={fps}",
-                '-frames:v', str(frames),
-                # apad covers a last clip whose audio ends before its video.
-                '-af', 'apad',
-                '-c:v', 'libx264',
-                '-preset', 'veryfast',
-                '-crf', '20',
-                # PCM until the join: per-clip AAC would add a gap at every cut.
-                '-c:a', 'pcm_s16le',
-                os.path.join(clip_dir, clip_name)
-            ], check=True)
-            clip_names.append(clip_name)
+    # Widen to whole frames, then merge any intervals that now touch.
+    frames = []
+    for start, end in intervals:
+        first, last = math.floor(start * fps), math.ceil(end * fps)
+        if frames and first <= frames[-1][1]:
+            frames[-1][1] = max(frames[-1][1], last)
+        elif last > first:
+            frames.append([first, last])
+    # Bounds half a frame early: frames first..last-1 pass, never an edge frame twice.
+    half = 0.5 / fps
+    select_expr, _, _ = get_silence_trim_expressions([((a / fps) - half, (b / fps) - half) for a, b in frames])
+    total_frames = sum(b - a for a, b in frames)
+    duration = total_frames / fps
+    audio_rate = 48000
 
-        concat_file = os.path.join(clip_dir, "clips.txt")
-        with open(concat_file, "w") as f:
-            f.writelines(f"file '{name}'\n" for name in clip_names)
+    use_vaapi = vaapi_ok()
+    video_chain = f"fps={fps},select='{select_expr}',setpts=N/{fps}/TB"
+    if use_vaapi:
+        video_chain += f",{VAAPI_UPLOAD}"
+        video_args = vaapi_video_args(qp=22)
+    else:
+        video_args = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p']
+    audio_chain = (f"aresample={audio_rate}:async=1:first_pts=0,asetnsamples=n={audio_rate // fps}:p=0,"
+                   f"aselect='{select_expr}',asetpts=N/SR/TB")
 
-        print(f"\nJoining clips into {output_video}...")
-        subprocess.run(ffmpeg + [
-            '-f', 'concat', '-safe', '0',
-            '-i', concat_file,
-            '-c:v', 'copy',
-            '-c:a', 'aac',
-            '-b:a', '384k',
-            output_video
-        ], check=True)
+    print(f"Cutting {len(frames)} intervals ({duration:.1f}s) in one pass"
+          f" ({'iGPU h264_vaapi' if use_vaapi else 'x264'})...")
+    subprocess.run([
+        'ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin', '-stats', '-y',
+        *(vaapi_input_args() if use_vaapi else []),
+        '-i', abs_input,
+        '-filter_complex', f"[0:v:0]{video_chain}[v];[0:a:0]{audio_chain}[a]",
+        '-map', '[v]', '-map', '[a]',
+        '-fps_mode', 'cfr', *video_args,
+        '-c:a', 'aac', '-b:a', '384k',
+        '-frames:v', str(total_frames), '-t', f"{duration:.6f}",
+        output_video
+    ], check=True)
 
 def process_video(video_path, output_path, padding, min_silence, threshold):
     print(f"\nDecoding audio from {video_path}...")
