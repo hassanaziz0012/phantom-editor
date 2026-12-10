@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from shared.commands import python_module
-from projects.pipeline.common import part_path, promote, remove_quietly, require_output, run_command
+from projects.pipeline.common import part_path, promote, remove_quietly, run_command
 from projects.pipeline.context import PipelineContext
 
 
