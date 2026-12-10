@@ -251,6 +251,35 @@ def audio_events():
     return ev
 
 
+def pack_windows(beats, pad):
+    """Render windows for a Short's non-face beats: (exact [a, z, o], rounded for render-plan.json, packed length).
+
+    beats: [start, end, 'face' | 'stacked' | 'broll'] in Short time. Each window is a run of B-roll beats plus
+    `pad` s of blank either side, with edges on a 3-frame (0.1 s) grid: HyperFrames starts a scene at a whole ms,
+    and a shift of a multiple of 100 ms (= 3 frames) keeps that rounding identical to the whole-Short render.
+    A window is clamped to the film's end as build() gives it to the last scene, CFG['total'] (rounded to the
+    ms). Clamped to the unrounded frame time instead, a last B-roll beat stuck out of its window for every
+    length whose frame count is 2 mod 3, and the build failed (render-issues B11).
+    Windows are packed back to back: [a, z, o] = Short time a..z sits at o in the packed render."""
+    fps, end = CFG['fps'], CFG['total']
+    wins = []
+    for a, z, k in beats:
+        if k == 'face':
+            continue
+        w = [max(0.0, 3 * math.floor((a - pad) * fps / 3 + 1e-6) / fps),
+             min(end, 3 * math.ceil((z + pad) * fps / 3 - 1e-6) / fps)]
+        if wins and w[0] <= wins[-1][1] + 1e-6:
+            wins[-1][1] = max(wins[-1][1], w[1])
+        else:
+            wins.append(w)
+    o_fr, exact, packed = 0, [], []
+    for a, z in wins:
+        exact.append([a, z, o_fr / fps])   # unrounded: Chrome's scene placement uses these
+        packed.append([round(a, 4), round(z, 4), round(o_fr / fps, 4)])
+        o_fr += round((z - a) * fps)
+    return exact, packed, o_fr / fps
+
+
 def write_packed(rel, windows, underlay, total):
     """A second root composition with only the given windows of the film, back to back (no audio, no overlay).
     windows: [(a, z, o)] film span a..z is placed at o in the packed file. Hosts are shifted, scenes unchanged."""

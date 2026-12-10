@@ -23,6 +23,10 @@ ROOT = os.path.abspath(os.path.join(HERE, '..'))
 FPS = 30
 SHORT = json.load(open(os.path.join(ROOT, 'research/short.json')))
 TOTAL = math.floor(SHORT['total'] * FPS) / FPS
+# The film's end as the scenes see it: core.setup takes the total rounded to the ms, so the last scene ends there.
+# A render window that ends on it must end on this same value, not on TOTAL: when TOTAL's frame count is 2 mod 3
+# (e.g. 1334 frames = 44.4666.. s) round() goes up to 44.467 and the last scene would stick out of its window.
+END = round(TOTAL, 3)
 
 # Where things may go, per layout. y ranges leave room for the Shorts top bar (~150 px), the captions
 # (stacked: on the seam at y 960; full: centred at 70% = y 1344) and the like/comment rail on the right.
@@ -39,7 +43,7 @@ SHARE = (60, 80)                  # target B-roll %, stacked + full (tools.py sh
 LATE = 0.4                        # layout.py: an element starting this close to its beat's end is late
 
 core.setup(
-    root=ROOT, total=round(TOTAL, 3), fps=FPS, width=sketch.W, height=sketch.H,
+    root=ROOT, total=END, fps=FPS, width=sketch.W, height=sketch.H,
     transcript='research/words.txt',
     voice='assets/audio/voice.m4a',
     bgm='assets/audio/bgm.m4a', bgm_volume=0.12, bgm_fade_in=0.4,
@@ -100,24 +104,7 @@ for i, (t, fn, kw) in enumerate(board):
 # back to back: window [a, z, o] = Short time a..z sits at o in renders/broll.mp4. Same sampling as a whole-Short
 # render: a frame's scene time is the same, only the file offset moves. make.py maps through plan['windows'].
 PAD_BLANK = 0.6
-packed, wins = [], []
-for a, z, k in beats:
-    if k == 'face':
-        continue
-    # window edges on a 3-frame (0.1 s) grid: HyperFrames starts a scene at a whole ms, and a shift of a multiple of
-    # 100 ms (= 3 frames) keeps that rounding identical to the whole-Short render, so a counter reads the same
-    w = [max(0.0, 3 * math.floor((a - PAD_BLANK) * FPS / 3 + 1e-6) / FPS),
-         min(TOTAL, 3 * math.ceil((z + PAD_BLANK) * FPS / 3 - 1e-6) / FPS)]
-    if wins and w[0] <= wins[-1][1] + 1e-6:
-        wins[-1][1] = max(wins[-1][1], w[1])
-    else:
-        wins.append(w)
-o_fr, exact = 0, []
-for a, z in wins:
-    exact.append([a, z, o_fr / FPS])   # unrounded: Chrome's scene placement uses these
-    packed.append([round(a, 4), round(z, 4), round(o_fr / FPS, 4)])
-    o_fr += round((z - a) * FPS)
-packed_total = o_fr / FPS
+exact, packed, packed_total = core.pack_windows(beats, PAD_BLANK)
 core.write_packed('render.html', exact, '', max(packed_total, 1.0 / FPS))
 json.dump(dict(fps=FPS, total=round(TOTAL, 3), segments=SHORT['segments'], beats=beats, windows=packed,
                packed_total=round(packed_total, 3), audio=core.audio_events()),
