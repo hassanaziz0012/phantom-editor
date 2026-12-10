@@ -21,7 +21,7 @@ from agentic.ask_browserllm import BrowserLLMUsageLimitError, ask_browserllm, lo
 from agentic.logging_setup import configure_logging
 from shared.jsonio import read_json, write_json_atomic
 from shared.paths import REPO_ROOT
-from ideas.summarize_video import download_youtube_audio
+from ideas.summarize_video import download_youtube_audio, load_summary_cache, save_summary_cache
 from video_editing.transcribe_cloud import transcribe_video_cloud
 from video_editing.utils import parse_srt_to_text
 from youtube_api.fetch_videos import load_channel_videos
@@ -64,24 +64,32 @@ def generate_video_ai_summary(transcript_text: str) -> str:
 
 
 def summarize_single_video(video: Video) -> str:
-    """Downloads audio, transcribes with Groq, and generates AI summary for a video."""
-    with tempfile.TemporaryDirectory(prefix=f"phantom_summary_{video.video_id}_") as temp_dir:
-        temp_path = Path(temp_dir)
+    """Downloads audio, transcribes with Groq, and generates AI summary for a video.
 
-        # 1. Download audio
-        audio_file, _ = download_youtube_audio(video.url, temp_path)
+    The transcript is kept in ~/.cache/phantom/summaries (shared with `ideas summarize`), so a video
+    that was transcribed before, or whose summary has to be redone, isn't downloaded again.
+    """
+    cache = load_summary_cache(video.video_id)
+    transcript_text = cache.get("transcript") or ""
+    if not transcript_text:
+        with tempfile.TemporaryDirectory(prefix=f"phantom_summary_{video.video_id}_") as temp_dir:
+            temp_path = Path(temp_dir)
 
-        # 2. Transcribe via Groq Cloud Whisper
-        srt_file = temp_path / f"{video.video_id}.srt"
-        transcribe_video_cloud(input_path=str(audio_file), output_srt_path=str(srt_file))
+            # 1. Download audio
+            audio_file, _ = download_youtube_audio(video.url, temp_path)
 
-        # 3. Parse transcript to plain text
-        transcript_text = parse_srt_to_text(srt_file)
+            # 2. Transcribe via Groq Cloud Whisper
+            srt_file = temp_path / f"{video.video_id}.srt"
+            transcribe_video_cloud(input_path=str(audio_file), output_srt_path=str(srt_file))
+
+            # 3. Parse transcript to plain text
+            transcript_text = parse_srt_to_text(srt_file)
         if not transcript_text:
             raise ValueError("Transcript is empty.")
+        save_summary_cache(video.video_id, {**cache, "transcript": transcript_text, "title": video.title})
 
-        # 4. Generate AI summary with ChatGPT
-        return generate_video_ai_summary(transcript_text)
+    # 4. Generate AI summary with ChatGPT
+    return generate_video_ai_summary(transcript_text)
 
 
 def categorize_video(
