@@ -84,9 +84,11 @@ LOUDNORM="loudnorm=I=-16:TP=-1.5:LRA=11"
 # loudness_filter <wav>: the -af that levels <wav> to -16 LUFS.
 # Default: dynamic loudnorm (single-threaded, upsamples to 192 kHz: ~27 s per 20 min).
 # PHANTOM_FAST_LOUDNESS=1: measure the integrated loudness once (ebur128), then one
-# fixed gain plus a -1.5 dBFS limiter (~2.5 s per 20 min). It keeps the recording's own
+# fixed gain plus a -1.5 dBFS limiter (~7 s per 15 min). It keeps the recording's own
 # dynamics instead of loudnorm's LRA=11 shaping, so it can sound slightly different.
-# The limiter's latency=1 compensates its lookahead, so the audio is not delayed.
+# The limiter runs at 4x the sample rate so it also catches inter-sample peaks (at 48 kHz the
+# true peak overshot the limit by ~1.4 dB). Its latency=1 compensates the lookahead and
+# aresample compensates its own delay, so the audio is not shifted (checked: lag 0 samples).
 loudness_filter() {
     if [ "${PHANTOM_FAST_LOUDNESS:-0}" != 1 ]; then
         echo "$LOUDNORM"
@@ -103,7 +105,7 @@ loudness_filter() {
     local GAIN
     GAIN=$(awk -v i="$I" 'BEGIN {printf "%.2f", -16 - i}')
     echo "Fast loudness: measured $I LUFS, applying ${GAIN} dB + limiter." >&2
-    echo "volume=${GAIN}dB,alimiter=limit=0.84:level=false:latency=1"
+    echo "volume=${GAIN}dB,aresample=192000,alimiter=limit=0.84:level=false:latency=1,aresample=48000"
 }
 
 # process_video <input> <output> <is_recursive> <is_pipeline_mode>
