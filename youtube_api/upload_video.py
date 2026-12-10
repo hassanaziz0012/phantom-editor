@@ -53,7 +53,7 @@ CLIENT_SECRETS_FILE = Path(__file__).parent / "tokens/client_secret.json"
 TOKEN_FILE = Path(__file__).parent / "tokens/token.json"
 YOUTUBE_API_SERVICE = "youtube"
 YOUTUBE_API_VERSION = "v3"
-CHUNK_SIZE = 25 * 1024 * 1024  # 25 MB — balances throughput with progress granularity
+CHUNK_SIZE = 128 * 1024 * 1024  # fewer round trips (multiple of 256 KiB, as the resumable API requires); progress updates once per chunk
 
 # When a publishDate has no time of day, the video goes public at this local time
 DEFAULT_PUBLISH_TIME = time(22, 30)
