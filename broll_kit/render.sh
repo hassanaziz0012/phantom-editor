@@ -46,7 +46,7 @@ report() {
     printf '%s\n' "${TIMES[@]}"
     printf '%-10s %6ds\n' total "$total"; } | tee -a research/render-timings.log
 }
-trap '[ -n "${PROG:-}" ] && kill "$PROG" 2>/dev/null; true' EXIT
+trap '[ -z "${PROG:-}" ] || kill "$PROG" 2>/dev/null || true' EXIT   # || true: under set -e a failing kill (loop already gone) would make every run exit 1
 
 stage wait-face
 w=0
