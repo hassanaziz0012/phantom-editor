@@ -3,7 +3,7 @@
 Cut vertical Shorts out of a finished long-form project.
 
     phantom shorts make [<project>] [--count N] [--replan] [--only 1,b45_48h46] [--selected] [--face-x F]
-                        [--no-short-broll] [--no-sheet] [--plan-only]
+                        [--no-short-broll] [--cut-only] [--no-sheet] [--plan-only]
 
 1. Two LLM passes over the project's sentences (from trimmed-1word.srt). Pass 1 finds every
    candidate clip (no fixed count; --count is only a hint). Pass 2 tightens, scores (hook,
@@ -871,11 +871,13 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
         return
 
     final = project / "final.mp4"
+    cut_only = bool(getattr(args, "cut_only", False))
     scenes = bg = broll = loud = None
     if not args.plan_only:   # planning needs no B-roll scenes, background sample or audio decode (cuts are approximate)
-        scenes = load_broll_scenes(project, probe_duration(final))
-        bg = sample_broll_background(final, scenes)
-        broll = BrollSource(project)
+        if not cut_only:   # a cut-only run renders nothing: it needs the exact cuts (loud) and no layout inputs
+            scenes = load_broll_scenes(project, probe_duration(final))
+            bg = sample_broll_background(final, scenes)
+            broll = BrollSource(project)
         loud = Loudness(final)
     video_id = None
     meta_path = project / "metadata.json"
@@ -908,12 +910,14 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
         clip_dir = plans.clip_dir(project, clip)
         clip_dir.mkdir(exist_ok=True)
         clip["dir"] = clip_dir.name
-        short_broll = None if args.no_short_broll else load_short_broll(clip_dir, segments)
+        short_broll = None if args.no_short_broll or cut_only else load_short_broll(clip_dir, segments)
         if short_broll:
             vprint(f"   🎞  per-Short B-roll: {short_broll.video.relative_to(project)}"
                   f"{' + fx.m4a' if short_broll.fx else ''}")
-        layout = render_clip(project, segments, scenes, clip_dir / "short.mp4", args.face_x, bg, broll,
-                             args.captions, short_broll)
+        # --cut-only: the cuts and meta.json only (what broll_kit/shorts/setup.py reads), no encode, no QC, no
+        # face work. The B-roll flow composes the real short.mp4 afterwards (shorts-broll's finish.sh).
+        layout = None if cut_only else render_clip(project, segments, scenes, clip_dir / "short.mp4", args.face_x,
+                                                 bg, broll, args.captions, short_broll)
         meta = {
             "id": clip["id"],
             "title": clip.get("title"),
@@ -938,6 +942,23 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
             "source_video_id": video_id,
             "status": "pending_review",
         }
+        if cut_only:
+            old = clip_dir / "meta.json"
+            try:   # keep what an earlier full run measured (the layout and QC of the short.mp4 still there)
+                prev = json.loads(old.read_text())
+                if "layout" in prev:
+                    meta["layout"] = prev["layout"]
+                if "qc" in prev:
+                    meta["qc"] = prev["qc"]
+            except (OSError, ValueError):
+                pass
+            if meta["layout"] is None:
+                meta["layout"] = []
+                meta["cut_only"] = True   # no short.mp4 yet: the next full run rewrites this meta.json
+            old.write_text(json.dumps(meta, indent=2, ensure_ascii=False))
+            plans.save_plan(project, plan)
+            print(f"✂️  {clip['id']}  {clip_dir}  ({length:.0f}s, cuts only: meta.json written, no short.mp4)", flush=True)
+            continue
         # Independent check of the rendered file: a face shot a few frames long (shorts/qc.py).
         flashes = qc.find_flashes(clip_dir / "short.mp4", qc.layout_times(meta))
         meta["qc"] = {"flashes": flashes}
@@ -973,6 +994,10 @@ def main() -> None:
                    help="Ignore the per-Short B-roll (<clip>/broll) and use the long-form B-roll")
     p.add_argument("--captions", choices=sorted(STYLES), default=DEFAULT_STYLE,
                    help=f"Caption look (default {DEFAULT_STYLE})")
+    p.add_argument("--cut-only", action="store_true",
+                   help="Only cut: write each clip's meta.json (segments, word_starts, title...) and skip the "
+                        "encode, the QC and the face work. For Shorts that get B-roll, which recompose short.mp4 "
+                        "afterwards (shorts-broll). The sheet is not updated")
     p.add_argument("--no-sheet", action="store_true", help="Don't read or update the 'Short Videos' sheet tab")
     p.add_argument("--plan-only", action="store_true",
                    help="Plan and rank the clips and sync them to the sheet, without rendering")

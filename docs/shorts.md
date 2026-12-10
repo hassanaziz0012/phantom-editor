@@ -33,6 +33,7 @@ Picks clips with an LLM, cuts them at word boundaries (each cut snapped to the r
   - `--no-sheet`: Don't read or update the sheet.
   - `--captions STYLE`: Caption look, `pill` (default), `punch` or `anton`. Saved in `meta.json` as `caption_style`.
   - `--face-x F`: Force the horizontal centre of your face, 0–1, instead of detecting it.
+  - `--cut-only`: Only cut: write each clip's `meta.json` and skip the encode, the QC, the face work and the sheet update. For Shorts that get B-roll (the recompose makes the `short.mp4`).
   - `--no-short-broll`: Ignore the per-Short B-roll in the clip's `broll/` folder and use the long-form B-roll.
   - `--plan-only`: Plan if needed, print the ranking (rank, id, verdict, score, length, title) and sync every clip to the sheet, without rendering. (Was `--dry-run`, which skipped the sheet sync.)
   - `-v`, `--verbose`: Default output is compact (ranking, one `✅ <id>  <folder>  (<len>)` line per rendered clip, warnings). `-v` adds the LLM passes, per-clip hook and segments, sub-scores and sheet row changes.
@@ -51,7 +52,7 @@ The **Short Videos** tab of the content calendar sheet (`CONTENT_CALENDAR_SHEET_
   - Status goes Candidate → Rendered when the clip's `short.mp4` exists. Any other Status (Approved, Rejected, Scheduled, Posted) is left alone.
   - Every other column follows `plan.json` and the clip's folder.
   - A row whose clip is no longer in `plan.json` (after `--replan`) is kept, with Rank cleared and Verdict `replaced`.
-* **Flow**: `phantom shorts make <project> --plan-only` (plans and syncs) → mark rows Selected in the sheet → in a Claude session, "finalize the selected Shorts": `phantom shorts make --selected`, then the `shorts-broll` skill builds each selected Short's B-roll (Sonnet subagent) and recomposes it with `--only <id>`.
+* **Flow**: `phantom shorts make <project> --plan-only` (plans and syncs) → mark rows Selected in the sheet → in a Claude session, "finalize the selected Shorts": `phantom shorts make --selected`, (add `--cut-only` when B-roll follows: it writes only `meta.json`, no encode or QC, and the B-roll recompose makes the `short.mp4`), then the `shorts-broll` skill builds each selected Short's B-roll (Sonnet subagent) and recomposes it with `--only <id>`.
 
 ### [post.py](../shorts/post.py)
 Uploads the Shorts marked **Approved** in the Short Videos tab to YouTube in one run, each scheduled to go public on its own day. YouTube only for now (TikTok, IG Reels and X later).

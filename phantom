@@ -94,7 +94,7 @@ COMMANDS=(
     "studio;vocab;k;py youtube_api.studio.cli;[metrics|dimensions]"
     "studio;dump;k;py youtube_api.studio.cli;[--out <dir>] [--periods <p>...] [--retention <int>] [--comments <int>] [--workers <int>]"
 
-    "shorts;make;;py shorts.make;[<project>] [--count <int>] [--replan] [--only <rank|id,...>] [--selected] [--face-x <0-1>] [--captions pill|punch|anton] [--no-short-broll] [--no-sheet] [--plan-only] [-v]"
+    "shorts;make;;py shorts.make;[<project>] [--count <int>] [--replan] [--only <rank|id,...>] [--selected] [--face-x <0-1>] [--captions pill|punch|anton] [--no-short-broll] [--cut-only] [--no-sheet] [--plan-only] [-v]"
     "shorts;check;;py shorts.qc;[<project>] [--only <id,...>]"
     "shorts;status;;py shorts.status;[<project>] [--approve <ids|all>] [--reject <ids>] [--dry-run] [--sheet-id <id>]"
     "shorts;sync;;py shorts.sheet;[<project>...] [--dry-run] [--sheet-id <id>]"
