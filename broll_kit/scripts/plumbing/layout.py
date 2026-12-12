@@ -285,7 +285,7 @@ NICK_GLYPHS, NICK_SPAN = 2, 30   # or this many glyph-sized crossings (not a rul
 GLYPH_MAX = 42                   # canvas px: ink longer than this in both directions is a rule, a border, a photo edge
 
 
-def ring_on_image(pts, im):
+def ring_on_image(pts, im, nicks=True):
     """Where a ring's stroke runs through text inside a screenshot: (canvas x, y, image x, y) of the first
     cluster of crossings, else None. Along the stroke, every point over the image is mapped to image px and
     called ink when a pixel under the stroke stands out from the paper around it (the median of a wider
@@ -360,7 +360,7 @@ def ring_on_image(pts, im):
         if runs[i + RING_GLYPHS - 1][0] - runs[i][0] <= RING_SPAN:
             (cx, cy), (ix, iy) = runs[i][1], runs[i][2]
             return round(cx), round(cy), ix, iy
-    gl = [r for r in runs if r[3]]
+    gl = [r for r in runs if r[3]] if nicks else []   # an underline touches its own descenders by design
     for i in range(len(gl) - NICK_GLYPHS + 1):
         if gl[i + NICK_GLYPHS - 1][0] - gl[i][0] <= NICK_SPAN:
             (cx, cy), (ix, iy) = gl[i][1], gl[i][2]
@@ -427,7 +427,7 @@ def analyse(samples, dur, face=False, geo=None):
                 marks = ('ring', 'uline')
                 rg, im = (a, b) if a.get('shape') in marks else (b, a) if b.get('shape') in marks else (None, None)
                 if rg is not None and im['kind'] == 'image' and im.get('src') and rg.get('pts') and inter(rg['box'], im['box']):
-                    cut = ring_on_image(rg['pts'], im)
+                    cut = ring_on_image(rg['pts'], im, nicks=rg['shape'] == 'ring')
                     if cut and rg['shape'] == 'ring':
                         add('ring_cuts_text', pair, 'ring %s cuts through text in screenshot %s at about (%d,%d) (image px '
                             '%d,%d): the ring is not around what it should circle, or the text around it is too close. '
