@@ -141,3 +141,27 @@ def test_ring_cuts_text_is_hard(kit):
             "pts": [[x, 120] for x in range(120, 380, 2)]}
     found = layout.analyse([(1.0, [text, ring]), (1.5, [text, ring])], 5.0, geo=([0, 0, 1920, 1080], [0, 0, 1920, 1080], []))
     assert any(code == "ring_cuts_text" for code, _ in found)
+
+
+def test_text_overlap_is_hard_and_gates_the_render(kit, tmp_path):
+    """Render-issues D2: two page texts drawn over each other (s53 "all green" on "every agent change / runs the
+    tests") are a HARD text_overlap, and the report reader render.sh and qc.py use stops on it (not only on rings)."""
+    _, layout = kit
+    from plumbing.layout_codes import HARD, hard_lines
+    assert "text_overlap" in HARD
+    lb = {"kind": "text", "id": "lb", "box": [1000, 330, 1450, 470], "lines": [[1000, 330, 1450, 400], [1000, 400, 1340, 470]],
+          "shown": 1, "size": 56, "txt": "every agent change runs the tests"}
+    al = {"kind": "text", "id": "al", "box": [960, 405, 1120, 455], "lines": [[960, 405, 1120, 455]], "shown": 1,
+          "size": 40, "txt": "all green"}
+    geo = ([0, 0, 1920, 1080], [0, 0, 1920, 1080], [])
+    found = layout.analyse([(1.0, [lb, al]), (1.5, [lb, al])], 5.0, geo=geo)
+    assert any(code == "text_overlap" for code, _ in found)
+    # moved clear (above the arrow, the label below it): no finding
+    al_ok = dict(al, box=[1000, 300, 1160, 350], lines=[[1000, 300, 1160, 350]])
+    lb_ok = dict(lb, box=[1000, 420, 1450, 560], lines=[[1000, 420, 1450, 490], [1000, 490, 1340, 560]])
+    assert not [c for c, _ in layout.analyse([(1.0, [lb_ok, al_ok]), (1.5, [lb_ok, al_ok])], 5.0, geo=geo) if c in HARD]
+    report = ['s53 s_ci               text_overlap  text al "all green" and text lb "every agent" overlap  @11.7s',
+              's12 s_intro            text_on_image text t over image sh',
+              'layout: 66 scenes, 2 findings (1 must fix)']
+    assert hard_lines(report) == [report[0]]
+    assert hard_lines(report[1:]) == []

@@ -146,12 +146,12 @@ def _film_length(video: Path, face: Path) -> Result:
 
 
 def _broll_qc(qc_txt: Path, video: Path) -> Result:
-    """The B-roll kit's own QC (black frames, frozen face, face a frame off at cuts: C1, C2, C4; rings cutting
-    through text, from layout.py: D1) on this film."""
+    """The B-roll kit's own QC (black frames, frozen face, face a frame off at cuts: C1, C2, C4; every HARD
+    layout.py finding, e.g. rings cutting through text or text on text: D1, D2) on this film."""
     lines = qc_txt.read_text().splitlines()
     fails = [l[5:] for l in lines if l.startswith("FAIL ")]
     stale = qc_txt.stat().st_mtime < video.stat().st_mtime - 600
-    issues = ("C1", "C2", "C4", "D1")
+    issues = ("C1", "C2", "C4", "D1", "D2")
     if fails:
         return Result("final.broll_qc", FAIL, f"B-roll QC failed: {'; '.join(fails)[:300]}", issues)
     if stale:

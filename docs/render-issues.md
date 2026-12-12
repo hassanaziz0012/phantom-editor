@@ -49,6 +49,7 @@ that now guard each one are described in [qc.md](qc.md) (`phantom qc check`, the
 | C6 | yes | one 1080p face `<video>` over the 2 GB plan cap | fixed (52fd414) | — |
 | C7 | yes | paths spliced into `bash -c` strings | **already fixed** (c9c738d), the entry below is wrong | — |
 | D1 | yes | `k.ring`'s flat oval clipped wide boxes; guessed image px; rings on phrases inside paragraphs | **fixed now** (ring encloses its box, `k.underline_text` for phrases) | layout.py `ring_cuts_text`, `final.broll_qc`, `test_broll_rings` |
+| D2 | yes | a scene's screenshot arrived after the only whole-film layout.py run, so the scene was never checked with its image; render.sh and qc.py then gated on `ring_cuts_text` only | **fixed now** (s53 moved; render.sh and qc.py stop on every HARD code) | render.sh `layout` stage, `final.broll_qc`, `test_text_overlap_is_hard_and_gates_the_render` |
 | D false start | yes | `repetition_review.py` ignores repeats < 30 s apart | — | `transcript.false_starts` (WARN) |
 | E1 | yes | final.mp4's existence skipped the encode | fixed (539e699); an old project with no state file still adopted final.mp4 under `--relight`, **fixed now** | `encode_stamp` |
 | E2 | yes | Colab upload dropped → silent x264 | fixed (hard fail under `--relight`); the state recorded the request, not what ran: **final.mp4 is now stamped** | `encode_stamp` |
@@ -290,6 +291,19 @@ Found while verifying (not in the list below):
   `ring_cuts_text` (hard): samples each ring's real stroke and reads the screenshot's pixels under it (many
   short ink crossings close together = cut glyphs; page text crossed by a ring too). render.sh runs it
   before Chrome and the B-roll `qc.py` fails the cut on it (`final.broll_qc`). Tests: `tests/test_broll_rings.py`.
+- **D2. Text drawn on top of text** — 2026-12-12 ("Be More Ambitious with AI Agents", s53 `s_ci` at 9:04-9:10,
+  light and dark): the green arrow annotation "all green" sat on the second line of "every agent change / runs
+  the tests". layout.py reports it as `text_overlap` (hard), but it shipped twice. Dec 9: the GitHub Actions
+  screenshot was shot at 14:56, after the only whole-film layout.py run (14:48); until then `s_ci` drew its
+  no-image fallback, so the screenshot version (whose arrow height comes from the image's measured boxes) was
+  never checked; later layout runs were scoped to the scenes being edited, and the reviewer missed the small
+  text on the contact sheet. render.sh had no layout gate. Dec 12: render.sh's new `rings` stage ran the
+  whole-film layout.py and wrote the finding to research/layout.txt, but stopped only on `ring_cuts_text`, and
+  qc.py failed the cut only on it. **Fixed**: "all green" above the arrow's tail, the label below it.
+  **Check**: render.sh's `layout` stage runs layout.py on the whole film before Chrome and stops on every HARD
+  code in `layout_codes.py` (or when layout.py fails); qc.py fails the cut on any HARD line in
+  research/layout.txt (`final.broll_qc`). `QC_FORCE=1` overrides both. Test:
+  `test_text_overlap_is_hard_and_gates_the_render`.
 - Wrong domain on screen ("hustondev" vs "hassandev") and placeholder assets — 53c37813 · 2026-11-10 (user).
 - Wrong app screenshots (Strong vs Stronger) — 6fd628d6 · 2026-11-26.
 - Scenes opening on blank paper 3–4 s, blank beat openings, sparse/half-built frames — e0637d03, f1dbf45d,

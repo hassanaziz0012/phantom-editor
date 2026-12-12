@@ -7,7 +7,8 @@ Reads research/render-plan.json (windows, face-square runs, span). Checks, on th
     that face.mp4 itself has at the same film time is in the recording, so it is noted, not failed;
   * cut alignment: at every B-roll window edge the face is matched frame by frame against face.mp4;
     the face inside a window running a frame early/late is a stutter at the cut.
-  * rings: research/layout.txt (layout.py, run by render.sh) must have no ring_cuts_text (a k.ring through text).
+  * layout: research/layout.txt (layout.py on the whole film, run by render.sh) must have no HARD finding
+    (layout_codes.HARD: overlapping text, a ring through text, text under the face square, ...).
 Writes research/qc.txt; exit 1 when anything fails (render.sh then does not deliver).
 QC_ALLOW_DARK=1 skips the black-frame check for a film that shows dark frames on purpose.
 """
@@ -19,6 +20,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hwenc  # noqa: E402
+from layout_codes import hard_lines  # noqa: E402
 
 PLAN, FACE = os.environ.get('RENDER_PLAN', 'research/render-plan.json'), 'assets/video/face.mp4'
 DARK = 24          # mean luma (16 = video black); the whiteboard and the face sit far above
@@ -154,13 +156,13 @@ def main(video):
         notes.append('only %d of %d cut edges could be checked (the face holds still at the others)' % (checked, eligible))
     lay = 'research/layout.txt'   # layout.py on the whole film (render.sh runs it before Chrome)
     if os.path.exists(lay):
-        cuts = [l.split('ring_cuts_text', 1)[1].strip() for l in open(lay) if ' ring_cuts_text ' in l]
-        if cuts:
-            problems.append('rings cut through text (%d): %s' % (len(cuts), '; '.join(cuts)[:600]))
+        hard = [' '.join(l.split()) for l in hard_lines(open(lay))]
+        if hard:
+            problems.append('layout problems that must be fixed (%d): %s' % (len(hard), '; '.join(hard)[:900]))
         if os.path.getmtime(lay) < os.path.getmtime('index.html') - 1:
-            notes.append('research/layout.txt is older than the build: re-run layout.py (rings not re-checked)')
+            notes.append('research/layout.txt is older than the build: re-run layout.py (layout not re-checked)')
     else:
-        notes.append('no research/layout.txt: rings not checked (run scripts/plumbing/layout.py)')
+        notes.append('no research/layout.txt: layout not checked (run scripts/plumbing/layout.py)')
     lines = ['qc %s: %d frames, %d freezes, %d cut edges checked' % (video, len(lum), len(freezes), checked)]
     lines += ['note ' + n for n in notes]
     lines += ['FAIL ' + p for p in problems] or ['PASS']

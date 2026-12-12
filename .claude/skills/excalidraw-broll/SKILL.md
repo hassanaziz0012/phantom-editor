@@ -100,7 +100,7 @@ Keep `broll/HANDOFF.md` updated after each step so a run can resume after rate l
      the storyboard. Don't Read the contact sheets yourself. Apply the fixes you agree with in one
      replace script.
    - `python3 scripts/tools.py check`: fix errors and `line_unread` warnings.
-   - After fixes: layout.py on the changed scenes, `bash $KIT/heavy.sh bash $KIT/snap.sh <broll> snap2 "t1,t2,..."`, and
+   - After fixes: layout.py on the changed scenes (and every scene whose asset arrived or was re-shot since), `bash $KIT/heavy.sh bash $KIT/snap.sh <broll> snap2 "t1,t2,..."`, and
      SendMessage the same reviewer the snap2 folder plus the scene ids in frame order.
 6. **Render**: `bash $KIT/heavy.sh bash $KIT/render.sh "<project>/broll"` with `run_in_background` (15-30 min). It renders,
    QCs every frame, delivers `final.mp4`, and writes `research/final-sheet.jpg`: Read it once. If QC fails

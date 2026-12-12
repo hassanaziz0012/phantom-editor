@@ -569,7 +569,7 @@ async def main(only, use_cache=True):
         os.replace(CACHE_FILE + '.tmp', CACHE_FILE)
     summary = 'layout: %d scenes, %d findings (%d must fix)' % (len(sc), total, bad)
     print(summary + (', %d unchanged scenes skipped' % cached if cached else ''))
-    if not only:   # the whole film: render.sh and qc.py read this (qc.py fails the cut on a ring_cuts_text)
+    if not only:   # the whole film: render.sh and qc.py read this and stop on any HARD line
         with open(os.path.join(ROOT, 'research', 'layout.txt'), 'w') as f:
             f.write(''.join('%s\n' % l for l in all_lines) + summary + '\n')
     return 1 if bad else 0

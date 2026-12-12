@@ -5,6 +5,7 @@
 # Stages (each one timed; the table is printed at the end and appended to research/render-timings.log):
 #   wait-face  setup.sh's background face.mp4 encode
 #   build      build.py -> index.html (previews) + render.html (packed B-roll windows) + research/render-plan.json (a --test render writes render-plan.test.json instead)
+#   layout     layout.py on the whole film (research/layout.txt): any HARD code (layout_codes.py) stops the render
 #   chrome     HyperFrames renders render.html: only the B-roll windows, no face square, no audio
 #   assemble   assemble.py (ffmpeg): face gaps from face.mp4 + packed B-roll + face square + voice/BGM/SFX
 #   verify     duration + loudness
@@ -61,14 +62,22 @@ stage build
 RENDER_SPAN="$TEST" python3 scripts/build.py | tail -1
 read -r FILM PACKED < <(python3 -c "import json;p=json.load(open('$PLAN'));print('%.1f %.1f'%(p['span'][1]-p['span'][0],p['packed_total']))")
 
-stage rings
-# A ring that cuts through text (off its target, or too tight in a dense paragraph) is not caught by any check on
-# the rendered video: layout.py reads it from the page and the screenshots (cached per scene, so this is quick).
-python3 scripts/plumbing/layout.py > /dev/null || true
-if rg -q ' ring_cuts_text ' research/layout.txt 2>/dev/null && [ "${QC_FORCE:-}" != 1 ]; then
-  rg ' ring_cuts_text ' research/layout.txt
-  echo "rings cut through text (above): fix the scenes before rendering (QC_FORCE=1 to render anyway)"
-  exit 1
+stage layout
+# Overlapping text, a ring through text, a label under the face square... none of these is caught by a check on the
+# rendered video: layout.py reads them from the page and the screenshots, on the WHOLE film (cached per scene, so
+# this is quick). Scene-scoped layout runs during review miss a scene that changed without an edit to its code (a
+# screenshot that arrived or was re-shot later), so this is the gate: every HARD code in layout_codes.py stops it.
+LRC=0; python3 scripts/plumbing/layout.py > research/layout.log 2>&1 || LRC=$?
+if [ "${QC_FORCE:-}" != 1 ]; then
+  if ! python3 scripts/plumbing/layout_codes.py research/layout.txt; then
+    echo "layout problems that must be fixed (above, research/layout.txt): fix the scenes before rendering (QC_FORCE=1 to render anyway)"
+    exit 1
+  fi
+  if [ "$LRC" != 0 ] || [ ! research/layout.txt -nt index.html ]; then
+    tail -20 research/layout.log
+    echo "layout.py failed (research/layout.log): the film's layout is not checked (QC_FORCE=1 to render anyway)"
+    exit 1
+  fi
 fi
 
 stage chrome
