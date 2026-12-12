@@ -27,7 +27,7 @@ core.setup(
     root=ROOT, total=round(TOTAL, 3), fps=FPS,
     transcript='research/words.txt',
     voice='assets/audio/voice.m4a',
-    bgm='assets/audio/bgm.m4a', bgm_volume=0.08, bgm_fade_in=2.0,
+    bgm='assets/audio/bgm.m4a', bgm_volume=0.048, bgm_fade_in=2.0,
     peaks='research/sfx-peaks.json',
     bg='#000',
     css=sketch.FONT_CSS,
