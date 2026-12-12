@@ -46,7 +46,7 @@ core.setup(
     root=ROOT, total=END, fps=FPS, width=sketch.W, height=sketch.H,
     transcript='research/words.txt',
     voice='assets/audio/voice.m4a',
-    bgm='assets/audio/bgm.m4a', bgm_volume=0.12, bgm_fade_in=0.4,
+    bgm='assets/audio/bgm.m4a', bgm_volume=0.072, bgm_fade_in=0.4,
     peaks='research/sfx-peaks.json',
     bg=theme.color('#fff'),   # make.py pads stacked beats with the canvas colour it samples
     css=sketch.FONT_CSS,

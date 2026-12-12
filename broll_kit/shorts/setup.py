@@ -258,7 +258,7 @@ def setup(project, clip_dir):
             pre = ['-ss', '%.2f' % start, '-i', src]
             norm = ''
         else:
-            pre = ['-stream_loop', '-1', '-i', bgm_lib.resolve()]
+            pre = ['-stream_loop', '-1', '-i', bgm_lib.pick(project)]   # the long video's track (picked and saved if none yet)
             norm = ',loudnorm=I=-16:TP=-1.5'
         sh(['ffmpeg', '-v', 'error', '-y'] + pre + ['-t', '%.3f' % (total + 0.5), '-af',
             'afade=t=in:d=0.4,afade=t=out:st=%.3f:d=1.2%s' % (max(0.0, total - 1.2), norm), '-c:a', 'aac', '-b:a', '160k', bgm])

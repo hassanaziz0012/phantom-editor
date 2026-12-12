@@ -30,8 +30,9 @@ to this video. The reference build is in `reference/`.
 
 - Inputs: `<project>/final.mp4` (or `final-face.mp4`), `trimmed.srt` (you read it), `trimmed-1word.srt`
   (the kit reads it). Projects live in `~/Videos/YT Projects/<name>/`; match a loose name with `ls`.
-- B-roll share 80-85%. Quiet BGM (`Hello World.mp3` from `~/Videos/Asset Library/BGM`, or pass another
-  file name to setup.sh) and SFX.
+- B-roll share 80-85%. Quiet BGM and SFX. setup.sh picks a random track from `~/Videos/Asset Library/BGM`
+  (never one of the last two videos' tracks) and saves it in `<project>/bgm.json`, so a re-run keeps it; pass a
+  file name to setup.sh only when the user names a track.
 - Real assets first: a drawing is the backup for when the real thing can't be had (see *Real assets*).
 - Ask once, up front, about real assets (step 2b). Otherwise ask only when a required input is missing or
   the user's message conflicts with these defaults, and work end-to-end. Don't upload, post or publish.

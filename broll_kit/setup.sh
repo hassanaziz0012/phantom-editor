@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Prepare <project>/broll for an Excalidraw B-roll build. Safe to re-run (never overwrites scenes.py).
-#   bash setup.sh "<project dir>" ["BGM file name in Asset Library/BGM, default: Hello World.mp3"]
+#   bash setup.sh "<project dir>" ["BGM file name in Asset Library/BGM; default: a random track (scripts/plumbing/bgm.py),
+#   saved in <project>/bgm.json"]
 # Needs in <project>: final.mp4, trimmed-1word.srt (trimmed.srt is for you to read).
 # After a delivered build, final.mp4 is the B-roll cut and the face-only original is final-face.mp4
 # (render.sh does that), so the face source is final-face.mp4 when it exists.
@@ -73,8 +74,14 @@ if [ ! -s "$B/assets/audio/voice.m4a" ] || [ "$(stat -c%s "$B/assets/audio/voice
   mv "$B/assets/audio/voice.tmp.m4a" "$B/assets/audio/voice.m4a"
 fi
 
-# BGM looped with crossfades to the video length, faded out, -16 LUFS (played at volume 0.08 in build.py)
-[ -f "$B/assets/audio/bgm.m4a" ] || python3 "$B/scripts/plumbing/bgm.py" "${2:-Hello World.mp3}" "$DUR" "$B/assets/audio/bgm.m4a"
+# BGM: this video's track (the one named here, else its saved pick, else a random one that isn't one of the last two
+# videos' tracks; bgm.py saves it in <project>/bgm.json), looped with crossfades to the video length, faded out,
+# -16 LUFS (played at volume 0.048 in build.py)
+if [ ! -f "$B/assets/audio/bgm.m4a" ]; then
+  TRACK="$(python3 "$B/scripts/plumbing/bgm.py" pick "$P" "${2:-}")"
+  echo "BGM: $(basename "$TRACK")"
+  python3 "$B/scripts/plumbing/bgm.py" "$TRACK" "$DUR" "$B/assets/audio/bgm.m4a"
+fi
 
 # SFX peaks: the kit ships them measured; only a sound added to this project's assets/sfx is measured here
 [ -f "$B/research/sfx-peaks.json" ] || cp "$KIT/assets/sfx/sfx-peaks.json" "$B/research/sfx-peaks.json"
