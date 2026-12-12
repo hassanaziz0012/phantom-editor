@@ -141,6 +141,8 @@ to finalize them:
 - A ring or push onto a phrase inside a screenshot or post (a word, not its paragraph): add the phrase to
   that asset's `texts` in its targets json and run `python3 scripts/plumbing/shoot.py --boxes-only assets/img
   <targets.json>`; it adds the phrase's own box to the asset's json without touching the PNG, so `s.r('phrase')`
-  works. If it says the page differs now, re-shoot the asset with those texts.
+  works. If it says the page differs now, re-shoot the asset with those texts. A phrase inside a paragraph
+  gets `k.underline_text('u', s.lines('phrase'), t=...)`, not a ring (a ring there crosses the lines around
+  it; layout.py fails it as `ring_cuts_text`).
 - Long-form scenes.py helpers (`rel`, `fit`, `stamp`, ...) belong to that video, not the kit: copy the few
   lines you need into this Short's scenes.py.

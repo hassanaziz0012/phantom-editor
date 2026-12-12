@@ -20,7 +20,8 @@ and the measured boxes stay exact (write straight into assets/img):
                "wait": 3}}                                       # seconds to wait after load (animated heroes)
   element and clip crops scroll to the box and shoot it in view, so they work anywhere on very tall pages.
   Selectors: "css=..." is CSS, anything else is the first element containing that text.
-Every target writes <name>.png and <name>.json: {"w", "h", "boxes": {text: [x, y, w, h] in image px or null}}.
+Every target writes <name>.png and <name>.json: {"w", "h", "boxes": {text: [x, y, w, h] in image px or null},
+"lines": {text: [[x, y, w, h, baseline (px below y), font size] per rendered line]}} (plain-text phrases only).
 A plain text box is the phrase itself (one word or a few, even across tags), the occurrence inside the crop
 first, so a ring or push can target "17 million lines" inside a paragraph; "css=..." boxes the element.
   python3 shoot.py --boxes-only OUT_DIR targets.json   re-measures texts into the existing <name>.json (merged)
@@ -127,7 +128,19 @@ FIND = r"""
     if (!rs.length) continue;
     const x0 = Math.min(...rs.map((x) => x.left)), y0 = Math.min(...rs.map((x) => x.top));
     const x1 = Math.max(...rs.map((x) => x.right)), y1 = Math.max(...rs.map((x) => x.bottom));
-    out.push([x0 + scrollX, y0 + scrollY, x1 - x0, y1 - y0]);
+    const lines = [];   // one box per rendered line (rects of inline tags on one line merged)
+    for (const x of rs) {
+      const l = lines.find((m) => Math.abs(m[1] - x.top) < 3 || Math.abs(m[3] - x.bottom) < 3);
+      if (l) { l[0] = Math.min(l[0], x.left); l[1] = Math.min(l[1], x.top); l[2] = Math.max(l[2], x.right); l[3] = Math.max(l[3], x.bottom); }
+      else lines.push([x.left, x.top, x.right, x.bottom]);
+    }
+    // baseline: an inline box's top is its baseline minus the font's ascent (canvas measures the ascent)
+    const el = a[0].parentElement, cs = getComputedStyle(el), cx = document.createElement('canvas').getContext('2d');
+    cx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;   // cs.font is '' with a font-stretch
+    const asc = cx.measureText('Hg').fontBoundingBoxAscent, em = parseFloat(cs.fontSize);
+    out.push({box: [x0 + scrollX, y0 + scrollY, x1 - x0, y1 - y0],
+              lines: lines.map((l) => [l[0] + scrollX, l[1] + scrollY, l[2] - l[0], l[3] - l[1],
+                                       Math.min(asc, l[3] - l[1]), em])});
   }
   return out;
 }
@@ -139,13 +152,15 @@ async def text_box(p, sel, clip=None):
     an occurrence inside clip; falls back to the first element containing it. "css=..." -> that element."""
     if not sel.startswith('css='):
         hits = await p.evaluate(FIND, sel)
+        hits = [h['box'] + [h['lines']] for h in hits]   # [x, y, w, h, lines]
         if clip:
             inside = [b for b in hits if clip[0] - 2 <= b[0] and b[0] + b[2] <= clip[0] + clip[2] + 2
                       and clip[1] - 2 <= b[1] and b[1] + b[3] <= clip[1] + clip[3] + 2]
             hits = inside or hits
         if hits:
-            return hits[0]
-    return await page_box(p, sel)
+            return hits[0][:4], hits[0][4]
+    b = await page_box(p, sel)
+    return b, None
 
 
 async def page_box(p, sel):
@@ -259,18 +274,22 @@ async def shoot_one(b, out, n, t):
                     raise RuntimeError('page differs from %s.png now (similarity %.2f), boxes would be off: '
                                        're-shoot it with these texts instead' % (n, sim))
             os.remove(tmp)
-        boxes = {}
+        boxes, lines = {}, {}
+        px = lambda bb: [round((bb[0] - clip[0]) * sc), round((bb[1] - clip[1]) * sc), round(bb[2] * sc), round(bb[3] * sc)]
         for text in t.get('texts', []):
-            bb = await text_box(p, text, clip)
-            boxes[text] = bb and [round((bb[0] - clip[0]) * sc), round((bb[1] - clip[1]) * sc),
-                                  round(bb[2] * sc), round(bb[3] * sc)]
+            bb, ls = await text_box(p, text, clip)
+            boxes[text] = bb and px(bb)
+            if ls:   # [x, y, w, h, baseline below y, font size], image px
+                lines[text] = [px(l[:4]) + [round(l[4] * sc), round(l[5] * sc)] for l in ls]
             if not bb:
                 print('warn %s: text %r not found' % (n, text))
         size = [old['w'], old['h']] if old else [round(clip[2] * sc), round(clip[3] * sc)]
         if old:
             boxes = dict(old['boxes'], **boxes)
-        # write a new file, never into the old one: a Short's assets are hard links to the long-form's
-        json.dump({'w': size[0], 'h': size[1], 'boxes': boxes}, open(jf + '.tmp', 'w'), indent=1)
+            lines = dict(old.get('lines', {}), **lines)
+        # write a new file, never into the old one: a Short's assets are hard links to the long-form's.
+        # "lines": a phrase's box per rendered line (for k.underline_text on a phrase that wraps)
+        json.dump({'w': size[0], 'h': size[1], 'boxes': boxes, 'lines': lines}, open(jf + '.tmp', 'w'), indent=1)
         os.replace(jf + '.tmp', jf)
         print('ok', n, '%dx%d' % tuple(size), (await p.title())[:60],
               '| boxes: %d/%d found' % (sum(1 for v in boxes.values() if v), len(boxes)) if boxes else '')

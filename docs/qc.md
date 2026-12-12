@@ -41,7 +41,7 @@ so a re-run on unchanged files is instant.
 | `true_peak` | EBU R128 true peak | > -1.0 dBTP | A8 |
 | `voice` | the voice from processed-audio.wav inside each channel of final.mp4: median gain over 200 ms blocks of speech, and the cross-correlation lag, in 5 excerpts | gain off by > 0.3 dB, or shifted > 20 ms (WARN over 2 ms) | A6, A7, A9 |
 | `encode_stamp` | the `phantom-encode/relit=…/video=…/bgm=…` comment the encode writes | `--relight` was requested and the file isn't relit | E1, E2 |
-| `broll_qc` | the B-roll kit's `research/qc.txt` | it failed; WARN when older than final.mp4 | C1, C2, C4 |
+| `broll_qc` | the B-roll kit's `research/qc.txt` (incl. rings cutting text, from layout.py) | it failed; WARN when older than final.mp4 | C1, C2, C4, D1 |
 
 ### Audio (raw-audio.wav → processed-audio.wav)
 

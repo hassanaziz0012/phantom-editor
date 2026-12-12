@@ -19,6 +19,10 @@ line per problem:
   crosses_box    a text crosses the edge of a rect / ellipse / box (half in, half out)
   line_on_text   an arrow, line, curve or polyline runs through a text (its real stroke path is sampled, not
                  its bounding box). k.strike and k.underline are exempt; they are meant to touch text.
+  ring_cuts_text a k.ring's stroke runs through a text: a page text, or text inside a screenshot (the image's
+                 pixels under the stroke are read: many short ink crossings close together = cut glyphs).
+                 The ring is off its target (guessed image px) or too tight for a dense layout. Also a
+                 k.underline_text line that runs through the next line of a screenshot.
   small_text     text smaller than 28 px
   never_shown    an element that is never fully visible before the scene exits (anchor too late, or past the end?)
   late           an element that starts in the last 0.8 s of the scene
@@ -26,13 +30,13 @@ line per problem:
                  y > 640). Move it, or give the scene face=False in board() if it really needs the full canvas.
   under_captions / under_ui   (Shorts) an element reaches into the caption band or the platform's buttons
 An element still moving fast (a card falling in from above) is measured where it comes to rest, not mid-flight.
-Exit code 1 when there is an off_canvas, text_overlap, line_on_text, label_spills, never_shown, under_face,
+Exit code 1 when there is an off_canvas, text_overlap, line_on_text, ring_cuts_text, label_spills, never_shown, under_face,
 under_captions or under_ui.
 
 A Shorts build writes research/canvas.json (canvas size, minimum text size and, per scene, the visible frame,
 safe area and keep-out zones); without it the long-form 1920x1080 rules above apply.
 """
-import asyncio, hashlib, json, os, re, sys
+import asyncio, hashlib, json, math, os, re, subprocess, sys
 
 from playwright.async_api import async_playwright
 
@@ -153,7 +157,15 @@ PROBE = r"""
   }
   for (const el of cam.querySelectorAll('.im, .lg')) {
     const b = clipBox(el.getBoundingClientRect(), el);
-    if (b) out.push({kind: el.classList.contains('im') ? 'image' : 'logo', id: strip(el.id) || '?', box: b, shown: shown(el, b)});
+    if (!b) continue;
+    const it = {kind: el.classList.contains('im') ? 'image' : 'logo', id: strip(el.id) || '?', box: b, shown: shown(el, b)};
+    const im = it.kind === 'image' && el.querySelector('img');
+    if (im && im.naturalWidth && im.offsetWidth) {   // image px -> canvas (object-fit:cover, top left), for ring_cuts_text
+      const r = im.getBoundingClientRect(), k = r.width / im.offsetWidth;
+      it.src = im.getAttribute('src');
+      it.map = [r.left, r.top, Math.max(im.offsetWidth / im.naturalWidth, im.offsetHeight / im.naturalHeight) * k];
+    }
+    out.push(it);
   }
   for (const el of cam.querySelectorAll('img')) {
     if (el.closest('.im,.lg')) continue;
@@ -174,13 +186,14 @@ PROBE = r"""
     const b = clipBox({left: x0, top: y0, right: x1, bottom: y1}, svg);
     const host = svg.closest('.bx');
     let pts = null;   // strokes: points along the drawn part of the real path, for line_on_text
-    if (!host && ['arrow', 'line', 'curve', 'poly'].includes(svg.dataset.k)) {
+    if (!host && ['arrow', 'line', 'curve', 'poly', 'ring', 'uline'].includes(svg.dataset.k)) {
       pts = [];
+      const step = ['ring', 'uline'].includes(svg.dataset.k) ? 2 : 5;   // rings: dense enough to see each glyph it crosses
       for (const p of svg.querySelectorAll('.o path')) {
         const L = p.getTotalLength(), cs = getComputedStyle(p), m = p.getScreenCTM();
         const arr = num(cs.strokeDasharray), off = num(cs.strokeDashoffset);
         const len = arr ? Math.max(0, Math.min(L, arr - Math.abs(off))) : L;
-        for (let s = 0; s <= len && pts.length < 4000; s += 5) {
+        for (let s = 0; s <= len && pts.length < 4000; s += step) {
           const q = p.getPointAtLength(s);
           pts.push([Math.round(q.x * m.a + q.y * m.c + m.e), Math.round(q.x * m.b + q.y * m.d + m.f)]);
         }
@@ -246,6 +259,115 @@ def fmt(b):
     return '(%d,%d %dx%d)' % (b[0], b[1], b[2] - b[0], b[3] - b[1])
 
 
+_PIX = {}
+
+
+def pixels(src):
+    """(w, h, luma bytes, alpha bytes) of an image under ROOT, decoded once with ffmpeg (no PIL here)."""
+    if src not in _PIX:
+        p = os.path.join(ROOT, src)
+        try:
+            out = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
+                                  'stream=width,height', '-of', 'csv=p=0', p], capture_output=True, text=True, check=True)
+            w, h = (int(v) for v in out.stdout.strip().split(',')[:2])
+            raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', p, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'ya8', '-'],
+                                 capture_output=True, check=True).stdout
+            _PIX[src] = (w, h, raw[0::2], raw[1::2]) if len(raw) == 2 * w * h else None
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            _PIX[src] = None
+    return _PIX[src]
+
+
+RING_INK = 70        # a pixel this far (0-255 luma) from the paper around it is ink (text, an icon's line)
+RING_GLYPHS = int(os.environ.get('RING_GLYPHS', 5))    # this many separate ink crossings within RING_SPAN px of
+RING_SPAN = float(os.environ.get('RING_SPAN', 140))    # the stroke = the ring cuts text
+NICK_GLYPHS, NICK_SPAN = 2, 30   # or this many glyph-sized crossings (not a rule or border) this close: one letter cut
+GLYPH_MAX = 42                   # canvas px: ink longer than this in both directions is a rule, a border, a photo edge
+
+
+def ring_on_image(pts, im):
+    """Where a ring's stroke runs through text inside a screenshot: (canvas x, y, image x, y) of the first
+    cluster of crossings, else None. Along the stroke, every point over the image is mapped to image px and
+    called ink when a pixel under the stroke stands out from the paper around it (the median of a wider
+    window that is mostly one flat colour, so a photo's texture doesn't count). Text the ring cuts shows as
+    many short ink crossings close together; a ring on empty paper, or one that crosses a single rule or
+    border, has none or one."""
+    px = pixels(im['src'])
+    if not px:
+        return None
+    iw, ih, lum, alpha = px
+    mx, my, sc = im['map']
+    x0, y0, x1, y1 = im['box']
+    r_in = max(1, round(1.5 / sc))           # under the 3-4 px stroke
+    r_bg = max(4, round(10 / sc))            # the paper around it
+    st = max(1, r_bg // 5)
+
+    def ink_at(ix, iy):
+        vals = [lum[j * iw + i] for j in range(max(0, iy - r_bg), min(ih, iy + r_bg + 1), st)
+                for i in range(max(0, ix - r_bg), min(iw, ix + r_bg + 1), st) if alpha[j * iw + i] > 127]
+        if len(vals) < 8:
+            return False
+        vals.sort()
+        bg = vals[len(vals) // 2]
+        if sum(abs(v - bg) <= 18 for v in vals) < 0.55 * len(vals):   # not flat paper (a photo, a gradient)
+            return False
+        return any(alpha[j * iw + i] > 127 and abs(lum[j * iw + i] - bg) > RING_INK
+                   for j in range(max(0, iy - r_in), min(ih, iy + r_in + 1))
+                   for i in range(max(0, ix - r_in), min(iw, ix + r_in + 1)))
+
+    def glyph_like(ix, iy):
+        """The ink under the stroke here is a letter, not a rule or a border: its contiguous ink is short both
+        across and along (a rule runs on for hundreds of px in one direction)."""
+        hits = [(i, j) for j in range(max(0, iy - r_in), min(ih, iy + r_in + 1))
+                for i in range(max(0, ix - r_in), min(iw, ix + r_in + 1)) if alpha[j * iw + i] > 127]
+        if not hits:
+            return False
+        bg = sorted(lum[j * iw + i] for j in range(max(0, iy - r_bg), min(ih, iy + r_bg + 1), st)
+                    for i in range(max(0, ix - r_bg), min(iw, ix + r_bg + 1), st))
+        bg = bg[len(bg) // 2]
+        i0, j0 = max(hits, key=lambda q: abs(lum[q[1] * iw + q[0]] - bg))
+        ink = lambda i, j: 0 <= i < iw and 0 <= j < ih and abs(lum[j * iw + i] - bg) > RING_INK
+        lim = round(GLYPH_MAX / sc)
+
+        def span(di, dj):
+            n = 0
+            while n < lim and (ink(i0 + di * (n + 1), j0 + dj * (n + 1)) or ink(i0 + di * (n + 2), j0 + dj * (n + 2))):
+                n += 1
+            return n
+        return span(1, 0) + span(-1, 0) < lim and span(0, 1) + span(0, -1) < lim
+
+    runs, prev, last = [], False, None   # runs: path position (px along the stroke) where each crossing starts
+    dist = 0.0
+    for p in pts:
+        if last is not None:
+            step = math.hypot(p[0] - last[0], p[1] - last[1])
+            dist += step if step < 20 else 0   # the second rough pass starts elsewhere: no jump in distance
+            if step >= 20:
+                prev = False
+        last = p
+        if not (x0 + 2 < p[0] < x1 - 2 and y0 + 2 < p[1] < y1 - 2):
+            prev = False
+            continue
+        ix, iy = int((p[0] - mx) / sc), int((p[1] - my) / sc)
+        hit = 0 <= ix < iw and 0 <= iy < ih and ink_at(ix, iy)
+        if hit and not prev:
+            runs.append((dist, p, (ix, iy), glyph_like(ix, iy)))
+        prev = hit
+    if os.environ.get('RING_DEBUG'):
+        print('ring_on_image %s: %d pts over image, crossings at %s' % (im['id'], sum(1 for p in pts if x0 < p[0] < x1 and y0 < p[1] < y1),
+              [(round(d), q[0], q[1], g) for d, q, _, g in runs][:30]), file=sys.stderr)
+    for i in range(len(runs) - RING_GLYPHS + 1):
+        if runs[i + RING_GLYPHS - 1][0] - runs[i][0] <= RING_SPAN:
+            (cx, cy), (ix, iy) = runs[i][1], runs[i][2]
+            return round(cx), round(cy), ix, iy
+    gl = [r for r in runs if r[3]]
+    for i in range(len(gl) - NICK_GLYPHS + 1):
+        if gl[i + NICK_GLYPHS - 1][0] - gl[i][0] <= NICK_SPAN:
+            (cx, cy), (ix, iy) = gl[i][1], gl[i][2]
+            return round(cx), round(cy), ix, iy
+    return None
+
+
 def analyse(samples, dur, face=False, geo=None):
     """samples: [(t, items)] -> {(code, ids): message}, keeping the first time each problem is seen.
     face: the scene shows the face square, so nothing may reach into FACE_BOX.
@@ -302,6 +424,20 @@ def analyse(samples, dur, face=False, geo=None):
                     if ov > 0.12:
                         add('text_overlap', pair, 'text %s "%s" and text %s "%s" overlap' % (a['id'], a['txt'], b['id'], b['txt']), t)
                     continue
+                marks = ('ring', 'uline')
+                rg, im = (a, b) if a.get('shape') in marks else (b, a) if b.get('shape') in marks else (None, None)
+                if rg is not None and im['kind'] == 'image' and im.get('src') and rg.get('pts') and inter(rg['box'], im['box']):
+                    cut = ring_on_image(rg['pts'], im)
+                    if cut and rg['shape'] == 'ring':
+                        add('ring_cuts_text', pair, 'ring %s cuts through text in screenshot %s at about (%d,%d) (image px '
+                            '%d,%d): the ring is not around what it should circle, or the text around it is too close. '
+                            'Put it on a measured box (s.r(\'text\')), or k.underline_text a phrase inside a paragraph'
+                            % ((rg['id'], im['id']) + cut), t)
+                    elif cut:
+                        add('ring_cuts_text', pair, 'underline %s runs through text in screenshot %s at about (%d,%d) (image '
+                            'px %d,%d): it sits on the next line. Use s.lines() (measured baselines) for its lines'
+                            % ((rg['id'], im['id']) + cut), t)
+                    continue
                 tx, other = (a, b) if ka == 'text' else (b, a) if kb == 'text' else (None, None)
                 if tx is not None and other['kind'] == 'image':
                     if sum(inter(ink(l), other['box']) for l in tx['lines']) / max(1.0, sum(area(ink(l)) for l in tx['lines'])) > 0.25:
@@ -310,6 +446,13 @@ def analyse(samples, dur, face=False, geo=None):
                     for l in tx['lines']:
                         x0, y0, x1, y1 = ink(l)
                         hit = [p for p in other['pts'] if x0 + 3 < p[0] < x1 - 3 and y0 + 3 < p[1] < y1 - 3]
+                        if other['shape'] == 'uline':
+                            continue   # an underline touches its own text's descenders by design
+                        if len(hit) >= 2 and other['shape'] == 'ring':
+                            add('ring_cuts_text', pair, 'ring %s runs through text %s "%s" %s at about (%d,%d): ring a box '
+                                'that holds the whole text, or underline / mark it instead' % (other['id'], tx['id'], tx['txt'],
+                                                                                          fmt(ink(l)), hit[0][0], hit[0][1]), t)
+                            break
                         if len(hit) >= 2:
                             add('line_on_text', pair, '%s %s runs through text %s "%s" %s at about (%d,%d): move the text '
                                 'clear of the stroke or re-route the %s' % (other['shape'], other['id'], tx['id'], tx['txt'],
@@ -372,7 +515,7 @@ async def main(only, use_cache=True):
         cache = json.load(open(CACHE_FILE)) if use_cache else {}
     except (OSError, ValueError):
         cache = {}
-    new_cache, cached = {}, 0
+    new_cache, cached, all_lines = {}, 0, []
     bad = total = 0
     async with async_playwright() as pw:
         br = await pw.chromium.launch()
@@ -385,6 +528,7 @@ async def main(only, use_cache=True):
                 new_cache[sid] = hit
                 for code, line in hit['lines']:
                     print(line)
+                    all_lines.append(line)
                     total += 1
                     bad += code in HARD
                 continue
@@ -415,6 +559,7 @@ async def main(only, use_cache=True):
                 line = '%s %-18s %-13s %s' % (sid, name[:18], code, msg)
                 print(line)
                 lines.append((code, line))
+                all_lines.append(line)
                 total += 1
                 bad += code in HARD
             new_cache[sid] = {'key': key, 'lines': lines}
@@ -422,8 +567,11 @@ async def main(only, use_cache=True):
     if use_cache:   # scenes not in this run (only=...) keep their entries
         json.dump({**{k: v for k, v in cache.items() if k not in new_cache}, **new_cache}, open(CACHE_FILE + '.tmp', 'w'))
         os.replace(CACHE_FILE + '.tmp', CACHE_FILE)
-    print('layout: %d scenes, %d findings (%d must fix)%s' % (len(sc), total, bad,
-                                                              ', %d unchanged scenes skipped' % cached if cached else ''))
+    summary = 'layout: %d scenes, %d findings (%d must fix)' % (len(sc), total, bad)
+    print(summary + (', %d unchanged scenes skipped' % cached if cached else ''))
+    if not only:   # the whole film: render.sh and qc.py read this (qc.py fails the cut on a ring_cuts_text)
+        with open(os.path.join(ROOT, 'research', 'layout.txt'), 'w') as f:
+            f.write(''.join('%s\n' % l for l in all_lines) + summary + '\n')
     return 1 if bad else 0
 
 

@@ -146,6 +146,31 @@ const RISE=(s,t,o={})=>tl.fromTo(s,{opacity:0,y:o.y??30,filter:'blur(6px)'},{opa
 
 
 # ---------------------------------------------------------------- the per-scene builder
+def ring_points(x, y, w, h, sw=4):
+    """Points of k.ring's pen path around the box (x, y, w, h): a superellipse through a point `m` px
+    outside every corner, so the box (and the rough jitter of the stroke) is always inside it. Wide or tall
+    boxes get a flatter, squarer loop that hugs their long sides; near-square ones an oval. The path starts
+    at the top, goes round once and overshoots its start, spiralling out a little so the overlap shows."""
+    m = sw / 2 + 6                          # past the box: half the stroke + rough.js's jitter
+    long_, short = max(w, h) / 2 + m, min(w, h) / 2 + m
+    f = min(1.0, max(0.0, (max(w, h) / max(1.0, min(w, h)) - 1) / 3))   # 0 square .. 1 at 4:1 and wider
+    n = 2.4 + 3.6 * f                       # 6 (a rounded pill) for a line of text
+    q = 2 ** (-1 / n)                       # even split: the corner at the same fraction of both radii
+    rs = q + (0.93 - q) * f                 # wide: little room on the short side, more along the long one
+    rl = (1 - rs ** n) ** (1 / n)
+    a, b = (long_ / rl, short / rs) if w >= h else (short / rs, long_ / rl)
+    cx, cy, e = x + w / 2, y + h / 2, 2 / n
+    t0, over, steps = -0.62 * math.pi, 0.4, 84
+    pts = []
+    for i in range(steps + 1):
+        th = t0 + (2 * math.pi + over) * i / steps
+        grow = 1 + 0.045 * max(0.0, (th - t0 - 2 * math.pi + 0.9) / (0.9 + over))   # only the tail, only outwards
+        c, s = math.cos(th), math.sin(th)
+        pts.append((round(cx + grow * a * math.copysign(abs(c) ** e, c), 1),
+                    round(cy + grow * b * math.copysign(abs(s) ** e, s), 1)))
+    return pts
+
+
 def png_size(p):
     """(width, height) of a PNG from its header (no PIL needed)."""
     with open(p, 'rb') as f:
@@ -158,8 +183,9 @@ def png_size(p):
 
 class Shot:
     """A placed screenshot: maps image pixels and shoot.py's measured boxes to canvas coordinates."""
-    def __init__(self, src, x, y, scale, boxes, w, h):
+    def __init__(self, src, x, y, scale, boxes, w, h, lines=None):
         self.src, self.x, self.y, self.s, self.boxes, self.w, self.h = src, x, y, scale, boxes, w, h
+        self.line_boxes = lines or {}
 
     def pt(self, px, py):
         return round(self.x + px * self.s), round(self.y + py * self.s)
@@ -178,6 +204,15 @@ class Shot:
                            % (self.src, key, sorted(self.boxes)))
         x, y = self.pt(b[0], b[1])
         return x - pad, y - pad, round(b[2] * self.s) + 2 * pad, round(b[3] * self.s) + 2 * pad
+
+    def lines(self, key):
+        """Canvas boxes (x, y, w, h[, baseline, font size]), one per rendered line, of a measured phrase (for
+        k.underline_text). A json measured before shoot.py saved lines gives the phrase's box as one line."""
+        key_ = key if key in self.line_boxes else next((k_ for k_ in self.line_boxes if k_.startswith(key)), None)
+        if key_ is None:
+            return [self.r(key, pad=0)]
+        return [(*self.pt(b[0], b[1]), round(b[2] * self.s), round(b[3] * self.s))
+                + ((b[4] * self.s, b[5] * self.s) if len(b) > 5 else ()) for b in self.line_boxes[key_]]
 
 
 class Sk:
@@ -306,12 +341,24 @@ class Sk:
         return self.curve(sid, [[x, y], [x + w * 0.5, y + 6], [x + w, y - 2]], t, d, k_='underline', stroke=color, sw=sw, rough_=1.2)
 
     def ring(self, sid, x, y, w, h, t=None, color=RED, sw=4, d=0.5):
-        """Hand circle around a box (x, y, w, h). A flat box (one line of text, w >= 4h) gets a tight oval that
-        clips its corners, not one ~3 lines tall; for one line inside a paragraph prefer k.underline or k.mark,
-        since any ring there crosses the lines above and below."""
-        if w >= 4 * h:
-            return self.ellipse(sid, x + w / 2, y + h / 2, w * 1.08 + 36, h + 30, t, d, k_='ring', stroke=color, sw=sw, rough_=1.2)
-        return self.ellipse(sid, x + w / 2, y + h / 2, w * 1.18 + 30, h * 1.35 + 26, t, d, k_='ring', stroke=color, sw=sw, rough_=1.6)
+        """Hand circle around a box (x, y, w, h): the whole box stays inside it, corners included. Wide boxes
+        (a headline, a line of text) get a rounded, squarish oval that hugs the text; rounder boxes an oval.
+        The pen overshoots its start a little, like a real hand circle. Put it on a measured box
+        (`s.r('text')`), never on guessed pixels. For one line inside a paragraph use k.underline or k.mark:
+        any ring there crosses the lines above and below (layout.py flags that as ring_cuts_text)."""
+        return self.curve(sid, ring_points(x, y, w, h, sw), t, d, k_='ring', stroke=color, sw=sw, rough_=0.9, bow=0.6)
+
+    def underline_text(self, sid, lines, t=None, color=RED, sw=4, d=0.35):
+        """Underline a phrase line by line: `lines` = s.lines('phrase') (a screenshot) or [(x, y, w, h), ...].
+        Each line's underline sits just under its glyphs, in the gap above the next line, and draws after the
+        one before. Use it for a phrase inside a paragraph, where any k.ring crosses the lines around it."""
+        for i, ln in enumerate(lines):
+            x, y, w, h = ln[:4]
+            # a typographic underline: baseline + 0.12 em when shoot.py measured it, else the bottom of the line box
+            yy = min(y + h, y + ln[4] + 0.12 * ln[5]) + sw / 2 if len(ln) > 5 else y + h + sw / 2
+            self.curve('%s%d' % (sid, i), [[x - 2, yy], [x + w * 0.5, yy + 2], [x + w + 2, yy - 1]],
+                       None if t is None else t + i * d * 0.9, d, k_='uline', stroke=color, sw=sw, rough_=0.8)
+        return sid
 
     def mark(self, sid, x, y, w, h, t=None, color=YEL_BG, d=0.4):
         """Highlighter behind text: solid rough fill, wiped in."""
@@ -453,8 +500,9 @@ class Sk:
         h = round(w * ih / iw) + top
         self.img(sid, src, x, y, w, h, t=t, url=url, frame=frame, d=d, bar=bar)
         side = root_path(src)[:-4] + '.json'
-        boxes = json.load(open(side))['boxes'] if os.path.exists(side) else {}
-        return Shot(src, x, y + top, w / iw, boxes, w, h - top)
+        meta = json.load(open(side)) if os.path.exists(side) else {}
+        boxes, lines = meta.get('boxes', {}), meta.get('lines', {})
+        return Shot(src, x, y + top, w / iw, boxes, w, h - top, lines)
 
     def logo(self, sid, name, x, y, size, t=None, color=None, anim='pop'):
         """Brand logo. `name` = a simple-icons slug (claude, upwork, cloudflare, notion, github, ...; see

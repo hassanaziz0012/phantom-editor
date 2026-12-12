@@ -58,6 +58,12 @@ Gotchas so the next run inherits the fix.
 
 ## Gotchas (already solved; don't re-learn)
 
+- Rings: `k.ring` encloses its whole box (a superellipse through points outside every corner); the old
+  flat oval clipped wide boxes. A ring on a phrase inside a paragraph cuts the lines around it whatever its
+  shape: use `k.underline_text` with `s.lines()` (shoot.py saves per-line boxes + baseline; re-measure an
+  older shot with `shoot.py --boxes-only`). layout.py `ring_cuts_text` reads the screenshot's pixels under
+  every ring; render.sh runs layout.py before Chrome and stops on it, qc.py fails the cut on it.
+
 - HyperFrames needs keyframes at most ~1 s apart or face clips freeze. The pipeline encodes `final.mp4`
   with `-g 30`, so setup.sh just copies its video stream. It re-encodes only an older `final.mp4` whose
   keyframes are seconds apart. build.py only puts face

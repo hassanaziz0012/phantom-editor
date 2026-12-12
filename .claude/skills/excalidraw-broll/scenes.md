@@ -11,7 +11,11 @@ text you asked it to measure; Chrome shots don't.
 - Show a screenshot with `s = k.shot(sid, 'assets/img/x.png', x, y, w=...)` (or `h=`): it draws the
   sketchy browser frame, sizes the other side from the PNG so nothing is cropped, and returns a Shot.
   Put rings, rects and marks on measured boxes: `k.ring('r', *s.r('Possible scam'), t=...)`; `s.pt(px, py)`
-  maps any image pixel. Never place them by eye.
+  maps any image pixel. Never place them by eye, and never use `s.r_img` guesses when the json has the box.
+- Ring only what stands clear of other text (a headline, a button, a number on its own). A phrase inside a
+  paragraph, a tweet or a table gets `k.underline_text('u', s.lines('phrase'), t=...)` (one underline per
+  line it wraps to): any ring there crosses the lines above and below. layout.py fails a ring whose stroke
+  runs through text, on the page or inside a screenshot (`ring_cuts_text`), and render.sh won't render it.
   `k.img(...)` is the low-level version (you size it; object-fit crops a wrong aspect). For images with no
   measured json (Chrome shots), `s.r_img(px, py, pw, ph, pad=)` maps an image-pixel box to a canvas box.
 - **Screen recordings** (scroll through a live site, sliders, scroll animations): ask the agent for one with
@@ -48,12 +52,13 @@ k.line(sid, x1, y1, x2, y2, t=)              k.poly(sid, pts, t=, closed=False) 
 k.arrow(sid, [(x,y),(x,y),...], t=, head=24, both=False, stroke=, sw=)   # >2 points = curved
 k.check(sid, x, y, s=1, t=, color=GREEN)     k.cross(sid, x, y, s=1, t=)     # with click/pop SFX
 k.strike(sid, x, y, w, t=)  k.underline(sid, x, y, w, t=, color=)  k.ring(sid, x, y, w, h, t=)   # ring = hand circle
+k.underline_text(sid, s.lines('phrase'), t=, color=RED)   # a phrase inside a paragraph, line by line
 k.mark(sid, x, y, w, h, t=, color=YEL_BG)    # highlighter wiped in behind text
 # text: anim 'write' (hand-written wipe, one line after another; d = time for ALL lines, so long text gets
 # a long d) | 'pop' | 'rise' | 'fade'; align 'l'|'c'|'r' (x is the anchor)
 k.text(sid, x, y, 'text\nlines', size, t=, color=, w=None, align='l', anim='write', d=None, code=False)
 k.box(sid, x, y, w, h, 'label', size, t=, stroke=, fill=, anim='draw'|'pop', shape='rectangle'|'ellipse', code=)
-s = k.shot(sid, 'assets/img/x.png', x, y, w=None, h=None, t=None, url=None)  # s.r('text') -> (x,y,w,h), s.pt(px,py)
+s = k.shot(sid, 'assets/img/x.png', x, y, w=None, h=None, t=None, url=None)  # s.r('text') -> (x,y,w,h), s.pt(px,py), s.lines('text')
 k.img(sid, 'assets/img/x.png', x, y, w, h, t=None, url='site.com/path', bar=52)
 k.video(sid, 'assets/video/rec.mp4', x, y, w, t=, dur=, url=)   # screen recording in a browser frame
 k.logo(sid, 'simpleicons-slug', x, y, size, t=, color=None)

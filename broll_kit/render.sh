@@ -61,6 +61,16 @@ stage build
 RENDER_SPAN="$TEST" python3 scripts/build.py | tail -1
 read -r FILM PACKED < <(python3 -c "import json;p=json.load(open('$PLAN'));print('%.1f %.1f'%(p['span'][1]-p['span'][0],p['packed_total']))")
 
+stage rings
+# A ring that cuts through text (off its target, or too tight in a dense paragraph) is not caught by any check on
+# the rendered video: layout.py reads it from the page and the screenshots (cached per scene, so this is quick).
+python3 scripts/plumbing/layout.py > /dev/null || true
+if rg -q ' ring_cuts_text ' research/layout.txt 2>/dev/null && [ "${QC_FORCE:-}" != 1 ]; then
+  rg ' ring_cuts_text ' research/layout.txt
+  echo "rings cut through text (above): fix the scenes before rendering (QC_FORCE=1 to render anyway)"
+  exit 1
+fi
+
 stage chrome
 rm -f renders/.progress.json
 ( while sleep 30; do python3 "$KIT/progress.py" "$B" > research/progress.tmp 2>/dev/null \

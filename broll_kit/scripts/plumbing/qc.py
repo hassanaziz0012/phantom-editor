@@ -7,6 +7,7 @@ Reads research/render-plan.json (windows, face-square runs, span). Checks, on th
     that face.mp4 itself has at the same film time is in the recording, so it is noted, not failed;
   * cut alignment: at every B-roll window edge the face is matched frame by frame against face.mp4;
     the face inside a window running a frame early/late is a stutter at the cut.
+  * rings: research/layout.txt (layout.py, run by render.sh) must have no ring_cuts_text (a k.ring through text).
 Writes research/qc.txt; exit 1 when anything fails (render.sh then does not deliver).
 QC_ALLOW_DARK=1 skips the black-frame check for a film that shows dark frames on purpose.
 """
@@ -151,6 +152,15 @@ def main(video):
         # An edge where the face holds still has no clear match and is skipped: say how many went unchecked, so a
         # PASS isn't read as "every cut checked" (render-issues C2).
         notes.append('only %d of %d cut edges could be checked (the face holds still at the others)' % (checked, eligible))
+    lay = 'research/layout.txt'   # layout.py on the whole film (render.sh runs it before Chrome)
+    if os.path.exists(lay):
+        cuts = [l.split('ring_cuts_text', 1)[1].strip() for l in open(lay) if ' ring_cuts_text ' in l]
+        if cuts:
+            problems.append('rings cut through text (%d): %s' % (len(cuts), '; '.join(cuts)[:600]))
+        if os.path.getmtime(lay) < os.path.getmtime('index.html') - 1:
+            notes.append('research/layout.txt is older than the build: re-run layout.py (rings not re-checked)')
+    else:
+        notes.append('no research/layout.txt: rings not checked (run scripts/plumbing/layout.py)')
     lines = ['qc %s: %d frames, %d freezes, %d cut edges checked' % (video, len(lum), len(freezes), checked)]
     lines += ['note ' + n for n in notes]
     lines += ['FAIL ' + p for p in problems] or ['PASS']

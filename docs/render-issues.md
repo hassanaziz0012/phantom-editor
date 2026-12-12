@@ -48,6 +48,7 @@ that now guard each one are described in [qc.md](qc.md) (`phantom qc check`, the
 | C5 | yes, not reproduced | **no stall detector existed** (the entry below is wrong) | **watchdog added now** in assemble.py (no progress for 180 s → killed) | — |
 | C6 | yes | one 1080p face `<video>` over the 2 GB plan cap | fixed (52fd414) | — |
 | C7 | yes | paths spliced into `bash -c` strings | **already fixed** (c9c738d), the entry below is wrong | — |
+| D1 | yes | `k.ring`'s flat oval clipped wide boxes; guessed image px; rings on phrases inside paragraphs | **fixed now** (ring encloses its box, `k.underline_text` for phrases) | layout.py `ring_cuts_text`, `final.broll_qc`, `test_broll_rings` |
 | D false start | yes | `repetition_review.py` ignores repeats < 30 s apart | — | `transcript.false_starts` (WARN) |
 | E1 | yes | final.mp4's existence skipped the encode | fixed (539e699); an old project with no state file still adopted final.mp4 under `--relight`, **fixed now** | `encode_stamp` |
 | E2 | yes | Colab upload dropped → silent x264 | fixed (hard fail under `--relight`); the state recorded the request, not what ran: **final.mp4 is now stamped** | `encode_stamp` |
@@ -278,6 +279,17 @@ Found while verifying (not in the list below):
 - Arrows cutting through text labels — f9dd99d7 · 2026-11-26 (user: "make sure it can never happen again";
   layout checker now tests arrow paths vs text).
 - List-card number not centred in circle — 7c37e547 · 2026-11-16 (user).
+- **D1. Rings ("circles") cutting through text** — 2026-12-12 (user, "Be More Ambitious with AI Agents",
+  Quanta headline; seen in light and dark). Three causes: `k.ring` drew a flat ellipse that clipped the
+  corners of any wide box by design; scenes placed rings on guessed image px (`s.r_img(...)`) although a
+  measured box existed (the Quanta ring sat 38 px low); and rings were drawn on phrases inside tweet
+  paragraphs, where any ring crosses the lines above and below. 14 rings in the three Dec 9-11 videos cut
+  text. **Fixed**: `k.ring` is a superellipse through points outside every corner of its box (it always
+  encloses it); phrases in a paragraph get `k.underline_text(sid, s.lines('phrase'))` (shoot.py now saves
+  each phrase's per-line boxes and baseline); scenes use measured boxes. **Check**: layout.py
+  `ring_cuts_text` (hard): samples each ring's real stroke and reads the screenshot's pixels under it (many
+  short ink crossings close together = cut glyphs; page text crossed by a ring too). render.sh runs it
+  before Chrome and the B-roll `qc.py` fails the cut on it (`final.broll_qc`). Tests: `tests/test_broll_rings.py`.
 - Wrong domain on screen ("hustondev" vs "hassandev") and placeholder assets — 53c37813 · 2026-11-10 (user).
 - Wrong app screenshots (Strong vs Stronger) — 6fd628d6 · 2026-11-26.
 - Scenes opening on blank paper 3–4 s, blank beat openings, sparse/half-built frames — e0637d03, f1dbf45d,
