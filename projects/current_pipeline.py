@@ -23,6 +23,10 @@ Stages:
                          Needs a new title & thumbnail; goes back to Uploaded once the title or
                          thumbnail on YouTube no longer matches metadata.json / the local thumbnails,
                          or once repackaging is skipped with `phantom meta skip-repackage`.
+ 10. Repurpose         - Uploaded, but no Shorts have been built from it yet (no clip folder under
+                         shorts/). Run the repurpose-shorts skill on it; it goes to Uploaded once
+                         `phantom shorts make` has rendered at least one clip. Needs Repackaging
+                         comes first when a video needs both.
 
 Projects recorded without a thumbnail still advance by their files, with "design thumbnail" added
 to their next step until one exists.
@@ -71,8 +75,11 @@ GENERATED_VIDEO_STEMS = frozenset({
     "after-trim-silences",   # older pipelines' intermediates
     "after-audio-processing",
 })
-# Post-upload flag, outside the 1-8 pipeline
+# Post-upload flags, outside the 1-8 pipeline
 REPACKAGE_STAGE = 9
+REPURPOSE_STAGE = 10
+SHORTS_DIRNAME = "shorts"
+SHORTS_PLAN_FILENAME = "plan.json"
 OUTLINE_FILENAME = "outline.md"
 OUTLINE_SECTIONS = ("Hook", "Outline")
 # Marks where in the video to ask viewers to like & subscribe; must appear somewhere in outline.md.
@@ -110,6 +117,10 @@ class VideoProject:
     performance_check: Optional[dict] = None
     # Why the performance check can never run for this video (it is then never retried)
     performance_check_skipped: Optional[str] = None
+    # shorts/plan.json exists (`phantom shorts make --plan-only` has ranked the clips)
+    shorts_planned: bool = False
+    # Clip folders under shorts/ (one per Short rendered by `phantom shorts make`)
+    shorts_built: int = 0
     stage_num: int = 1
     stage_name: str = "New"
     next_step: str = ""
@@ -159,6 +170,8 @@ class VideoProject:
             "uploaded_date": self.uploaded_date,
             "performance_check": self.performance_check,
             "performance_check_skipped": self.performance_check_skipped,
+            "shorts_planned": self.shorts_planned,
+            "shorts_built": self.shorts_built,
         }
 
 
@@ -469,6 +482,9 @@ def analyze_project(project_dir: Path) -> VideoProject:
 
     for item in project_dir.iterdir():
         if item.is_dir():
+            if item.name == SHORTS_DIRNAME:
+                project.shorts_planned = (item / SHORTS_PLAN_FILENAME).is_file()
+                project.shorts_built = sum(1 for d in item.iterdir() if d.is_dir() and not d.name.startswith("."))
             continue
 
         stem_lower = item.stem.lower()
@@ -541,7 +557,20 @@ def analyze_project(project_dir: Path) -> VideoProject:
         )
         project.status_color = colors.RED
 
-    # Stage 8: Uploaded (metadata.json contains a valid YouTube URL)
+    # Stage 10: Repurpose (uploaded, no Shorts built from it yet)
+    elif project.yt_url and not project.shorts_built:
+        project.stage_num = REPURPOSE_STAGE
+        project.stage_name = "Repurpose"
+        if project.shorts_planned:
+            project.next_step = (
+                "Clips are ranked: set Decision = Selected in the Short Videos sheet, "
+                "then run /repurpose-shorts again to render them"
+            )
+        else:
+            project.next_step = "Turn it into Shorts: run /repurpose-shorts on this project"
+        project.status_color = colors.MAGENTA
+
+    # Stage 8: Uploaded (metadata.json contains a valid YouTube URL, Shorts built)
     elif project.yt_url:
         project.stage_num = 8
         project.stage_name = "Uploaded"
@@ -565,7 +594,8 @@ def analyze_project(project_dir: Path) -> VideoProject:
             check_info = f" Performance check skipped: {project.performance_check_skipped}"
         else:
             check_info = " Performance check runs 48h after publish."
-        project.next_step = f"Video uploaded to YouTube{date_info}! All pipeline stages complete! 🚀{check_info}"
+        shorts_info = f" {project.shorts_built} Short(s) built."
+        project.next_step = f"Video uploaded to YouTube{date_info}! All pipeline stages complete! 🚀{shorts_info}{check_info}"
         project.status_color = colors.GREEN
 
     # Stage 7: Scheduled (ready to upload, with a publish date in metadata.json). An unfinished
@@ -659,8 +689,9 @@ def get_all_projects(projects_dir: Path) -> List[VideoProject]:
 
 
 # Display order, most actionable first: in-progress stages (1-5), then videos to repackage,
-# then ready to schedule, scheduled, and finally uploaded videos that need nothing more.
-DISPLAY_ORDER = (1, 2, 3, 4, 5, 9, 6, 7, 8)
+# then ready to schedule, scheduled, videos to repurpose into Shorts, and finally uploaded
+# videos that need nothing more.
+DISPLAY_ORDER = (1, 2, 3, 4, 5, 9, 6, 7, 10, 8)
 
 
 def sort_by_actionability(projects: List[VideoProject]) -> List[VideoProject]:
@@ -715,6 +746,8 @@ def render_stage_bar(proj: VideoProject) -> str:
                 parts.append(f"{colors.GRAY}{idx}:{name}{colors.RESET}")
     if proj.stage_num == REPACKAGE_STAGE:
         parts.append(f"{colors.BOLD}{colors.RED}[{REPACKAGE_STAGE}:Repack]{colors.RESET}")
+    if proj.stage_num == REPURPOSE_STAGE:
+        parts.append(f"{colors.BOLD}{colors.MAGENTA}[{REPURPOSE_STAGE}:Repurpose]{colors.RESET}")
     return " ➔ ".join(parts)
 
 
@@ -730,7 +763,7 @@ def print_terminal_summary(projects: List[VideoProject], projects_dir: Path, ver
         print(f"{colors.YELLOW}No project folders found in {projects_dir}{colors.RESET}\n")
         return
 
-    stage_counts = {i: 0 for i in range(1, 10)}
+    stage_counts = {i: 0 for i in range(1, 11)}
 
     for idx, proj in enumerate(projects, 1):
         stage_counts[proj.stage_num] += 1
@@ -815,7 +848,8 @@ def print_terminal_summary(projects: List[VideoProject], projects_dir: Path, ver
         f"{colors.CYAN}Ready: {stage_counts[6]}{colors.RESET} | "
         f"{colors.YELLOW}Scheduled: {stage_counts[7]}{colors.RESET} | "
         f"{colors.GREEN}Uploaded: {stage_counts[8]}{colors.RESET} | "
-        f"{colors.RED}Repackage: {stage_counts[9]}{colors.RESET}"
+        f"{colors.RED}Repackage: {stage_counts[9]}{colors.RESET} | "
+        f"{colors.MAGENTA}Repurpose: {stage_counts[10]}{colors.RESET}"
     )
     print(stat_line)
 
@@ -825,6 +859,7 @@ def print_terminal_summary(projects: List[VideoProject], projects_dir: Path, ver
     scheduled_cnt = stage_counts[7]
     uploaded_cnt = stage_counts[8]
     repackage_cnt = stage_counts[9]
+    repurpose_cnt = stage_counts[10]
     
     if action_needed > 0:
         print(f"\n {colors.YELLOW}⚡ Action Required: {action_needed} video(s) in progress / awaiting next steps{colors.RESET}")
@@ -836,6 +871,8 @@ def print_terminal_summary(projects: List[VideoProject], projects_dir: Path, ver
         print(f" {colors.GREEN}🎉 Uploaded: {uploaded_cnt} video(s) published on YouTube!{colors.RESET}")
     if repackage_cnt > 0:
         print(f" {colors.RED}🔁 Needs Repackaging: {repackage_cnt} video(s) with CTR below the channel's 28-day CTR{colors.RESET}")
+    if repurpose_cnt > 0:
+        print(f" {colors.MAGENTA}✂️ Repurpose: {repurpose_cnt} uploaded video(s) with no Shorts yet (run /repurpose-shorts){colors.RESET}")
 
     print(f"\n{colors.BOLD}{colors.CYAN}{'=' * width}{colors.RESET}\n")
 
@@ -877,12 +914,17 @@ def main():
     parser.add_argument(
         "--finished",
         action="store_true",
-        help="Display ready to schedule, scheduled, uploaded, or needs-repackaging projects (Stages 6-9).",
+        help="Display ready to schedule, scheduled, uploaded, needs-repackaging or repurpose projects (Stages 6-10).",
     )
     parser.add_argument(
         "--repackage",
         action="store_true",
         help="Display only projects that need repackaging (Stage 9).",
+    )
+    parser.add_argument(
+        "--repurpose",
+        action="store_true",
+        help="Display only uploaded projects with no Shorts built yet (Stage 10).",
     )
     parser.add_argument(
         "--json",
@@ -926,9 +968,11 @@ def main():
     if args.pending:
         filter_stages.update([3, 4, 5])
     if args.finished:
-        filter_stages.update([6, 7, 8, 9])
+        filter_stages.update([6, 7, 8, 9, REPURPOSE_STAGE])
     if args.repackage:
         filter_stages.add(REPACKAGE_STAGE)
+    if args.repurpose:
+        filter_stages.add(REPURPOSE_STAGE)
 
     if filter_stages:
         projects = [p for p in all_projects if p.stage_num in filter_stages]

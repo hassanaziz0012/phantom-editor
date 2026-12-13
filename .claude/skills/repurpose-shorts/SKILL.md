@@ -7,7 +7,15 @@ description: Use when the user asks you to repurpose shorts, create short form v
 
 Follow the steps in order. Run the commands exactly as written. Do not improvise, and only upload to YouTube in Stage C, after the user has reviewed the Shorts.
 
-Run every command from `/home/hassan/Desktop/programming/phantom-editor`. Projects live in `~/Videos/YT Projects/<name>/`. If the user gave a loose name, match it with `ls ~/Videos/"YT Projects"`. If it is still unclear, ask the user which project. Below, `<project>` is the project's folder name.
+Run every command from `/home/hassan/Desktop/programming/phantom-editor`. Projects live in `~/Videos/YT Projects/<name>/`. If the user gave a loose name, match it with `ls ~/Videos/"YT Projects"`. If it is still unclear, ask the user which project.
+
+If the user named no project, list the uploaded videos waiting for Shorts (the **Repurpose** stage):
+
+```bash
+phantom projects status --repurpose --less --no-sync --no-analytics
+```
+
+Ask the user which one to do (or take the only one if there's just one). Below, `<project>` is the project's folder name.
 
 ## Step 1: Which stage is this project at?
 

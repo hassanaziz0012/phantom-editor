@@ -6,7 +6,7 @@ The **Pipelines** module provides an end-to-end orchestration suite for creating
 
 ## 🏗️ Architecture & Pipeline Lifecycle
 
-The content pipeline follows a structured 8-stage lifecycle (plus a post-upload **Needs Repackaging** flag), automatically tracking asset presence across your project workspace (`~/Videos/YT Projects/` by default, or `PHANTOM_PROJECTS_DIR`). The thumbnail is designed before recording: it's much easier to shape a recording to deliver on a strong thumbnail than to design a strong thumbnail for a finished recording.
+The content pipeline follows a structured 8-stage lifecycle (plus two post-upload flags, **Needs Repackaging** and **Repurpose**), automatically tracking asset presence across your project workspace (`~/Videos/YT Projects/` by default, or `PHANTOM_PROJECTS_DIR`). The thumbnail is designed before recording: it's much easier to shape a recording to deliver on a strong thumbnail than to design a strong thumbnail for a finished recording.
 
 ```mermaid
 flowchart LR
@@ -18,10 +18,11 @@ flowchart LR
     S6 --> S7[7: Scheduled]
     S7 --> S8[8: Uploaded]
     S8 -.-> S9[9: Needs Repackaging]
+    S8 -.-> S10[10: Repurpose]
 
     classDef stage fill:#1e293b,stroke:#3b82f6,stroke-width:2px,color:#f8fafc;
     classDef done fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#f8fafc;
-    class S1,S2,S3,S4,S5,S6,S7,S9 stage;
+    class S1,S2,S3,S4,S5,S6,S7,S9,S10 stage;
     class S8 done;
 ```
 
@@ -95,8 +96,9 @@ phantom projects status --json
 | **5** | **Reviewed** | `final.mp4` exists; `metadata.json` missing, with one of `title`, `titles`, `description`, `tweetTemplate`, `recommendations` and `timestamps` absent, blank or a placeholder (the default tweet template), no `resources` list, or a blank resource `url`. | Create `metadata.json`, fill in the missing keys, or fill in the resource URLs. |
 | **6** | **Ready to Schedule** | `final.mp4` + complete `metadata.json` (all required keys) + thumbnail image present. | Ready for YouTube upload (`phantom publish yt`) or set publishDate in `metadata.json`. |
 | **7** | **Scheduled** | Ready to Schedule, with a `publishDate` in `metadata.json`. An unfinished project with a `publishDate` stays at its real stage, with the date added to its next step. | Upload video to YouTube (`phantom publish yt`), which schedules it to go public on that date. |
-| **8** | **Uploaded** | `metadata.json` contains a valid YouTube URL. | 🎉 Pipeline complete! |
+| **8** | **Uploaded** | `metadata.json` contains a valid YouTube URL, and Shorts have been built from it. | 🎉 Pipeline complete! |
 | **9** | **Needs Repackaging** | 48h after publish, its first 2 days' CTR was below the channel's 28-day CTR. A post-upload flag, so it isn't counted in "Stage n/8". | Rework the title & thumbnail on YouTube, or skip it with `phantom meta skip-repackage <project>`. |
+| **10** | **Repurpose** | Uploaded, but no Shorts built from it yet: no clip folder under `shorts/` (a `shorts/plan.json` alone doesn't count). A post-upload flag; Needs Repackaging comes first when a video needs both. List them with `phantom projects status --repurpose`. | Run the `repurpose-shorts` skill on it. It moves to **Uploaded** once `phantom shorts make` has rendered at least one clip. |
 
 Projects that were recorded before a thumbnail existed still advance by their files (stages 4–5), with "design thumbnail" added to their next step; they can't reach **Ready to Schedule** without one.
 
