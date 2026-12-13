@@ -65,6 +65,28 @@ def get_speech_intervals(video_path, padding=0.15, min_silence=0.4, threshold=0.
 
     return intervals
 
+# A speech interval this short, with at least ISLAND_MIN_GAP of silence on both sides (the start or end
+# of the recording counts as silence), is not speech: it's a VAD false positive on a breath, mouth click
+# or desk bump. Kept, it becomes a fraction-of-a-second clip followed by a jump cut. The P vs NP video
+# (2026-12) opened with 0.43 s of silent noise from 2.07 s in the recording, 42 s before the first word,
+# then cut to a different pose.
+ISLAND_MAX_LEN = 1.0
+ISLAND_MIN_GAP = 5.0
+
+
+def drop_speech_islands(intervals, max_len=ISLAND_MAX_LEN, min_gap=ISLAND_MIN_GAP):
+    """Remove short intervals isolated by long silence on both sides. Returns (kept, dropped)."""
+    kept, dropped = [], []
+    for i, (start, end) in enumerate(intervals):
+        gap_before = start - intervals[i - 1][1] if i > 0 else float("inf")
+        gap_after = intervals[i + 1][0] - end if i + 1 < len(intervals) else float("inf")
+        if end - start < max_len and gap_before >= min_gap and gap_after >= min_gap:
+            dropped.append((start, end))
+        else:
+            kept.append((start, end))
+    return kept, dropped
+
+
 def get_silence_trim_expressions(intervals):
     """
     Calculates select expression, shift expression, and total duration for FFmpeg silence trimming.
@@ -190,6 +212,9 @@ def process_video(video_path, output_path, padding, min_silence, threshold):
     print(f"\nDecoding audio from {video_path}...")
     print("Running voice activity detection on decoded audio...")
     intervals = get_speech_intervals(video_path, padding=padding, min_silence=min_silence, threshold=threshold)
+    intervals, dropped = drop_speech_islands(intervals)
+    for start, end in dropped:
+        print(f"Dropped a {end - start:.2f}s isolated blip at {start:.2f}s (not speech).")
 
     print(f"Detected {len(intervals)} speech intervals.")
     if not intervals:

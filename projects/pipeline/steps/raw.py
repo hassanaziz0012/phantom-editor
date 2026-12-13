@@ -25,7 +25,7 @@ import subprocess
 from pathlib import Path
 
 from video_editing.utils import VideoQCCollector, print_info, print_warning, run_ffmpeg_with_progress
-from video_editing.trim_silences import get_silence_trim_expressions, get_speech_intervals
+from video_editing.trim_silences import drop_speech_islands, get_silence_trim_expressions, get_speech_intervals
 
 from projects.pipeline.colab import ColabUnavailable, RelightFailed
 from projects.pipeline.common import PipelineError, is_valid_file, part_path, promote, remove_quietly, require_output
@@ -76,9 +76,15 @@ def bgm_audio_filter(volume: float, voice: str, music: str, out: str) -> str:
 
 
 def _detect_speech(ctx: PipelineContext) -> list[tuple[float, float]]:
-    """Silero VAD speech intervals minus the manual cuts, snapped to the 1/30 s video frame grid."""
+    """Silero VAD speech intervals minus the manual cuts and stray blips, snapped to the 1/30 s video frame grid.
+
+    Islands are dropped after the cuts are subtracted: a cut can also leave a stray sliver behind.
+    """
+    kept, dropped = drop_speech_islands(subtract_cuts(get_speech_intervals(ctx.main_video), ctx.cuts))
+    for start, end in dropped:
+        print_warning(f"Dropped a {end - start:.2f}s isolated VAD blip at {start:.2f}s (not speech; it would be a jump cut).")
     snapped = []
-    for start, end in subtract_cuts(get_speech_intervals(ctx.main_video), ctx.cuts):
+    for start, end in kept:
         first, last = round(start * FPS), round(end * FPS)
         if last > first:
             snapped.append((first / FPS, last / FPS))
