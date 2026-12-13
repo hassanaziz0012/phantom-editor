@@ -74,8 +74,8 @@ return k.done()
   entry: `(t, blocks.s_listcard, {'n': 3, 'check_x': 860, 'item_at': T('phrase')})`. `item_at` must land at least
   1 s before the card ends, or the label is still being written when the card exits.
 - Colours: `INK GREY LGREY FAINT`, then `RED/RED_BG GREEN/GREEN_BG BLUE/BLUE_BG ORANGE/YEL_BG VIOLET/VIO_BG
-  CLAUDE/CLAUDE_BG`. Excalidraw's palette; one accent per idea. Always the light palette, even for a dark
-  project: with `research/theme.txt` = dark, the build remaps every colour like Excalidraw's dark mode
+  CLAUDE/CLAUDE_BG`. Excalidraw's palette; one accent per idea. Always the light palette, even though dark
+  is the default theme: with `research/theme.txt` = dark (or missing), the build remaps every colour like Excalidraw's dark mode
   (`plumbing/theme.py`), and screenshots, videos and logos keep their own colours.
 - SFX: `sfx(name, hit_abs, vol)`. Volume 0.15-0.3, and the peak lands on `hit`. Names: whoosh,
   whoosh-short, whoosh-high, whoosh-low, pop, pop-low, click, click-soft, key-press, typing, chime, sparkle,

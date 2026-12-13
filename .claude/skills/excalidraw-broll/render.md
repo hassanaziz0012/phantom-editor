@@ -43,12 +43,13 @@ background re-encode if its keyframes are over 1 s apart) and `pip.mp4` (the fac
 
 ## Theme (light / dark) in the kit
 
-- `research/theme.txt` (`dark`; missing = light) is read by `plumbing/theme.py`. `Sk.done()` runs every
+- `research/theme.txt` (`light` or `dark`; missing = dark, the default) is read by `plumbing/theme.py`. `Sk.done()` runs every
   emitted part, k.css and k.js through `theme.recolor()` (Excalidraw's `invert(93%) hue-rotate(180deg)`
   on each colour value), so scenes and doodles keep using the light palette. Not recoloured: images,
   videos, `k.logo` brand colours (near-black ones fall back to ink), `k.fill('#000')`. Also themed: the
   Shorts page bg (make.py samples it for padding), `fileshot.py`'s editor look, X embeds in `shoot.py`.
-  The face square border stays `#1e1e1e` in both. shorts/setup.py copies the long-form theme.txt.
+  The face square border stays `#1e1e1e` in both. shorts/setup.py copies the long-form theme.txt. setup.sh writes `dark` for a new build and pins
+  `light` on an older one (scenes.py, no theme.txt) so it keeps its look.
 
 ## When something breaks that SKILL.md and these files don't cover
 

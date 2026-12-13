@@ -5,8 +5,8 @@ Usage (from the broll/ folder):
   python3 scripts/plumbing/fileshot.py OUT_DIR name=/path/to/file [name2=/path ...]
   python3 scripts/plumbing/fileshot.py OUT_DIR --cmd name="phantom --help"   (split with shlex, run WITHOUT a shell:
                                                 no pipes or redirects; for those use name="bash -c 'a | b'")
-Writes OUT_DIR/<name>.png (2000x1250, via shoot.py): the first LINES lines in an editor look (light, or dark
-when research/theme.txt is dark), or the
+Writes OUT_DIR/<name>.png (2000x1250, via shoot.py): the first LINES lines in an editor look (dark, or light
+when research/theme.txt is light), or the
 command's output in a dark terminal look. Env: LINES=36  TITLE_PARTS=2 (path parts shown in the tab).
 Check the image for secrets before using it.
 """

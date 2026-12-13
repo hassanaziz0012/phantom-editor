@@ -203,7 +203,8 @@ def setup(project, clip_dir):
         os.remove(link)
     os.symlink(os.path.join(KIT, 'node'), link)
 
-    # theme (research/theme.txt, see scripts/plumbing/theme.py): the long-form build's, unless this Short has its own
+    # theme (research/theme.txt, see scripts/plumbing/theme.py): the long-form build's, unless this Short has its own;
+    # with neither, dark (the kit default)
     theme_src = os.path.join(parent, 'research/theme.txt')
     if os.path.exists(theme_src) and not os.path.exists(os.path.join(B, 'research/theme.txt')):
         shutil.copy(theme_src, os.path.join(B, 'research/theme.txt'))

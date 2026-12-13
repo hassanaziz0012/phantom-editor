@@ -18,6 +18,12 @@ source "$KIT/lib.sh"
 if [ ! -f "$B/index.html" ]; then (cd "$P" && "$HF" init broll --example blank >/dev/null); fi
 mkdir -p "$B"/{scripts,research,renders,assets/{audio,sfx,img,fonts,video,logos}}
 
+# theme (scripts/plumbing/theme.py): a new build gets research/theme.txt = dark, the default. A build from
+# before dark was the default (scenes.py already written, no theme.txt) was light: pin it, so re-running
+# setup or render does not flip it. An existing theme.txt (e.g. the user asked for light) is kept.
+if [ ! -f "$B/research/theme.txt" ]; then
+  if [ -f "$B/scripts/scenes.py" ]; then echo light; else echo dark; fi > "$B/research/theme.txt"
+fi
 # kit code (always refreshed) + this video's scenes.py (only if missing)
 refresh_kit_scripts force
 [ -f "$B/scripts/scenes.py" ] || cp "$KIT/scripts/scenes.py" "$B/scripts/scenes.py"

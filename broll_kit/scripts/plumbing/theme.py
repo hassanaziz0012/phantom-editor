@@ -1,4 +1,7 @@
-"""Light / dark theme for the B-roll, picked per project by research/theme.txt ('light' or 'dark', default light).
+"""Light / dark theme for the B-roll, picked per project by research/theme.txt ('light' or 'dark', default dark).
+
+Dark has been the default since 2026-12-13; builds from before then carry research/theme.txt = light
+(setup.sh writes it for an older build that has scenes.py but no theme.txt).
 
 Scenes are always written in the light palette (INK, RED_BG, '#fff', ...). With the dark theme, every colour
 the kit emits (svg fills/strokes, inline css, k.css, k.js colour values) is remapped the way Excalidraw's own
@@ -12,7 +15,7 @@ FILE = os.path.join(ROOT, 'research', 'theme.txt')
 
 
 def name():
-    t = open(FILE).read().strip().lower() if os.path.exists(FILE) else 'light'
+    t = open(FILE).read().strip().lower() if os.path.exists(FILE) else 'dark'
     if t not in ('light', 'dark'):
         raise SystemExit("%s: theme must be 'light' or 'dark', not %r" % (FILE, t))
     return t
