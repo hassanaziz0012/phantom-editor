@@ -11,7 +11,7 @@ All Reddit scraping workflows attach to a persistent native Google Chrome instan
 * **Browser Profile**: `~/Desktop/browser-profiles/p9222`, or `PHANTOM_CDP_PROFILE` if set (preserves active sessions, logins, and cookies).
 * **Anti-Bot Stealth**: Injects stealth scripts to mask `navigator.webdriver`, authenticates `window.chrome`, and strips automation signatures.
 * **CLI Wrapper**: Main subcommands are integrated directly into the `phantom research reddit` CLI.
-* **One fetch engine**: `post`, `sub`, `search`, `profile` and `serve` all read Reddit through `RedditFetcher` in [fetcher.py](../reddit/fetcher.py), which falls back to old.reddit.com pages when Reddit blocks `.json`.
+* **One fetch engine**: `post`, `sub`, `search`, `profile` and `serve` all read Reddit through `RedditFetcher` in [fetcher.py](../reddit/fetcher.py), which falls back to www.reddit.com pages ([shreddit.py](../reddit/shreddit.py)) when Reddit blocks `.json`, or to old.reddit.com pages for URLs those don't cover (profiles). See [When Reddit blocks `.json`](#when-reddit-blocks-json).
 * **Retries**: a 429 rate limit waits until Reddit's window resets (4 minutes if its headers don't say) and pauses every request; network failures and 5xx responses retry after 5, 15 and 45 seconds; anything else (a mistyped subreddit's 404, say) fails at once. With `--json`, errors print as `{"error": ...}` and exit 1.
 
 ---
@@ -184,7 +184,7 @@ Scrapes a Reddit post via `scrape_reddit_post.py` and runs sentiment and communi
 
 ### 6. [serve.py](../reddit/serve.py)
 
-A long-running scrape server for callers that make many requests. `post` and `sub` each start a new uv -> Python -> Playwright chain and a new Chrome tab per call, and that startup costs more CPU than the scrape. The server starts once, keeps one tab open on reddit.com, and reads each post's or feed's `.json` with `fetch()` inside that tab, so requests share the browser's login and run side by side. If Reddit blocks `.json`, it reads old.reddit.com pages instead.
+A long-running scrape server for callers that make many requests. `post` and `sub` each start a new uv -> Python -> Playwright chain and a new Chrome tab per call, and that startup costs more CPU than the scrape. The server starts once, keeps one tab open on reddit.com, and reads each post's or feed's `.json` with `fetch()` inside that tab, so requests share the browser's login and run side by side. If Reddit blocks `.json`, it reads www.reddit.com pages instead (see [When Reddit blocks `.json`](#when-reddit-blocks-json)).
 
 * **CLI Usage**:
   ```bash
@@ -199,6 +199,16 @@ A long-running scrape server for callers that make many requests. `post` and `su
   ```json
   {"id": 1, "cmd": "post", "url": "https://www.reddit.com/r/.../comments/...", "max_comments": 10}
   {"id": 2, "cmd": "feed", "subreddit": "forhire", "feed": "new", "limit": 25}
-  {"id": 3, "cmd": "info", "ids": ["1x6dqiz", "t3_1x5j7dl"]}
+  {"id": 3, "cmd": "info", "ids": ["1x6dqiz", "t3_1x5j7dl"], "urls": {"1x6dqiz": "https://www.reddit.com/r/.../comments/1x6dqiz/slug/"}}
   ```
-  Replies are `{"id": 1, "result": {...}}` (the same JSON as `phantom research reddit post --json`) or `{"id": 2, "error": "..."}`. Post URLs must be full `/comments/` permalinks. `info` looks up posts by ID (100 per request) to check whether they are still up; posts Reddit no longer knows are left out.
+  Replies are `{"id": 1, "result": {...}}` (the same JSON as `phantom research reddit post --json`) or `{"id": 2, "error": "..."}`. Post URLs must be full `/comments/` permalinks. `info` looks up posts by ID (100 per request) to check whether they are still up; posts Reddit no longer knows are left out. Its result is `{"posts": [{"id", "url", "title", "author", "body", "removed_by_category"}], "unchecked": [{"id", "error"}]}`. While `.json` is blocked it opens each post's own page (its permalink from `urls`, else one extra request to find it), 6 at a time, and lists a post whose page couldn't be read under `unchecked` rather than leaving it out, so callers don't take it for deleted.
+
+#### When Reddit blocks `.json`
+
+Since December 2026 Reddit answers every `.json` URL (feeds, posts, `/api/info`) with a "blocked by network security" 403, and old.reddit.com redirects feeds, post pages and `/by_id/` to www.reddit.com. Only www.reddit.com's HTML still loads, and it has its own rate limit: 600 units per 10 minutes, apart from the 100 for `.json` and old.reddit.com, with each page costing 4 units (about 150 pages per window).
+
+* **Detection**: the first `.json` request that comes back as the block page switches the fetcher to pages for the rest of its life (one wasted request per process). A `.json` 429 also goes straight to the page, as the pages' limit is separate; each limit only pauses its own kind of request.
+* **Reading pages**: [shreddit.py](../reddit/shreddit.py) maps a feed or post `.json` URL to its www page (`www_url()`) and parses the page's custom elements (`<shreddit-post>`, `<shreddit-comment>`, the removed banner, the `load-after` fragment) with Python's `html.parser` into the shape the `.json` had, so `reddit_json.py`'s field functions work on both. A feed's first page has 3-5 posts and each `/svc/shreddit/community-more-posts/` fragment about 25, so a 25-post feed costs 2 requests.
+* **Removals**: a post page shows a banner ("deleted by the person who originally posted it", "removed by the moderators", "removed by Reddit's filters"), which becomes `removed_by_category` (`deleted`, `moderator`, `reddit`, or `removed` for wording it doesn't know). A moderator-removed post's URL redirects (in script) to `.../removed_by_moderator/`; a post URL without its slug redirects to the one with it.
+* **Failing loudly**: a page with none of the elements it reads raises `PageLayoutError` ("its HTML may have changed") instead of passing as an empty feed. A redirect to another origin, which `fetch()` can't follow and reports exactly like a network error, is detected by asking again without following redirects and raised as `RedditRedirectError` at once, never retried. In December 2026 those redirects were retried as "network failures" until the rate limit ran out, and every scrape failed with a bare `TypeError: Failed to fetch`.
+* **Tests**: `tests/test_reddit_shreddit.py`, on cut-down copies of real pages.
