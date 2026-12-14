@@ -48,7 +48,7 @@ from reddit.reddit_json import (
     listing_data,
     post_fields,
 )
-from browser.cdp import CDP_PORT, PROFILE_DIR, get_cdp_browser_context
+from browser.cdp import CDP_PORT, PROFILE_DIR, get_cdp_browser_context, new_background_page
 from reddit.scrape_reddit_post import ScrapedPostData
 from reddit.shreddit import WWW, PageLayoutError, Redirect, page_json
 from reddit.scrape_subreddit import ScrapedSubredditData, SubredditPostItem, parse_subreddit_input
@@ -177,7 +177,7 @@ async def serve(port: int, headless: bool) -> None:
 
     async with async_playwright() as p:
         context = await get_cdp_browser_context(playwright=p, profile_path=PROFILE_DIR, port=port, headless=headless)
-        page = await context.new_page()
+        page = await new_background_page(context)
         fetcher = RedditFetcher(page)
         try:
             await page.goto(HOME_URL, wait_until="domcontentloaded", timeout=30000)

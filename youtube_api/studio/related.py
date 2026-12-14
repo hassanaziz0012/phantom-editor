@@ -29,7 +29,9 @@ CONCURRENT_TABS = 2   # Studio edit pages open side by side in the one Chrome (h
 
 async def _link_in_tab(browser, video_id: str, related_id: str, related_title: Optional[str]) -> None:
     """Set the related video on one Short in its own tab. Raises StudioError."""
-    page = await browser.contexts[0].new_page()
+    from browser.cdp import new_background_page
+
+    page = await new_background_page(browser.contexts[0])
     try:
         await page.set_viewport_size({"width": 1400, "height": 1000})
         await page.goto(f"{STUDIO_ORIGIN}/video/{video_id}/edit", wait_until="domcontentloaded")

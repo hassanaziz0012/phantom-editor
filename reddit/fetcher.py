@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 
 from playwright.async_api import Error as PlaywrightError, Page
 
+from browser.cdp import new_background_page
 from reddit.reddit_json import (
     MAX_RETRIES,
     RETRY_DELAY,
@@ -200,7 +201,7 @@ class RedditFetcher:
     async def html_page(self) -> Page:
         async with self._html_page_lock:
             if self._html_page is None:
-                page = await self.page.context.new_page()
+                page = await new_background_page(self.page.context)
                 await page.goto(OLD_HOME_URL, wait_until="domcontentloaded", timeout=30000)
                 self._html_page = page
             return self._html_page

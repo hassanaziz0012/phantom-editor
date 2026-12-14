@@ -6,6 +6,7 @@ launching their own browser, starting it detached if it isn't running yet.
 Chrome is left running afterwards; each scraper only closes its own tab.
 """
 
+import asyncio
 import fcntl
 import hashlib
 import json
@@ -218,9 +219,16 @@ def _launch_chrome(profile_path: Path, port: int, headless: bool) -> Dict[str, A
         "--no-default-browser-check",
         "--disable-blink-features=AutomationControlled",
         "--password-store=basic",
+        # Keep pages running while the window is covered or unfocused (tabs open in the background)
+        "--disable-backgrounding-occluded-windows",
+        "--disable-renderer-backgrounding",
+        "--disable-background-timer-throttling",
     ]
     if headless:
         cmd.extend(["--headless=new", "--disable-gpu"])
+    else:
+        # No window at startup: a new window takes the user's focus. Tabs open later in the background.
+        cmd.append("--no-startup-window")
 
     # Launch Chrome as an independent detached background process
     subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -248,6 +256,64 @@ async def get_cdp_browser_context(
     return context
 
 
+async def new_background_page(context: BrowserContext) -> Page:
+    """Open a new tab without activating it, so Chrome never raises its window or steals focus.
+
+    Playwright's `context.new_page()` makes the tab active and Chrome activates its window, which on
+    GNOME takes focus from whatever the user is working in. Every tab in the shared profile Chrome
+    must be opened through here. The tab is matched by CDP target id because other programs open
+    tabs in the same Chrome at the same time. (Same helper as browserllm's providers/browser_utils.py.)
+    """
+    browser = context.browser
+    if browser is None:
+        return await context.new_page()
+
+    async def target_id(page: Page) -> Optional[str]:
+        try:
+            cdp = await context.new_cdp_session(page)
+        except Exception:
+            return None
+        try:
+            return (await cdp.send("Target.getTargetInfo"))["targetInfo"]["targetId"]
+        except Exception:
+            return None
+        finally:
+            try:
+                await cdp.detach()
+            except Exception:
+                pass
+
+    arrived: "asyncio.Queue[Page]" = asyncio.Queue()
+    context.on("page", arrived.put_nowait)
+    known = set(context.pages)
+    session = await browser.new_browser_cdp_session()
+    try:
+        result = await session.send("Target.createTarget", {"url": "about:blank", "background": True})
+        wanted = result["targetId"]
+        candidates = [p for p in context.pages if p not in known]
+        deadline = time.monotonic() + 15
+        while True:
+            for page in candidates:
+                known.add(page)
+                if await target_id(page) == wanted:
+                    return page
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError("Chrome opened a background tab but Playwright never saw it.")
+            try:
+                page = await asyncio.wait_for(arrived.get(), timeout=remaining)
+            except asyncio.TimeoutError:
+                candidates = []
+                continue
+            candidates = [page] if page not in known else []
+    finally:
+        context.remove_listener("page", arrived.put_nowait)
+        try:
+            await session.detach()
+        except Exception:
+            pass
+
+
 async def get_clean_page(context: BrowserContext, reuse_blank: bool = False) -> Page:
     """
     A tab for this scraper: a new one, so concurrent scrapers never share a tab, or
@@ -257,7 +323,7 @@ async def get_clean_page(context: BrowserContext, reuse_blank: bool = False) -> 
         for page in context.pages:
             if page.url in BLANK_PAGE_URLS:
                 return page
-    return await context.new_page()
+    return await new_background_page(context)
 
 
 @asynccontextmanager

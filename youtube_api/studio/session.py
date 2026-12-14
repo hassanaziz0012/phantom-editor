@@ -128,7 +128,7 @@ def _update_cookies(session: dict, headers) -> bool:
 
 async def _chrome_cookies() -> dict:
     from playwright.async_api import async_playwright
-    from browser.cdp import CDP_PORT, PROFILE_DIR, ensure_chrome_cdp, is_cdp_ready
+    from browser.cdp import CDP_PORT, PROFILE_DIR, ensure_chrome_cdp, is_cdp_ready, new_background_page
 
     started = not is_cdp_ready(CDP_PORT)
     endpoint = ensure_chrome_cdp(PROFILE_DIR, CDP_PORT, headless=started)
@@ -138,7 +138,7 @@ async def _chrome_cookies() -> dict:
             context = browser.contexts[0]
             if started:
                 # A freshly started Chrome hasn't refreshed its short-lived cookies yet
-                page = await context.new_page()
+                page = await new_background_page(context)
                 try:
                     await page.goto(STUDIO_ORIGIN, wait_until="domcontentloaded", timeout=45000)
                     await page.wait_for_timeout(3000)
