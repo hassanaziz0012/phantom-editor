@@ -105,6 +105,17 @@ def _made_for_kids(video: dict) -> bool:
     return effective.endswith("_MFK") and not effective.endswith("NOT_MFK")
 
 
+def _values(node) -> list | None:
+    """Studio returns repeated fields either as {"values": [...]} or as a bare list (items may be {"value": x})."""
+    items = node.get("values") if isinstance(node, dict) else node
+    return [_value(i) for i in items or []] or None
+
+
+def _value(node):
+    """Studio returns wrapped scalars either as {"value": x} or as the bare x."""
+    return node.get("value") if isinstance(node, dict) else node or None
+
+
 def get_videos(studio: Studio, video_ids: list[str], raw: bool = False) -> list[dict]:
     """Full Studio records for some videos (title, description, tags, settings, status, metrics...)."""
     response = studio.call("creator/get_creator_videos", {"videoIds": list(video_ids), "mask": MASKS["video_details"]})
@@ -120,9 +131,9 @@ def get_videos(studio: Studio, video_ids: list[str], raw: bool = False) -> list[
         summary = summarize_video(v)
         summary.update({
             "description": v.get("description"),
-            "tags": (v.get("tags") or {}).get("values"),
+            "tags": _values(v.get("tags")),
             "category": v.get("category"),
-            "audio_language": (v.get("audioLanguage") or {}).get("value"),
+            "audio_language": _value(v.get("audioLanguage")),
             "made_for_kids": _made_for_kids(v),
             "license": v.get("license"),
             "comments_setting": v.get("commentFilter"),
