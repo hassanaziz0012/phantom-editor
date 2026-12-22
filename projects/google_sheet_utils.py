@@ -8,6 +8,7 @@ Handles authentication and synchronization with Google Sheets.
 import fcntl
 import json
 import os
+import re
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -19,7 +20,9 @@ from typing import Any, Dict, List, Optional
 # ---------------------------------------------------------------------------
 SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
 DEFAULT_SHEET_NAME = "YouTube"
-DEFAULT_HEADERS = ["Project", "Title", "Status", "URL", "Publish Date", "Platform"]
+DEFAULT_HEADERS = ["Project", "Title", "Status", "URL", "Publish Date", "Platform", "Next step"]
+# Added at the end of row 1 when the sheet doesn't have it yet (the other columns are never added)
+NEXT_STEP_HEADER = "Next step"
 # Status given to a row whose project folder is gone (deleted, or archived by `phantom projects cleanup`)
 ARCHIVED_STATUS = "Archived"
 # Columns read by the sync (ZZ, so owned columns placed after Z are still found)
@@ -154,9 +157,15 @@ def parse_header_mapping(headers: List[str]) -> Dict[str, int]:
         "url": -1,
         "publish_date": -1,
         "platform": -1,
+        "next_step": -1,
     }
     for idx, h in enumerate(headers):
         h_norm = h.strip().lower()
+        # Matched exactly and first, so no other field can claim it (nor it, theirs)
+        if h_norm == NEXT_STEP_HEADER.lower():
+            if mapping["next_step"] == -1:
+                mapping["next_step"] = idx
+            continue
         if "proj" in h_norm and mapping["project"] == -1:
             mapping["project"] = idx
         elif "title" in h_norm and mapping["title"] == -1:
@@ -172,13 +181,19 @@ def parse_header_mapping(headers: List[str]) -> Dict[str, int]:
 
     # If headers are missing or not mapped, fall back to default header order,
     # using only column indexes no other field has already claimed
-    taken = {i for i in mapping.values() if i >= 0}
+    taken = {i for i, h in enumerate(headers) if h.strip().lower() == NEXT_STEP_HEADER.lower()}
+    taken |= {i for i in mapping.values() if i >= 0}
     for key, idx in (("title", 1), ("status", 2), ("url", 3), ("publish_date", 4), ("platform", 5)):
         if mapping[key] == -1 and len(headers) > idx and idx not in taken:
             mapping[key] = idx
             taken.add(idx)
 
     return mapping
+
+
+def _plain_text(value: Any) -> str:
+    """One line of text without terminal colour codes."""
+    return " ".join(re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", str(value or "")).split())
 
 
 def _owned_values(project: Any, platform: str) -> Dict[str, str]:
@@ -191,6 +206,7 @@ def _owned_values(project: Any, platform: str) -> Dict[str, str]:
         "url": project.yt_url or "",
         "publish_date": getattr(project, "scheduled_date", None) or getattr(project, "uploaded_date", None) or "",
         "platform": platform,
+        "next_step": _plain_text(getattr(project, "next_step", "")),
     }
 
 
@@ -255,6 +271,19 @@ def _sync_lock():
             fcntl.flock(f, fcntl.LOCK_UN)
 
 
+def _ensure_column(service, sheet_id: str, sheet_name: str, col: int) -> None:
+    """Widens the tab if its grid ends before column ``col``: writing past the edge is an error."""
+    meta = service.spreadsheets().get(spreadsheetId=sheet_id, fields="sheets.properties").execute()
+    props = next((s["properties"] for s in meta["sheets"] if s["properties"]["title"] == sheet_name), None)
+    if props is None:
+        return
+    short = col + 1 - props["gridProperties"]["columnCount"]
+    if short > 0:
+        service.spreadsheets().batchUpdate(spreadsheetId=sheet_id, body={"requests": [
+            {"appendDimension": {"sheetId": props["sheetId"], "dimension": "COLUMNS", "length": short}},
+        ]}).execute()
+
+
 def sync_projects_to_sheet(
     projects: List[Any],
     spreadsheet_id: Optional[str] = None,
@@ -264,11 +293,12 @@ def sync_projects_to_sheet(
     """
     Synchronizes local video projects with Google Sheets (one-way sync).
     - Local project directory is the sole source of truth.
-    - Updates Status, Title, URL, and Publish Date for existing projects to match local state.
+    - Updates Status, Title, URL, Publish Date and Next step for existing projects to match local state.
     - Clears/unschedules Publish Date in sheet if removed locally.
     - Preserves rows without a Project name (manual/Twitter entries).
+    - Adds the "Next step" column (VideoProject.next_step) at the end of row 1 if it's missing.
     - Rows are never deleted. A row whose project folder is gone keeps its values and gets
-      the Status "Archived"; if the folder comes back, the row is updated as usual.
+      the Status "Archived" and an empty Next step; if the folder comes back, the row is updated as usual.
 
     Refuses to run with no projects: that almost always means the projects folder is missing
     or not mounted, and every row would be marked Archived.
@@ -301,6 +331,10 @@ def _sync(projects: List[Any], sheet_id: str, sheet_name: str, service) -> Dict[
     headers = [str(c).strip() for c in values[0]] if has_headers else DEFAULT_HEADERS
     raw_rows = values[1:]
     col_map = parse_header_mapping(headers)
+    add_next_step = col_map["next_step"] < 0
+    if add_next_step:
+        # After the last column in use, so a column that has data but no header is left alone
+        col_map["next_step"] = max(len(headers), *(len(r) for r in raw_rows), 0)
 
     # Map of local projects by folder name
     local_projects = {p.name: p for p in projects}
@@ -328,6 +362,8 @@ def _sync(projects: List[Any], sheet_id: str, sheet_name: str, service) -> Dict[
                 if status_col >= 0 and _cell_text(row, status_col) != ARCHIVED_STATUS:
                     updates[row_num] = {status_col: ARCHIVED_STATUS}
                     stats["archived"] += 1
+                if _cell_text(row, col_map["next_step"]):
+                    updates.setdefault(row_num, {})[col_map["next_step"]] = ""
                 continue
             p = local_projects[row_proj]
             matched_local_names.add(p.name)
@@ -368,7 +404,7 @@ def _sync(projects: List[Any], sheet_id: str, sheet_name: str, service) -> Dict[
             }
             next_row += 1
 
-    if has_headers and not updates:
+    if has_headers and not updates and not add_next_step:
         return stats
 
     # Just the changed owned cells (and the header row if it was missing): text as RAW,
@@ -376,6 +412,9 @@ def _sync(projects: List[Any], sheet_id: str, sheet_name: str, service) -> Dict[
     raw_data, date_data = [], []
     if not has_headers:
         raw_data.append({"range": f"{sheet_name}!A1", "values": [DEFAULT_HEADERS]})
+    elif add_next_step:
+        _ensure_column(service, sheet_id, sheet_name, col_map["next_step"])
+        raw_data.append({"range": f"{sheet_name}!{column_letter(col_map['next_step'])}1", "values": [[NEXT_STEP_HEADER]]})
     date_col = col_map["publish_date"]
     for row_num, cells in sorted(updates.items()):
         for col, value in sorted(cells.items()):
