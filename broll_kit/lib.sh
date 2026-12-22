@@ -3,7 +3,7 @@ HF="$KIT/node/node_modules/.bin/hyperframes"   # the version pinned in node/pack
 
 # Fingerprint of the kit-owned scripts a long-form project copies.
 kit_rev() {
-  (cd "$KIT/scripts" && find plumbing sketch.py doodles.py blocks.py build.py tools.py -name '*.py' ! -path '*__pycache__*' \
+  (cd "$KIT/scripts" && find plumbing sketch.py doodles.py cast.py blocks.py build.py tools.py -name '*.py' ! -path '*__pycache__*' \
      | LC_ALL=C sort | xargs cat | sha1sum | cut -d' ' -f1)
 }
 
@@ -15,7 +15,7 @@ refresh_kit_scripts() {
   fi
   mkdir -p "$B/scripts"
   rm -rf "$B/scripts/plumbing"
-  cp -r "$KIT/scripts/plumbing" "$KIT"/scripts/{sketch.py,doodles.py,blocks.py,build.py,tools.py} "$B/scripts/"
+  cp -r "$KIT/scripts/plumbing" "$KIT"/scripts/{sketch.py,doodles.py,cast.py,blocks.py,build.py,tools.py} "$B/scripts/"
   rm -rf "$B/scripts/plumbing/__pycache__"
   echo "$rev" > "$B/scripts/.kit-rev"
   echo "updated kit scripts in $B/scripts (scenes.py untouched)"

@@ -76,7 +76,7 @@ def scene_rows():
 def api(args):
     import ast
     here = os.path.dirname(os.path.abspath(__file__))
-    files = [(p, f) for p, f in (('K', 'sketch.py'), ('D', 'doodles.py'), ('blocks', 'blocks.py'), ('P', 'punch.py'))
+    files = [(p, f) for p, f in (('K', 'sketch.py'), ('D', 'doodles.py'), ('cast', 'cast.py'), ('blocks', 'blocks.py'), ('P', 'punch.py'))
              if os.path.exists(os.path.join(here, f))]   # blocks: long-form only; punch: Shorts only
     if '--src' in args:
         name = args[args.index('--src') + 1]
@@ -94,6 +94,9 @@ def api(args):
         if prefix == 'K':   # the scene builder (class Sk, used as k = K(...)) plus Shot (what k.shot returns)
             defs = [m for cname in ('Sk', 'Shot') for n in tree.body if isinstance(n, ast.ClassDef) and n.name == cname
                     for m in n.body if not (cname == 'Shot' and isinstance(m, ast.FunctionDef) and m.name not in ('r', 'pt', 'r_img'))]
+        elif prefix == 'cast':   # bot / me / domino / tilt, then what a character can do
+            defs = tree.body + [m for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'Actor'
+                                for m in n.body if isinstance(m, ast.FunctionDef) and m.name != 'eyes']
         else:
             defs = tree.body
         rows = []
