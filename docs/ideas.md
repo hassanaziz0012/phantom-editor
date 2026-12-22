@@ -31,7 +31,7 @@ Adds ideas to the Ideas tab by hand. Columns: Idea, Source, Source Type, Confide
 * **Options**: `--file`, `-f` is a JSON file with an array of ideas (each with `idea`, `source`, `confidence_score`). `--idea` appends one idea quickly. `--source-type` defaults to `YT Comments`. `--best-formats` is comma-separated, from: YT video, YT short, LinkedIn post, Twitter thread, IG carousel, Substack newsletter, Reddit post.
 
 ### [archive_reviewed_ideas.py](../ideas/archive_reviewed_ideas.py)
-Moves every Ideas row that has a Decision to the Ideas Archive tab, stamped with the review date, so the Ideas tab only holds ideas still to review. The archive keeps the decisions and reasons as labelled examples of which ideas get picked. The Ideas tab is rewritten in place, so its dropdowns stay on every row.
+Moves every Ideas row that has a Decision to the Ideas Archive tab, stamped with the review date, so the Ideas tab only holds ideas still to review. The archive keeps the decisions and reasons as labelled examples of which ideas get picked. Only the archived rows are touched: they're emptied and moved to the bottom of the tab, so its dropdowns stay on every row and a decision made on the phone meanwhile isn't overwritten.
 
 * **CLI Command**: `phantom ideas archive [--dry-run] [--sheet-id <id>]`
 * **Options**: `--dry-run` only reports what would be moved.
