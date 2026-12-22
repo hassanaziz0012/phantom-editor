@@ -38,6 +38,7 @@ from playwright.async_api import async_playwright
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from plumbing import theme  # noqa: E402
+from plumbing.chrome import chrome_path  # noqa: E402
 
 VW, VH = (int(x) for x in os.environ.get('VIEW', '1600x1000').split('x'))
 SCALE = float(os.environ.get('SCALE', '1.25'))
@@ -302,7 +303,7 @@ async def main(out, tg):
     failed = 0
     os.makedirs(out, exist_ok=True)
     async with async_playwright() as pw:
-        b = await pw.chromium.launch()
+        b = await pw.chromium.launch(executable_path=chrome_path(pw))
         sem = asyncio.Semaphore(int(os.environ.get('SHOOT_JOBS', '3')))   # 3 pages at once on the one browser
 
         async def one(n, t):

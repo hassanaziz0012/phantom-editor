@@ -144,15 +144,23 @@ sits above the scene, so anything drawn under it is hidden.
 
 ## Keep it moving
 
-- **The board is never bare.** A scene opens with something already drawn, or with `k.ghost(...)` pencil outlines of
-  what is coming, inked on their words. layout.py fails a board that is bare for more than 0.8 s (`empty_board`).
-- **Nothing holds for more than 4 s** (`long_hold`). The usual fix is the camera: `k.push` onto the thing being named.
-  Every real screenshot gets at least one push onto the line the user is talking about.
-- **Draw the verb.** Each scene's "what happens" is seen happening, not labelled: dominoes topple, a load drops on
-  someone, a lock lands. Boxes joined by arrows are the last resort. One big payoff (`k.drop`, `k.slam`, `cast.tilt`,
-  with `k.jolt`) about every 60-90 s; more than that stops being one.
-- **The cast acts.** The AI agent is always `cast.bot`, the user is `cast.me`. They walk in, change mood on the word
-  that causes it and react to each other. Give them a job in the scene; never stand one there as decoration.
+Default in every video. Working scenes for each pattern are in `reference/motion.py` (`rg -n "^def s_"`, read the one you need).
+
+- **The board is never bare.** Either pencil outlines of what is coming, inked on their words (`k.ghost`), or everything
+  inked early and then lit part by part as it is named (`k.focus`). layout.py fails a board bare for over 0.8 s
+  (`empty_board`).
+- **Nothing holds for more than 4 s** (`long_hold`): glide to the thing being named, or light it up.
+- **Real screenshots**: a line the user quotes or names is lifted out of the page as a big card (`k.lift`); to walk
+  through a page, glide between its parts (`k.push`). Every screenshot gets one of the two. Quick camera punches only
+  in the hook and on a payoff.
+- **Draw the verb.** Each scene's "what happens" is seen happening, not labelled: a row of dominoes lands and topples
+  (`cast.topple`), a load drops on someone box by box (`cast.load`), a lock lands. Boxes joined by arrows are the last
+  resort. One big payoff (dominoes, load, `k.slam`) about every 60-90 s; more than that stops being one.
+- **The cast acts.** The AI agent is always `cast.bot`, the user is `cast.me`. The robot alone with changing moods suits a
+  single line; you against the robot suits a stretch of lines, as one running story on one set. They change mood on the
+  word that causes it and react to each other. Never stand one there as decoration.
+- **One map, for explainers only**: when a video teaches how a few ideas relate, draw them once as one big map, keep
+  everything learned on it, and move the camera around it (`k.travel`, `k.pulse`).
 
 ## Make it unique (not templated)
 

@@ -9,7 +9,7 @@ import math
 
 from plumbing.core import sfx
 from plumbing import theme
-from sketch import INK, CLAUDE, CLAUDE_BG
+from sketch import INK, CLAUDE, CLAUDE_BG, est_w
 
 MOODS = ('calm', 'happy', 'smug', 'sneaky', 'shock', 'panic', 'sleep', 'sad', 'strain')
 ARMS = {  # hand positions (left, right) relative to the shoulders, in units before scale
@@ -245,7 +245,9 @@ def me(k, sid, cx, cy, s=1.0, mood='calm', moods=None, t=None, enter='pop'):
 
 
 def domino(k, sid, x, ground, w, h, label, stroke=INK, fill='#fff', color=None, size=40):
-    """A standing domino with its label written up its face; bottom-left at (x, ground). Falls with topple()."""
+    """A standing domino with its label written up its face; bottom-left at (x, ground). Falls with topple().
+    A label too long for the domino is set smaller."""
+    size = min(size, int(size * (h - 48) / max(1.0, est_w(label, size) * 1.12)))
     c = theme.color
     g = k.g('rectangle', [x, ground - h, w, h], stroke=c(stroke), fill=c(fill), fs='solid', sw=3)
     tx, ty = x + w / 2 + size * 0.33, ground - 26
@@ -268,3 +270,45 @@ def tilt(k, dom, deg, t, d=0.4, ease='power2.in'):
 def rest_angle(dom, gap):
     """Angle at which a fallen domino leans on the next fallen one, `gap` px between their left edges."""
     return round(90 - math.degrees(math.asin(min(1.0, dom['w'] / gap))) * 0.97, 1)
+
+
+def topple(k, doms, t, gap=0.30, d=0.36, hit=26):
+    """The whole row falls, one domino every `gap` s from `t` on (evenly spaced, closer than their height); the last
+    lands flat with a hit and a big jolt. Returns when it lands."""
+    r = rest_angle(doms[0], doms[1]['x'] - doms[0]['x'])
+    for i, dom in enumerate(doms):
+        a = t + gap * i
+        sfx('pop-low', a + d * 0.62, 0.3)
+        if i < len(doms) - 1:
+            tilt(k, dom, 24, a, d * 0.62)
+            tilt(k, dom, r, a + d * 0.62, d * 0.9, 'power1.in')
+            k.jolt(a + 0.26, 6 + 2 * i, 3)
+        else:
+            tilt(k, dom, 90, a, d * 1.5)
+    end = t + gap * (len(doms) - 1) + d * 1.5
+    k.jolt(end, hit)
+    sfx('impact-bass-1', end, 0.34)
+    return end
+
+
+def load(k, who, items, w=400, size=52):
+    """Boxes fall on a character's head and pile up; each one squashes it further. items = [(sid, label, t, stroke,
+    fill), ...] in time order; the last is the big one (wider, taller). Set moods yourself; needs `who` standing still."""
+    y, dy, ids, n = who.cy - 224 * who.s, 0, [], len(items)
+    for i, (sid, label, t, stroke, fill) in enumerate(items):
+        big = i == n - 1 and n > 1
+        h, bw = (170, w * 1.6) if big else (100, w)
+        y -= h
+        k.box(sid, who.x - bw / 2, y, bw, h - 4, label, size * 1.7 if big else size, stroke=stroke, fill=fill, fs='solid', sw=3.4)
+        lt, nd = k.L(t), dy + (46 if big else 12 + 2 * i)
+        k.js("tl.set('#@@-%s',{y:-1100},0);tl.fromTo('#@@-%s',{y:-1100},{y:%d,duration:0.32,ease:'power2.in',"
+             "immediateRender:false},%.3f);" % (sid, sid, dy, lt - 0.32))
+        ids.append(sid)
+        for s_ in ids:      # what already lies there sinks under the new weight
+            k.js("tl.fromTo('#@@-%s',{y:%d},{y:%d,duration:0.12,ease:'power3.out',immediateRender:false},%.3f);" % (s_, dy, nd, lt))
+        who.squash(t, 0.62 if big else max(0.76, 0.95 - 0.065 * i))
+        who.sweat(t + 0.2, side=(-1) ** i)
+        sfx('impact-bass-1', t, min(0.34, 0.2 + 0.04 * i))
+        k.jolt(t, min(26, 8 + 6 * i))
+        dy = nd
+    return ids

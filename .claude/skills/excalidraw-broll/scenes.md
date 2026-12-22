@@ -88,15 +88,20 @@ return k.done()
 
 ```python
 k.ghost('a', 'b')                          # after adding shapes a, b with a later t: pencil outlines until then
-k.push(s.r('phrase'), t=at(c, 'word') - 0.4, z=None)   # camera onto a box (z=None fits it, max 3x); chain in time order
+k.focus(['a', 'al'], t, among=['a', 'al', 'b', 'bl'])   # these are lit, the rest of `among` dims; focus(None, t) = all lit
+k.push(s.r('phrase'), t=at(c, 'word') - 1.0, z=None)   # slow glide onto a box (max 1.9x); chain in time order
+card = k.lift('c', s, s.r('phrase'), t, x, y, w, out=None, tilt=0)   # the line leaves the page as a w-wide card
+k.underline_text('u', card.lines('phrase'), t=t + 0.6)   # marks on a card come after it, tilt=0;  k.unlift(t) = page back
 k.pull(t)   k.look(box, z=)                # back to the whole board / open the scene already zoomed in
+k.travel({'np': (x, y, w, h, zoom)}, [(None, 'np'), (t1, 'all')])   k.pulse(sid, cx, cy, w, h, t, color)   # one map
 k.pin(n)                                   # the last n parts stay put while the camera moves (mini-map, running title)
 k.drop(['id', ...], t)                     # added with t=None: falls in and lands ON t, with a hit and a jolt
 k.slam(sid, x, y, 'TEXT', 150, t, jolt=12)   k.jolt(t, amp=14)
 import cast
 b = cast.bot(k, 'rb', 420, 690, s=1.5, mood='calm', moods=('sneaky', 'happy'), t=t0, enter='walk')   # or cast.me
 b.walk(700, t, d=0.8)  b.mood('happy', t)  b.hop(t, n=2)  b.shake(t)  b.squash(t, 0.8)  b.sweat(t)  b.zzz(t)
-d = cast.domino(k, 'd0', x, ground, w, h, 'label')   cast.tilt(k, d, 68, t)
+ds = [cast.domino(k, 'd%d' % i, x + i * 190, ground, 84, 392, lab) for i, lab in enumerate(labels)]   cast.topple(k, ds, t)
+cast.load(k, b, [('b0', 'security', t1, RED, RED_BG), ('b1', 'EVERYTHING', t2, ORANGE, YEL_BG)])   # piles onto its head
 ```
 
 - Moods: calm happy smug sneaky shock panic sleep sad strain. List the ones you use in `moods=`.

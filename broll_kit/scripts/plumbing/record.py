@@ -21,6 +21,9 @@ import asyncio, base64, json, os, shutil, subprocess, sys, tempfile, time
 
 from playwright.async_api import async_playwright
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from plumbing.chrome import chrome_path  # noqa: E402
+
 EASE = """async ([to, ms]) => { const y0 = scrollY, d = to - y0, t0 = performance.now();
   await new Promise(r => { const f = now => { const p = Math.min(1, (now - t0) / ms);
     const e = p < .5 ? 4*p*p*p : 1 - Math.pow(-2*p + 2, 3) / 2; scrollTo(0, y0 + d*e);
@@ -38,7 +41,7 @@ async def main(out, url, steps, vw, vh, fps):
 async def record(tmp, out, url, steps, vw, vh, fps):
     frames = []
     async with async_playwright() as pw:
-        b = await pw.chromium.launch()
+        b = await pw.chromium.launch(executable_path=chrome_path(pw))
         ctx = await b.new_context(viewport={'width': vw, 'height': vh}, device_scale_factor=1)
         page = await ctx.new_page()
         await page.goto(url, wait_until='networkidle')

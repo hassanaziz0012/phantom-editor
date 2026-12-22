@@ -226,6 +226,8 @@ class Sk:
         self.sp = CANVAS['speed']
         self.seed = 1 + sum(ord(ch) for ch in name) * 37
         self.parts, self.jsl, self.cssl = [], [], []
+        self._op = {}        # sid -> opacity set by k.focus
+        self._lifted, self._dim = [], False   # k.lift
         self.when = {}       # sid -> absolute start time (None = there from the start), for k.ghost
         self.view = False    # True once the scene uses the camera (push / pull / look / jolt)
         self._cam = (1.0, 0.0, 0.0)
@@ -588,7 +590,7 @@ class Sk:
     def _cam_for(self, box, z, at):
         x, y, w, h = box
         ax, ay = at or ((760, 500) if self.face else (W / 2, H / 2))      # left of the face square
-        z = z or min(3.0, 1250.0 / w, 760.0 / h)
+        z = z or max(1.0, min(1.9, 1250.0 / w, 760.0 / h))
         return (round(z, 4), round(ax - (x + w / 2) * z, 1), round(ay - (y + h / 2) * z, 1))
 
     def look(self, box, z=None, at=None):
@@ -598,18 +600,88 @@ class Sk:
         for el in ('view', 'gridv'):
             self.jsl.append("tl.set('#@@-%s',{scale:%.4f,x:%.1f,y:%.1f,transformOrigin:'0 0'},0);" % ((el,) + self._cam))
 
-    def push(self, box, t, z=None, d=0.55, ease='expo.inOut', at=None, snd=True):
-        """Camera moves so `box` (x, y, w, h in canvas px, e.g. s.r('phrase')) fills the view; z=None fits it (max 3x).
-        It arrives on the word if t = word - d. Chain pushes in time order; k.pull(t) goes back to the full board."""
+    def push(self, box, t, z=None, d=1.2, ease='power2.inOut', at=None, snd=True):
+        """Camera glides so `box` (x, y, w, h in canvas px, e.g. s.r('phrase')) fills the view; z=None fits it (max 1.9x).
+        It arrives on the word if t = word - d. Chain pushes in time order; k.pull(t) goes back to the full board.
+        A punch in the hook or on a payoff: d=0.4, ease='expo.inOut'."""
         self._cam_to(self._cam_for(box, z, at), t, d, ease, snd)
 
     def pin(self, n=1):
         """The last n added parts stay put on screen while the camera moves (a mini-map, a running title)."""
         self.over |= set(range(len(self.parts) - n, len(self.parts)))
 
-    def pull(self, t, d=0.6, ease='expo.inOut', snd=True):
+    def pull(self, t, d=0.9, ease='power2.inOut', snd=True):
         """Camera back to the whole board."""
         self._cam_to((1.0, 0.0, 0.0), t, d, ease, snd)
+
+    def travel(self, views, stops, d=0.8, ease='expo.inOut'):
+        """One big map explored by the camera. views = {'name': (x, y, w, h, zoom)}, stops = [(t, 'name'), ...] in time
+        order; 'all' = the whole board. A first stop with t=None is where the scene opens."""
+        for t, name in stops:
+            if name == 'all':
+                if t is not None:
+                    self.pull(t, d=d, ease=ease)
+            elif t is None:
+                self.look(views[name][:4], z=views[name][4])
+            else:
+                self.push(views[name][:4], t, z=views[name][4], d=d, ease=ease)
+
+    def pulse(self, sid, cx, cy, w, h, t, color=GREY, hold=1.6):
+        """An outline around something already drawn, to point at it again; fades after `hold` s."""
+        self.ellipse(sid, cx, cy, w, h, t=t, stroke=color, sw=8, d=0.5)
+        self.jsl.append("tl.to('#@@-%s',{opacity:0,duration:0.4},%.3f);" % (sid, self.L(t) + hold))
+
+    # -- attention: what is being said is lit, the rest steps back
+    def focus(self, on, t, among=(), lo=0.22, d=0.3):
+        """Everything is inked early, then the words light parts up: at `t` the sids in `on` are lit and the others in
+        `among` dim to `lo`. Only sids that have finished appearing. focus(None, t) lights everything again."""
+        for sid in dict.fromkeys(list(among) + list(self._op) + list(on or ())):
+            to, was = (1 if on is None or sid in on else lo), self._op.get(sid, 1)
+            if to != was:
+                self.jsl.append("tl.fromTo('#@@-%s',{opacity:%s},{opacity:%s,duration:%.2f,immediateRender:false},%.3f);"
+                                % (sid, was, to, d, self.L(t)))
+            self._op[sid] = to
+
+    def lift(self, sid, shot, box, t, x, y, w, out=None, tilt=0):
+        """Pull a line out of a screenshot as a big card: the page dims and `box` (canvas px, e.g. s.r('phrase')) flies
+        to (x, y), w wide. Returns a Shot of the card, so card.r / card.lines / card.r_img place marks on it (keep
+        tilt=0 then, and add them after this call). out = when it leaves; k.unlift(t) clears all and lights the page.
+        Add everything that belongs to the page before the first lift: later parts sit above the dim layer."""
+        bx, by, bw, bh = box
+        px, py = (bx - shot.x) / shot.s, (by - shot.y) / shot.s
+        z = w * shot.s / bw                 # card px per image px
+        h, lt = round(bh * w / bw), self.L(t)
+        if not self._dim:
+            self._dim = True
+            self.parts.append('<div id="@@-dim" data-an="1" style="position:absolute;left:-960px;top:-540px;width:3840px;'
+                              'height:2160px;background:rgba(0,0,0,.72)"></div>')
+            self.jsl.append("FADE('#@@-dim',%.3f,0.3);" % lt)
+        self.parts.append('<div id="@@-%s" class="im" style="left:%dpx;top:%dpx;width:%dpx;height:%dpx;border-radius:14px;'
+                          'box-shadow:0 0 0 4px #1e1e1e,0 18px 50px rgba(0,0,0,.45)"><img src="%s" alt="" style="width:%.1fpx;'
+                          'height:%.1fpx;left:%.1fpx;top:%.1fpx;max-width:none"/></div>'
+                          % (sid, x, y, w, h, shot.src, shot.w / shot.s * z, shot.h / shot.s * z, -px * z, -py * z))
+        self.jsl.append("tl.fromTo('#@@-%s',{opacity:0},{opacity:1,duration:0.08},%.3f);tl.fromTo('#@@-%s',{x:%.1f,y:%.1f,"
+                        "scale:%.3f,rotation:0},{x:0,y:0,scale:1,rotation:%s,duration:0.5,ease:'back.out(1.25)'},%.3f);"
+                        % (sid, lt, sid, bx + bw / 2 - x - w / 2, by + bh / 2 - y - h / 2, bw / w, tilt, lt))
+        self.when[sid] = t
+        sfx('whoosh-short', t + 0.1, 0.18)
+        sfx('pop', t + 0.3, 0.2)
+        if out is None:
+            self._lifted.append(sid)
+        else:
+            self._drop_card(sid, out)
+        card = Shot(shot.src, x - px * z, y - py * z, z, shot.boxes, shot.w / shot.s * z, shot.h / shot.s * z, shot.line_boxes)
+        return card
+
+    def _drop_card(self, sid, t):
+        self.jsl.append("tl.to('#@@-%s',{opacity:0,y:-60,duration:0.25,ease:'power2.in'},%.3f);" % (sid, self.L(t)))
+
+    def unlift(self, t):
+        """The cards still up leave and the page lights up again (fade your own marks on the cards yourself)."""
+        for sid in self._lifted:
+            self._drop_card(sid, t)
+        self._lifted = []
+        self.jsl.append("tl.fromTo('#@@-dim',{opacity:1},{opacity:0,duration:0.3,immediateRender:false},%.3f);" % self.L(t))
 
     def jolt(self, t, amp=14, n=5):
         """The board jumps when something heavy lands (0.35 s, dies out)."""

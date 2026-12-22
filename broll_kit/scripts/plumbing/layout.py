@@ -46,6 +46,7 @@ ROOT = os.getcwd()
 sys.path.insert(0, os.path.join(ROOT, 'scripts'))
 from sketch import PIP_CLEAR  # noqa: E402
 from plumbing.layout_codes import HARD  # noqa: E402
+from plumbing.chrome import chrome_path  # noqa: E402
 W, H = 1920, 1080
 SAFE = (96, 54, 1824, 1026)
 MIN_TEXT = 28
@@ -122,7 +123,9 @@ PROBE = r"""
     while (e.parentElement && e.parentElement !== cam && !e.parentElement.classList.contains('vw')) e = e.parentElement;
     return e;
   };
-  const out = [];
+  const out = [], dim = document.getElementById(sid + '-dim');   // k.lift: the page behind the cards is dimmed
+  const dimOn = dim && num(getComputedStyle(dim).opacity) > 0.5;
+  const under = el => !!(dimOn && (dim.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING));
   const tw = document.createTreeWalker(cam, NodeFilter.SHOW_TEXT);
   const texts = new Map();
   for (let n = tw.nextNode(); n; n = tw.nextNode()) {
@@ -155,6 +158,7 @@ PROBE = r"""
       const lb = o.querySelector('.lb');
       if (lb) it.shown = shown(lb, box);
     }
+    it.under = under(o);
     out.push(it);
   }
   for (const el of cam.querySelectorAll('.im, .lg')) {
@@ -167,12 +171,13 @@ PROBE = r"""
       it.src = im.getAttribute('src');
       it.map = [r.left, r.top, Math.max(im.offsetWidth / im.naturalWidth, im.offsetHeight / im.naturalHeight) * k];
     }
+    it.under = under(el);
     out.push(it);
   }
   for (const el of cam.querySelectorAll('img')) {
     if (el.closest('.im,.lg')) continue;
     const b = clipBox(el.getBoundingClientRect(), el);
-    if (b) out.push({kind: 'image', id: strip(owner(el).id) || '?', box: b, shown: shown(el, b)});
+    if (b) out.push({kind: 'image', id: strip(owner(el).id) || '?', box: b, under: under(el), shown: shown(el, b)});
   }
   for (const svg of cam.querySelectorAll('svg')) {
     if (svg.closest('.lg,.gh') || svg.dataset.k === 'cast') continue;   // pencil ghosts and characters overlap on purpose
@@ -201,7 +206,7 @@ PROBE = r"""
         }
       }
     }
-    if (b) out.push({kind: 'shape', id: strip((host || svg).id) || strip(owner(svg).id) || '?', box: b, pts,
+    if (b) out.push({kind: 'shape', id: strip((host || svg).id) || strip(owner(svg).id) || '?', box: b, pts, under: under(svg),
                      shape: host ? 'box' : (svg.dataset.k || ''), shown: Math.min(shown(svg, b), drawn(svg))});
   }
   return out;
@@ -465,7 +470,7 @@ def analyse(samples, dur, face=False, geo=None):
                     add('label_spills', (name,), 'box %s: label%s %s is bigger than the box %s' % (it['id'], label, fmt(b), fmt(h)), t)
         for i, a in enumerate(vis):
             for b in vis[i + 1:]:
-                if a['id'] == b['id']:
+                if a['id'] == b['id'] or a.get('under') != b.get('under'):   # the dimmed page and a card lifted off it
                     continue
                 ka, kb = a['kind'], b['kind']
                 pair = tuple(sorted(('%s %s' % (ka, a['id']), '%s %s' % (kb, b['id']))))
@@ -555,18 +560,6 @@ def scene_key(sid, name, dur, face, gsap):
             h.update((ref + ':-;').encode())
     h.update(repr((name, round(dur, 3), face, geometry(sid, face), gsap, W, H, MIN_TEXT, PIP_CLEAR)).encode())
     return h.hexdigest()
-
-
-def chrome_path(pw):
-    """None = Playwright's own browser. When that build isn't downloaded (playwright was updated), the newest
-    headless shell already in its cache; BROLL_CHROME overrides both."""
-    if os.environ.get('BROLL_CHROME'):
-        return os.environ['BROLL_CHROME']
-    if os.path.exists(pw.chromium.executable_path):
-        return None
-    import glob
-    have = glob.glob(os.path.expanduser('~/.cache/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell'))
-    return max(have, key=lambda p: int(re.search(r'shell-(\d+)', p).group(1))) if have else None
 
 
 async def main(only, use_cache=True):
