@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Per-window render cache for the Chrome stage (render.sh). Run from the broll/ folder, after build.py.
 
-    WIN_SALT=... python3 scripts/plumbing/wincache.py plan          one line per window: idx, html, cache file, hit|miss
+    WIN_SALT=... python3 scripts/plumbing/wincache.py plan          one line per window: idx, html, cache file, hit|miss, seconds
     WIN_SALT=... python3 scripts/plumbing/wincache.py concat OUT    the cached windows in order as one file (concat demuxer, -c copy)
     WIN_SALT=... python3 scripts/plumbing/wincache.py prune         delete cache files no window of the full plan uses and older than 14 days
 
@@ -91,8 +91,9 @@ if __name__ == '__main__':
     cmd = sys.argv[1] if len(sys.argv) > 1 else ''
     if cmd == 'plan':
         os.makedirs(os.path.join(ROOT, 'renders/win'), exist_ok=True)
-        for w in windows():
-            print('\t'.join(map(str, w)))
+        secs = [b - a for a, b, _ in json.load(open(plan_path()))['windows']]
+        for w, s in zip(windows(), secs):
+            print('\t'.join(map(str, w)) + '\t%.3f' % s)
     elif cmd == 'concat' and len(sys.argv) > 2:
         concat(sys.argv[2])
     elif cmd == 'prune':

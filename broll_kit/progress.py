@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Render progress for render.sh, deterministic and cheap: one line, no tokens spent reading logs.
     python3 progress.py "<project>/broll"
-Follows render.sh's stage (research/render-stage.txt). During 'chrome' it counts the frames HyperFrames has
-already encoded into renders/work-*/video-only.mp4 (H.264 slices with first_mb == 0 in the mdat), compares them
-with the packed length from research/render-plan.json, and estimates the time left from the encode's start
-(the file's birth time). During 'assemble' it reads ffmpeg's -progress file. Reads only the bytes added since the last call (state in
+Follows render.sh's stage (research/render-stage.txt). During 'chrome' it reads the window list render.sh wrote
+(research/render-windows.tsv): a window is done when its renders/win/<sha1>.mp4 exists. For the window being
+rendered (and for a WIN_CACHE=0 render of the whole film) it counts the frames HyperFrames has already encoded into
+work-*/video-only.mp4 (H.264 slices with first_mb == 0 in the mdat). The time left comes from the speed so far. During 'assemble' it reads ffmpeg's -progress file. Reads only the bytes added since the last call (state in
 renders/.progress.json), so it is safe to run every few seconds. render.sh also writes its output to
 research/progress.txt every 30 s.
 """
@@ -69,11 +69,62 @@ def count(path, state):
 
 
 def plan_info(broll):
+    try:   # a --test render follows its own plan
+        current = open(os.path.join(broll, 'research', 'render-plan.current')).read().strip()
+    except OSError:
+        current = ''
     try:
-        p = json.load(open(os.path.join(broll, os.environ.get('RENDER_PLAN', 'research/render-plan.json'))))
+        p = json.load(open(os.path.join(broll, os.environ.get('RENDER_PLAN') or current or 'research/render-plan.json')))
         return p['packed_total'], p['span'][1] - p['span'][0]
     except (OSError, ValueError, KeyError):
         return None, None
+
+
+def encoded(broll, folder, since=0.0):
+    """(seconds encoded so far, work folder, its video) of the newest HyperFrames work folder in `folder`."""
+    works = [w for w in glob.glob(os.path.join(broll, folder, 'work-*')) if os.path.getmtime(w) >= since]
+    if not works:
+        return 0.0, None, None
+    work = max(works, key=os.path.getmtime)
+    vid = os.path.join(work, 'video-only.mp4')
+    if not os.path.exists(vid):
+        return 0.0, work, None
+    sf = os.path.join(broll, 'renders', '.progress.json')
+    try:
+        state = json.load(open(sf))
+    except (OSError, ValueError):
+        state = {}
+    st = count(vid, state)
+    try:
+        json.dump(st, open(sf, 'w'))
+    except OSError:
+        pass
+    return st['n'] / FPS, work, vid
+
+
+def windows_line(broll, film):
+    """Chrome stage, one render per window. None when this render has no window list (WIN_CACHE=0)."""
+    tsv = os.path.join(broll, 'research', 'render-windows.tsv')
+    try:
+        rows = [l.rstrip('\n').split('\t') for l in open(tsv) if l.strip()]
+        start = os.path.getmtime(tsv)
+        todo = [(os.path.join(broll, r[2]), float(r[4])) for r in rows if r[3] == 'miss']
+    except (OSError, ValueError, IndexError):
+        return None
+    left = [(p, s) for p, s in todo if not os.path.exists(p)]
+    ready, cached = len(rows) - len(left), len(rows) - len(todo)
+    if not left:
+        return 'chrome done (%d sections, %d of them cached); next: ffmpeg assemble' % (len(rows), cached)
+    total = sum(s for _, s in todo)
+    done = total - sum(s for _, s in left)
+    since = max([start] + [os.path.getmtime(p) for p, _ in todo if os.path.exists(p)])
+    done += min(encoded(broll, os.path.join('renders', 'win'), since - 1)[0], left[0][1])
+    head = 'chrome %.0f%%  section %d of %d%s  %.0f / %.0f s rendered' % (
+        100 * done / total, ready + 1, len(rows), ' (%d cached)' % cached if cached else '', done, total)
+    if done < min(20, 0.3 * total):   # Chrome's start-up dominates the first seconds
+        return head + '  (too early to estimate)'
+    eta = (time.time() - start) / 60 * (total - done) / done
+    return head + '  ~%.0f min left (+~%.0f min assemble/finish)' % (eta, film / 60 if film else TAIL_MIN)
 
 
 def assemble_line(broll, film):
@@ -90,7 +141,7 @@ def assemble_line(broll, film):
     pct = min(100.0, 100 * done / film)
     try:
         sp = float(speed.rstrip('x'))
-        eta = ' ~%.0f min left' % ((film - done) / sp / 60) if sp > 0 else ''
+        eta = ' ~%.0f min left' % ((film - done) / sp / 60) if sp > 0 and pct >= 5 else ''   # ffmpeg's speed still counts its start-up before that
     except ValueError:
         eta = ''
     return 'assemble (ffmpeg) %.0f%%  %.0f / %.0f s  %s%s' % (pct, done, film, speed, eta)
@@ -106,36 +157,27 @@ def main(broll):
         print(assemble_line(broll, film))
         return
     if stage in ('verify', 'qc', 'sheet', 'deliver'):
-        print('render finishing: %s (under a minute)' % stage)
+        print('render finishing: %s (a minute or two)' % stage)
         return
-    if stage in ('wait-face', 'build'):
+    if stage in ('wait-face', 'build', 'layout'):
         print('render stage: %s' % stage)
         return
     if stage == 'done':
         print('render done')
         return
-    sf = os.path.join(broll, 'renders', '.progress.json')
-    total = packed_total or duration(os.path.join(broll, 'assets', 'video', 'face.mp4'))
-    works = sorted(glob.glob(os.path.join(broll, 'renders', 'work-*')), key=os.path.getmtime)
-    vids = [os.path.join(w, 'video-only.mp4') for w in works if os.path.exists(os.path.join(w, 'video-only.mp4'))]
-    if not works:
-        print('render not started')
+    line = windows_line(broll, film) if stage == 'chrome' else None
+    if line:
+        print(line)
         return
-    if not vids:
-        m = (time.time() - os.path.getmtime(works[-1])) / 60
+    total = packed_total or duration(os.path.join(broll, 'assets', 'video', 'face.mp4'))
+    done_s, work, vid = encoded(broll, 'renders')
+    if not work:
+        print('chrome starting' if stage == 'chrome' else 'render not started')
+        return
+    if not vid:
+        m = (time.time() - os.path.getmtime(work)) / 60
         print('chrome preparing: extracting video frames / loading page (%.0f min in)' % m)
         return
-    vid = vids[-1]
-    try:
-        state = json.load(open(sf))
-    except (OSError, ValueError):
-        state = {}
-    st = count(vid, state)
-    try:
-        json.dump(st, open(sf, 'w'))
-    except OSError:
-        pass
-    done_s = st['n'] / FPS
     mins = max((time.time() - birth(vid)) / 60, 0.01)
     rate = done_s / mins   # seconds of video per minute
     if not total:

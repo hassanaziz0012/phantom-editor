@@ -27,6 +27,7 @@ KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TEST=""; [ "${2:-}" = "--test" ] && TEST="$3:$4"
 PLAN=research/render-plan.json; [ -n "$TEST" ] && PLAN=research/render-plan.test.json
 export RENDER_PLAN="$PLAN"
+echo "$PLAN" > research/render-plan.current   # which plan this render follows (progress.py)
 SRC=../final.mp4; [ -f ../final-face.mp4 ] && SRC=../final-face.mp4   # the face-only video
 
 source "$KIT/lib.sh"
@@ -81,7 +82,7 @@ if [ "${QC_FORCE:-}" != 1 ]; then
 fi
 
 stage chrome
-rm -f renders/.progress.json
+rm -f renders/.progress.json research/render-windows.tsv
 ( while sleep 30; do python3 "$KIT/progress.py" "$B" > research/progress.tmp 2>/dev/null \
     && mv research/progress.tmp research/progress.txt; done ) &
 PROG=$!
@@ -98,7 +99,9 @@ else
   export WIN_SALT="hf=$(python3 -c "import json;print(json.load(open('$KIT/node/node_modules/hyperframes/package.json'))['version'])" 2>/dev/null) crf=12 render=$(declare -f hf_render | sha1sum | cut -c1-12)"
   : > research/render-windows.log
   NWIN=0; NMISS=0
-  while IFS=$'\t' read -r wi whtml wcache whit; do
+  python3 scripts/plumbing/wincache.py plan > research/render-windows.tmp   # progress.py reads the list: written whole, then moved
+  mv research/render-windows.tmp research/render-windows.tsv
+  while IFS=$'\t' read -r wi whtml wcache whit _; do
     NWIN=$((NWIN + 1))
     if [ "$whit" = hit ]; then echo "window $wi: cached" | tee -a research/render-windows.log; continue; fi
     NMISS=$((NMISS + 1))
@@ -106,7 +109,7 @@ else
     hf_render "$whtml" "$wcache.part.mp4" 12 < /dev/null
     mv "$wcache.part.mp4" "$wcache"
     { echo "== window $wi"; cat research/render.log; } >> research/render-windows.log
-  done < <(python3 scripts/plumbing/wincache.py plan)
+  done < research/render-windows.tsv
   echo "windows: $NWIN, rendered $NMISS, cached $((NWIN - NMISS))" | tee -a research/render-windows.log
   python3 scripts/plumbing/wincache.py concat "$PK"
   [ -n "$TEST" ] || python3 scripts/plumbing/wincache.py prune
