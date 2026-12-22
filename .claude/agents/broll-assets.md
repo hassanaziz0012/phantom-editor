@@ -72,7 +72,9 @@ is unclear, read only its docstring: `sed -n 1,30p scripts/plumbing/<tool>.py`.
   `https://cdn.jsdelivr.net/npm/simple-icons@9.21.0/icons/<slug>.svg` and save it as
   `assets/logos/<slug>.svg`. If neither has it, report it.
 
-Run independent fetches in the same turn. Keep work files in `$B/research/`, not `/tmp`.
+Every shoot.py, fileshot.py and record.py run goes through the CPU/RAM cap, one at a time, never bare:
+`SHOOT_JOBS=1 bash /home/hassan/Desktop/programming/phantom-editor/broll_kit/heavy.sh python3 scripts/plumbing/shoot.py ...`.
+Run other independent fetches (curl, yt-dlp) in the same turn. Keep work files in `$B/research/`, not `/tmp`.
 
 ## Check every image (required)
 
