@@ -98,6 +98,8 @@ COMMANDS=(
     "shorts;check;;py shorts.qc;[<project>] [--only <id,...>]"
     "shorts;status;;py shorts.status;[<project>] [--approve <ids|all>] [--reject <ids>] [--dry-run] [--skip-qc] [--sheet-id <id>]"
     "shorts;sync;;py shorts.sheet;[<project>...] [--dry-run] [--sheet-id <id>]"
+    "shorts drive;login;k;py shorts.drive;"
+    "shorts drive;sync,sweep;k;py shorts.drive;[--dry-run] [--sheet-id <id>]"
     "shorts post;yt,youtube;k;py shorts.post;[<project>...] [--start <YYYY-MM-DD>] [--time <HH:MM[-HH:MM][,...]>] [--every <days>] [--long-video <id|url>] [--limit <int>] [--dry-run] [--test] [--reschedule] [--skip-qc] [--sheet-id <id>]"
 
     "qc;check;;py qc.cli;[<project>] [--final] [--audio] [--transcript] [--shorts] [--only <id,...>] [--video <path>] [--full] [--no-cache] [-v]"

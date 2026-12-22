@@ -33,7 +33,7 @@ Automation scripts to handle video rendering, splitting, and effects.
 ### 📱 [Shorts](shorts.md)
 Cut a long video into vertical Shorts, review them in a sheet, and post them to YouTube.
 
-* **Main Scripts**: [make.py](../shorts/make.py), [status.py](../shorts/status.py), [post.py](../shorts/post.py)
+* **Main Scripts**: [make.py](../shorts/make.py), [status.py](../shorts/status.py), [drive.py](../shorts/drive.py), [post.py](../shorts/post.py)
 
 ### 🔍 [Video Quality Review](review.md)
 Inspect final videos for aspect ratio, resolution, and glitchy frames (black screen and freeze frames), noise events such as coughs, and repeated passages before distribution.

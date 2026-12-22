@@ -17,6 +17,8 @@ Sync rules:
   - Every other column follows plan.json and the clip's folder.
   - A row whose clip is no longer in plan.json (after --replan) is kept, with Rank cleared
     and Verdict 'replaced'.
+  - "Drive file ID" is written by shorts/drive.py, which every sync runs at the end: it uploads the
+    Shorts waiting for review to a private Drive folder and deletes the copies no longer needed.
 Columns are found by header name; missing headers are added at the end of row 1.
 """
 
@@ -37,12 +39,13 @@ HEADERS = [
     "Project", "Clip ID", "Rank", "Score", "Verdict", "Duration (s)", "Decision", "Status", "Title",
     "Hook line", "Hook", "Alone", "Payoff", "Pull", "Idea", "Reason", "Transcript", "Source times",
     "B-roll", "Short path", "Long video URL", "Posted URLs", "Publish date", "Notes",
+    "Drive file ID",
 ]
 DECISION_OPTIONS = ["Selected", "Discarded"]
 STATUS_OPTIONS = ["Candidate", "Rendered", "Approved", "Rejected", "Scheduled", "Posted"]
 SELECTED = "Selected"
 # Filled in by Hassan or by later steps (review gate, posting queue): sync never writes them.
-NOT_SYNCED = {"decision", "notes", "posted urls", "publish date"}
+NOT_SYNCED = {"decision", "notes", "posted urls", "publish date", "drive file id"}
 FILL_ONCE = {"title"}
 REPLACED = "replaced"
 
@@ -323,6 +326,9 @@ def sync_projects(projects: list[Path], service=None, spreadsheet_id: str | None
         results.append((Path(project).expanduser().resolve(), summary))
     if not dry_run:
         write_sync(service, sheet_id, headers, existing, cells, new_rows)
+        from shorts import drive
+        # A tab that came back empty now holds only this sync's projects: too little to clean up by
+        drive.sync_quietly(service, sheet_id, cleanup=bool(existing))
     if error:
         raise error
     return results

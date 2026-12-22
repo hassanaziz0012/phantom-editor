@@ -17,7 +17,7 @@ Right after each upload the Short's "Related video" is set to the project's long
 Data API nor plain HTTP can set it), then read back to check. The long video must be public
 or unlisted: Studio's picker skips private and scheduled videos. Then the row gets
 Status = Scheduled, Publish date and Posted URLs, and meta.json gets status "scheduled"
-plus a `youtube` block.
+plus a `youtube` block, and the Short's private Drive copy (shorts/drive.py) is deleted.
 
 Shorts announce nothing: no X, Substack, email or LinkedIn post. This calls upload_video()
 directly, never `phantom publish yt`.
@@ -48,6 +48,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+from shorts import drive
 from shorts import plan as plans
 from shorts import sheet as sheets
 
@@ -585,6 +586,9 @@ def run_real(studio, youtube, service, sheet_id, headers, queue, resumed, unlink
         s.save_meta()   # first, so a crash after the upload never leads to a second upload
         finish(s, s.youtube["publish_at"])
         done.append((s, publish_at))
+
+    # Scheduled Shorts need no phone review any more
+    drive.cleanup_clips(service, sheet_id, {(s.project.name, s.clip_id) for s in [*resumed, *(d[0] for d in done)]})
 
     # Phase 2: every Short whose link isn't confirmed (just uploaded, resumed, or left over from an earlier run)
     by_video = {s.youtube["video_id"]: s for s in [*resumed, *(d[0] for d in done), *unlinked]

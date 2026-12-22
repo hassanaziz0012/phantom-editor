@@ -7,6 +7,7 @@ Approve or reject rendered Shorts.
 
 Sets Status (Approved / Rejected) on the project's rows of the 'Short Videos' tab and `status`
 (approved / rejected) in each clip's meta.json. `all` = every Rendered row not named in --reject.
+A rejected Short's private Drive copy (shorts/drive.py) is deleted.
 The project defaults to the current directory, like `phantom shorts make`.
 """
 
@@ -17,7 +18,7 @@ import json
 import sys
 
 from projects.google_sheet_utils import get_sheets_service, get_spreadsheet_id
-from shorts import sheet
+from shorts import drive, sheet
 from shorts.plan import find_folder, load_meta
 
 
@@ -73,6 +74,7 @@ def main() -> None:
 
     status_col = headers.index("Status")
     data = []
+    changed = set()
     for n, r in rows:
         cid, old = r["clip id"], r["status"]
         if cid in reject:
@@ -92,6 +94,7 @@ def main() -> None:
         if old == new:
             continue
         data.append({"range": f"'{sheet.SHEET_NAME}'!{sheet.column_letter(status_col)}{n}", "values": [[new]]})
+        changed.add((project.name, cid))
         folder = find_folder(project, cid)
         meta_path = folder / "meta.json" if folder else None
         has_meta = bool(meta_path and meta_path.is_file())
@@ -104,6 +107,7 @@ def main() -> None:
     if data and not args.dry_run:
         service.spreadsheets().values().batchUpdate(
             spreadsheetId=sheet_id, body={"valueInputOption": "RAW", "data": data}).execute()
+        drive.cleanup_clips(service, sheet_id, changed)
     if not data:
         print("Nothing to change.")
 
