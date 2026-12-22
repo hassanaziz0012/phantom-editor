@@ -18,7 +18,7 @@ Usage inside a scene function (see scenes.md, or `tools.py api`):
     return k.done()
 All times passed to Sk are ABSOLUTE seconds (T(...) values); None means "already there".
 """
-import json, os, subprocess, sys, math, html as _html
+import json, os, re, subprocess, sys, math, html as _html
 
 from plumbing.core import sfx, path as root_path
 from plumbing import theme
@@ -226,6 +226,10 @@ class Sk:
         self.sp = CANVAS['speed']
         self.seed = 1 + sum(ord(ch) for ch in name) * 37
         self.parts, self.jsl, self.cssl = [], [], []
+        self.when = {}       # sid -> absolute start time (None = there from the start), for k.ghost
+        self.view = False    # True once the scene uses the camera (push / pull / look / jolt)
+        self._cam = (1.0, 0.0, 0.0)
+        self.over = set()    # indexes of parts that stay put while the camera moves (k.pin)
         self.keep = set()   # indexes of parts emitted in their final colours (theme.recolor skips them)
         if tag:
             self._tag(*tag)
@@ -270,6 +274,7 @@ class Sk:
 
     def svg(self, sid, inner, t=None, d=0.5, extra=''):
         """Full-canvas svg holding `inner` (one or more g() groups)."""
+        self.when[sid] = t
         self.parts.append('<svg id="@@-%s" class="sv" viewBox="%s"%s>%s</svg>' % (sid, VB(), extra, inner))
         if t is not None:
             self.jsl.append("SKD('#@@-%s',%.3f,%.3f);" % (sid, self.L(t), self._d(d)))
@@ -301,6 +306,7 @@ class Sk:
 
     def arrow(self, sid, pts, t=None, d=0.45, head=24, curved=None, both=False, **kw):
         """Arrow through pts; curved=True uses a rough curve through all points."""
+        self.when[sid] = t
         curved = len(pts) > 2 if curved is None else curved
         shaft = self.g('curve' if curved else 'linearPath', [[list(p) for p in pts]], **kw)
         # direction of the last bit: for curves sample near the end
@@ -373,6 +379,7 @@ class Sk:
     def text(self, sid, x, y, s, size=48, t=None, color=INK, w=None, align='l', anim='write', d=None, code=False,
              style='', cls=''):
         """x, y = top-left (align l), top-centre (c) or top-right (r)."""
+        self.when[sid] = t
         css = 'top:%dpx;font-size:%dpx;color:%s;' % (y, size, color)
         if align == 'c':
             w = w or min(1600, W - 120)
@@ -400,6 +407,7 @@ class Sk:
     def box(self, sid, x, y, w, h, label, size=44, t=None, stroke=INK, fill=None, fs='hachure', anim='draw',
             d=0.45, color=INK, sw=2.6, shape='rectangle', code=False, rough_=1.1, lstyle=''):
         """Shape with a centred label. anim: draw (outline draws, label writes) | pop (whole box pops)."""
+        self.when[sid] = t
         if shape == 'ellipse':
             inner = self.g('ellipse', [w / 2, h / 2, w - 8, h - 8], stroke=stroke, fill=fill, fs=fs, sw=sw, rough_=rough_)
         else:
@@ -542,6 +550,101 @@ class Sk:
                 self.jsl.append("FADE('#@@-%s',%.3f%s);" % (sid, self.L(t), '' if self.sp == 1 else ',%.3f' % self._d(0.35)))
         return sid
 
+    # -- the board is never empty: pencil outlines of what is coming
+    def ghost(self, *sids, t=None, d=0.7, step=0.12, dash='14 12', color='#5c636a'):
+        """Pencil outline (dashed, no fill) of shapes / boxes / arrows already added with a later `t`. It sketches
+        itself in at the scene's start (or at `t`) and gives way to the inked shape on that shape's own word.
+        Use it whenever a scene's first element would land more than ~0.7 s in (layout.py: empty_board)."""
+        t0 = self.c.t0 + (0.1 if self.prev_face else 0.05) if t is None else t
+        for i, sid in enumerate(sids):
+            if self.when.get(sid) is None:
+                raise ValueError('ghost(%r): add the shape first, with a t (it is there from the start otherwise)' % sid)
+            src = next(p for p in self.parts if 'id="@@-%s"' % sid in p)
+            pos = re.match(r'<div [^>]*style="([^"]*?)font-size', src)       # k.box: its own small svg
+            m = re.search(r'<svg [^>]*?(viewBox="[^"]*")', src)
+            paths = ''.join(re.findall(r'<path d="[^"]*" fill="none" stroke="[^"]*" stroke-width="[^"]*"[^>]*/>',
+                                       ''.join(re.findall(r'<g class="o">(.*?)</g>', src))))
+            paths = re.sub(r'stroke="[^"]*" stroke-width="[^"]*"', 'stroke="%s" stroke-width="3" stroke-dasharray="%s"' % (color, dash), paths)
+            svg = '<svg class="sv" %s%s>%s</svg>' % (m.group(1), ' style="width:100%;height:100%"' if pos else '', paths)
+            self.parts.append('<div id="@@-%s-gh" class="gh" data-ghost="1" style="position:absolute;%s">%s</div>'
+                              % (sid, pos.group(1) if pos else 'inset:0', svg))
+            a, z = self.L(t0 + i * step), self.L(self.when[sid])
+            self.jsl.append("tl.fromTo('#@@-%s-gh',{opacity:0,clipPath:'inset(0 100%% 0 0)'},{opacity:1,clipPath:'inset(0 0%% 0 0)',"
+                            "duration:%.2f,ease:'power1.inOut'},%.3f);tl.to('#@@-%s-gh',{opacity:0,duration:0.3},%.3f);"
+                            % (sid, d, a, sid, max(z + 0.15, a + d + 0.05)))
+        return sids
+
+    # -- camera: moves on a word, then holds. Nothing creeps.
+    def _cam_to(self, end, t, d, ease, snd):
+        self.view = True
+        s = self._cam
+        for el in ('view', 'gridv'):
+            self.jsl.append("tl.fromTo('#@@-%s',{scale:%.4f,x:%.1f,y:%.1f,transformOrigin:'0 0'},{scale:%.4f,x:%.1f,y:%.1f,"
+                            "transformOrigin:'0 0',duration:%.3f,ease:'%s',immediateRender:false},%.3f);" % ((el,) + s + end + (d, ease, self.L(t))))
+        self._cam = end
+        if snd:
+            sfx('whoosh-short', t + d * 0.5, 0.14)
+
+    def _cam_for(self, box, z, at):
+        x, y, w, h = box
+        ax, ay = at or ((760, 500) if self.face else (W / 2, H / 2))      # left of the face square
+        z = z or min(3.0, 1250.0 / w, 760.0 / h)
+        return (round(z, 4), round(ax - (x + w / 2) * z, 1), round(ay - (y + h / 2) * z, 1))
+
+    def look(self, box, z=None, at=None):
+        """Open the scene already framed on `box` (call it before any push)."""
+        self.view = True
+        self._cam = self._cam_for(box, z, at)
+        for el in ('view', 'gridv'):
+            self.jsl.append("tl.set('#@@-%s',{scale:%.4f,x:%.1f,y:%.1f,transformOrigin:'0 0'},0);" % ((el,) + self._cam))
+
+    def push(self, box, t, z=None, d=0.55, ease='expo.inOut', at=None, snd=True):
+        """Camera moves so `box` (x, y, w, h in canvas px, e.g. s.r('phrase')) fills the view; z=None fits it (max 3x).
+        It arrives on the word if t = word - d. Chain pushes in time order; k.pull(t) goes back to the full board."""
+        self._cam_to(self._cam_for(box, z, at), t, d, ease, snd)
+
+    def pin(self, n=1):
+        """The last n added parts stay put on screen while the camera moves (a mini-map, a running title)."""
+        self.over |= set(range(len(self.parts) - n, len(self.parts)))
+
+    def pull(self, t, d=0.6, ease='expo.inOut', snd=True):
+        """Camera back to the whole board."""
+        self._cam_to((1.0, 0.0, 0.0), t, d, ease, snd)
+
+    def jolt(self, t, amp=14, n=5):
+        """The board jumps when something heavy lands (0.35 s, dies out)."""
+        self.view = True
+        sgn = [1, -1, 0.6, -0.45, 0.25, -0.15][:n]
+        prev = (0.0, 0.0)
+        for i, g in enumerate(sgn + [0]):
+            cur = (round(amp * g * 0.5, 1), round(amp * abs(g) * (1 if i % 2 == 0 else -0.6), 1))
+            self.jsl.append("tl.fromTo('#@@-jolt',{x:%.1f,y:%.1f},{x:%.1f,y:%.1f,duration:0.055,ease:'none',immediateRender:false},%.3f);"
+                            % (prev + cur + (self.L(t) + i * 0.055,)))
+            prev = cur
+
+    # -- weight: things fall, get hit, topple
+    def drop(self, sids, t, h=700, d=0.34, step=0.0, hit='impact-bass-1', vol=0.22, jolt=12):
+        """Elements (added with t=None) fall in from above and land ON `t`."""
+        for i, sid in enumerate([sids] if isinstance(sids, str) else sids):
+            a = max(self.L(t) - d + i * step, 0.02)
+            self.jsl.append("tl.fromTo('#@@-%s',{y:%d,opacity:0},{y:0,duration:%.3f,ease:'power2.in'},%.3f);"
+                            "tl.fromTo('#@@-%s',{opacity:0},{opacity:1,duration:0.05,immediateRender:true},%.3f);" % (sid, -h, d, a, sid, a))
+        if hit:
+            sfx(hit, t, vol)
+        if jolt:
+            self.jolt(t, jolt)
+
+    def slam(self, sid, x, y, text, size, t, color=INK, align='c', w=None, hit='impact-bass-1', vol=0.22, jolt=0):
+        """Big text that lands on the word with a hit."""
+        self.text(sid, x, y, text, size, t=None, color=color, align=align, w=w)
+        self.when[sid] = t
+        self.jsl.append("SLAM('#@@-%s',%.3f);" % (sid, self.L(t)))
+        if hit:
+            sfx(hit, t + 0.04, vol)
+        if jolt:
+            self.jolt(t + 0.1, jolt)
+        return sid
+
     def raw(self, h):
         self.parts.append(h)
 
@@ -595,6 +698,13 @@ class Sk:
     def _out(self, js):
         """(body, css, js) with every colour in the project's theme (plumbing/theme.py)."""
         parts = [p if i in self.keep else theme.recolor(p) for i, p in enumerate(self.parts)]
+        if self.view:   # camera wrappers only where a scene uses them, so every other scene is unchanged
+            css = '#@@-grid{left:-1920px;top:-1080px;width:5760px;height:3240px}\n' + '\n'.join(self.cssl)
+            body = ('<div id="@@-paper" class="paper"><div id="@@-gridv" class="cam"><div id="@@-grid" class="grid"></div></div>'
+                    '<div id="@@-cam" class="cam" data-layout-allow-overlap><div id="@@-view" class="cam vw"><div id="@@-jolt" class="cam vw">'
+                    '\n%s\n</div></div>\n%s</div></div>' % ('\n'.join(p for i, p in enumerate(parts) if i not in self.over),
+                                                              '\n'.join(p for i, p in enumerate(parts) if i in self.over)))
+            return body, theme.recolor(css), theme.recolor('\n'.join(js))
         body = ('<div id="@@-paper" class="paper"><div id="@@-grid" class="grid"></div>'
                 '<div id="@@-cam" class="cam" data-layout-allow-overlap>\n%s\n</div></div>' % '\n'.join(parts))
         return body, theme.recolor('\n'.join(self.cssl)), theme.recolor('\n'.join(js))

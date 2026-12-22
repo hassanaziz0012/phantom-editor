@@ -18,7 +18,9 @@ zoom in on one problem you aren't sure about).
 
 **Mapping frames to scenes:** each sheet is a 3x3 grid, read left to right, top to bottom. Frame N overall
 (counting across sheets in order) is the Nth B-roll scene in storyboard order; FACE segments have no
-frame. Each frame is taken 0.6 s before its scene ends, so everything in the scene should be visible. For
+frame. Each frame is taken 0.6 s before its scene ends, so everything in the scene should be visible.
+`contact-sheet-motion*.jpg`, when present, shows three frames per scene (1 s in, middle, end), one row each: use it
+to judge whether the board starts bare and whether the promised action happens. For
 a re-snap, the prompt lists which scenes the frames are, in order.
 
 ## Shorts (9:16 frames)
@@ -58,6 +60,8 @@ script. Skip it unless it is glaring. Look for what a script can't judge:
 - **Off look**: something that looks off-centre or misaligned when it should be centred (a number inside a
   circle, a label under an icon), uneven spacing in a row, an element that clashes with the hand-drawn
   style.
+- **Nothing happens**: the storyboard's "what happens" verb (falls, cracks, gets buried) can't be seen in the scene's
+  frames: it is only written as a label or shown as boxes and arrows.
 - **Sameness**: two consecutive B-roll scenes with the same layout.
 - **Drawn instead of real**: a scene that illustrates a claim whose real post/video is in the storyboard
   or `script.md` sources. Fix: show the real post (and its video).

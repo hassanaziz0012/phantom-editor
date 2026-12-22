@@ -5,7 +5,7 @@ qc.py (on the delivered cut) stop on them. One list, every user.
 import sys
 
 HARD = ('off_canvas', 'text_overlap', 'line_on_text', 'ring_cuts_text', 'label_spills', 'never_shown', 'under_face', 'under_captions',
-        'under_ui')
+        'under_ui', 'empty_board')
 
 
 def hard_lines(lines):

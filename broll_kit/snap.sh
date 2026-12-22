@@ -14,4 +14,18 @@ TIMES="${3:-$(python3 scripts/tools.py snaptimes)}"
 rm -rf "$OUT"
 "$HF" snapshot --at "$TIMES" --no-end -o "$OUT" > research/snap.log 2>&1 \
   || { echo "snapshot failed (research/snap.log):"; tail -8 research/snap.log; exit 1; }
+# Three frames per scene, one row each, so the reviewer can see a bare opening or a promised action that never happens.
+if [ -z "${3:-}" ] && [ ! -f research/short.json ]; then
+  M="$OUT/motion"
+  if "$HF" snapshot --at "$(python3 scripts/tools.py snaptimes motion)" --no-end -o "$M" > research/snap-motion.log 2>&1; then
+    rm -f "$M"/contact-sheet*; i=0; n=1; mkdir -p "$M/s1"
+    for f in "$M"/frame-*.png; do
+      [ "$i" -gt 0 ] && [ $((i % 24)) = 0 ] && { n=$((n + 1)); mkdir -p "$M/s$n"; }
+      ffmpeg -nostdin -v error -y -i "$f" -vf scale=560:-1 "$M/s$n/$(printf %03d "$i").png"; i=$((i + 1))
+    done
+    for d in "$M"/s[0-9]*; do contact_sheet "$d" 3 "$OUT/contact-sheet-motion-${d##*/s}.jpg"; done
+  else
+    echo "motion snapshot failed (research/snap-motion.log): reviewing the end frames only"
+  fi
+fi
 ls "$OUT"/contact-sheet*.jpg

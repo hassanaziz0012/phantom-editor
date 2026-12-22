@@ -84,6 +84,25 @@ return k.done()
 - JS helpers in `k.js(...)`: `COUNT(sel,t,a,b,d,fmtInt)`, `POPIN(sel,t)`, `RISE`, `FADE`, `WRITE`,
   `DRAW(sel+' .o path',t,d)`. Use `tl.fromTo(...)` for anything custom, with ids written as `#@@-sid`.
 
+## Motion: camera, weight, cast
+
+```python
+k.ghost('a', 'b')                          # after adding shapes a, b with a later t: pencil outlines until then
+k.push(s.r('phrase'), t=at(c, 'word') - 0.4, z=None)   # camera onto a box (z=None fits it, max 3x); chain in time order
+k.pull(t)   k.look(box, z=)                # back to the whole board / open the scene already zoomed in
+k.pin(n)                                   # the last n parts stay put while the camera moves (mini-map, running title)
+k.drop(['id', ...], t)                     # added with t=None: falls in and lands ON t, with a hit and a jolt
+k.slam(sid, x, y, 'TEXT', 150, t, jolt=12)   k.jolt(t, amp=14)
+import cast
+b = cast.bot(k, 'rb', 420, 690, s=1.5, mood='calm', moods=('sneaky', 'happy'), t=t0, enter='walk')   # or cast.me
+b.walk(700, t, d=0.8)  b.mood('happy', t)  b.hop(t, n=2)  b.shake(t)  b.squash(t, 0.8)  b.sweat(t)  b.zzz(t)
+d = cast.domino(k, 'd0', x, ground, w, h, 'label')   cast.tilt(k, d, 68, t)
+```
+
+- Moods: calm happy smug sneaky shock panic sleep sad strain. List the ones you use in `moods=`.
+- Characters span cy-220*s to cy+40*s. Stand them on a drawn ground line at cy + 38*s, at s 1.3-1.6 so faces read.
+- Pushed text may be cut by the frame edge; the phrase being quoted may not, nor sit under the face square.
+
 ## Custom JS / HTML (k.js, k.raw): the render rules you must keep
 
 The `k.*` helpers already follow these. They only matter when you write your own markup or tweens.

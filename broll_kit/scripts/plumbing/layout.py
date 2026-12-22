@@ -28,6 +28,8 @@ line per problem:
   late           an element that starts in the last 0.8 s of the scene
   under_face     an element reaches into the bottom-right corner that the face square covers (x > 1480 and
                  y > 640). Move it, or give the scene face=False in board() if it really needs the full canvas.
+  empty_board    nothing is on the board for the first 0.8 s or more (use k.ghost)
+  long_hold      nothing on the board changes for more than 4 s (camera moves count as change)
   under_captions / under_ui   (Shorts) an element reaches into the caption band or the platform's buttons
 An element still moving fast (a card falling in from above) is measured where it comes to rest, not mid-flight.
 Exit code 1 when there is an off_canvas, text_overlap, line_on_text, ring_cuts_text, label_spills, never_shown, under_face,
@@ -117,7 +119,7 @@ PROBE = r"""
     const o = el.closest('.tx,.bx,.im,.lg');
     if (o && cam.contains(o)) return o;
     let e = el;
-    while (e.parentElement && e.parentElement !== cam) e = e.parentElement;
+    while (e.parentElement && e.parentElement !== cam && !e.parentElement.classList.contains('vw')) e = e.parentElement;
     return e;
   };
   const out = [];
@@ -173,7 +175,7 @@ PROBE = r"""
     if (b) out.push({kind: 'image', id: strip(owner(el).id) || '?', box: b, shown: shown(el, b)});
   }
   for (const svg of cam.querySelectorAll('svg')) {
-    if (svg.closest('.lg')) continue;
+    if (svg.closest('.lg,.gh') || svg.dataset.k === 'cast') continue;   // pencil ghosts and characters overlap on purpose
     const kids = svg.querySelectorAll('g > *, circle, line, path, rect, ellipse, polygon, polyline');
     const g = svg.querySelector('.o') ? svg.querySelectorAll('.o, .f') : (kids.length ? kids : [svg]);   // raw svgs (gauge needle) are full-canvas boxes
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
@@ -205,6 +207,49 @@ PROBE = r"""
   return out;
 }
 """
+
+# A camera scene (k.push / k.jolt) is measured with the camera at rest on the whole board.
+PROBE_REST = ("(sid) => { const E = ['view','jolt'].map(n => document.getElementById(sid + '-' + n)).filter(Boolean);"
+              " const K = E.map(e => e.style.transform); E.forEach(e => e.style.transform = 'none');"
+              " const r = (" + PROBE + ")(sid); E.forEach((e, i) => e.style.transform = K[i]); return r; }")
+# What the viewer sees as movement: one number per moment (positions, reveals and the camera), for long_hold / empty_board.
+STATE = r"""(sid) => {
+  const cam = document.getElementById(sid + '-cam'); if (!cam) return null;
+  let h = 0, n = 0; const mix = v => { h = (h * 31 + Math.round(v)) | 0; };
+  const vis = e => { let o = 1; for (; e && e !== cam.parentElement; e = e.parentElement) o *= parseFloat(getComputedStyle(e).opacity || 1); return o; };
+  for (const v of cam.querySelectorAll('video')) { mix(window.__timelines[sid].time() * 30); n++; }
+  for (const e of cam.querySelectorAll('.tx,.bx .lb,.im,.lg,.sv .o,.sv .f,.gh,[data-an]')) {
+    const o = vis(e); if (o < 0.05) continue;
+    const r = e.getBoundingClientRect(), p = e.querySelector && e.querySelector('path'), cs = p ? getComputedStyle(p) : null;
+    const off = cs && cs.strokeDasharray !== 'none' ? parseFloat(cs.strokeDashoffset) || 0 : 0, len = cs ? parseFloat(cs.strokeDasharray) || 0 : 0;
+    if (len > 60 && off >= len * 0.97) continue;                       // not drawn yet
+    const cp = getComputedStyle(e.closest('.tx,.bx .lb,.im,.gh') || e).clipPath;
+    if (/polygon\(0(px)? 0(px)?, ?0(px)? 0(px)?, ?0(px)? 0(px)?\)/.test(cp) || /inset\(0(px|%)? 100%/.test(cp)) continue;
+    n++; mix(r.left); mix(r.top); mix(r.width * 2); mix(o * 20); mix(off); for (const c of cp) h = (h * 33 + c.charCodeAt(0)) | 0;
+  }
+  return [n, h]; }"""
+EMPTY_MAX, HOLD_MAX = 0.8, 4.0    # seconds: a bare board, and a picture on which nothing at all changes
+
+
+def pacing(states, dur):
+    """[(code, message, time)] from [(t, [visible items, state hash])], one sample every 0.2 s."""
+    out, run0, still0, last = [], None, None, None
+    end = dur - 0.45
+    worst = (0, 0)
+    first = next((t for t, (n, _) in states if n), end)
+    if first > EMPTY_MAX:
+        out.append(('empty_board', 'the board is bare for the first %.1f s: k.ghost(...) the first shapes, or open with one already '
+                    'drawn (t=None)' % first, 0.0))
+    for t, (n, h) in states:
+        if h != last:
+            still0, last = t, h
+        elif t - still0 > worst[0]:
+            worst = (t - still0, still0)
+    if worst[0] > HOLD_MAX:
+        out.append(('long_hold', 'nothing moves for %.1f s from %.1f s: k.push onto the detail being named, or reveal something '
+                    '(limit %.0f s)' % (worst[0], worst[1], HOLD_MAX), worst[1]))
+    return out
+
 
 # Shorts: P.push() zooms the paper onto a detail on purpose. Measure the composition un-zoomed.
 PROBE_UNZOOMED = ("(sid) => { const p = document.getElementById(sid + '-paper'); const k = p ? p.style.transform : '';"
@@ -385,6 +430,11 @@ def analyse(samples, dur, face=False, geo=None):
     for (t, items), after in zip(samples, nxt):
         moving = lambda it, after=after: (it['kind'], it['id']) in after and max(
             abs(a - b) for a, b in zip(it['box'], after[(it['kind'], it['id'])])) > MOVING
+        if not CANVAS:   # waiting offstage (a box about to drop in, a shield that fell out) is not on screen: ignore it, but
+            # an element that never comes on stage still ends as never_shown
+            for it in items:
+                kinds.setdefault((it['kind'], it['id']), it)
+            items = [it for it in items if it['box'][2] > 0 and it['box'][3] > 0 and it['box'][0] < W and it['box'][1] < H]
         vis = [it for it in items if it['shown'] > 0.85 and not moving(it)] if t <= dur - 0.55 else []
         for it in items:
             kinds[(it['kind'], it['id'])] = it
@@ -507,6 +557,18 @@ def scene_key(sid, name, dur, face, gsap):
     return h.hexdigest()
 
 
+def chrome_path(pw):
+    """None = Playwright's own browser. When that build isn't downloaded (playwright was updated), the newest
+    headless shell already in its cache; BROLL_CHROME overrides both."""
+    if os.environ.get('BROLL_CHROME'):
+        return os.environ['BROLL_CHROME']
+    if os.path.exists(pw.chromium.executable_path):
+        return None
+    import glob
+    have = glob.glob(os.path.expanduser('~/.cache/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell'))
+    return max(have, key=lambda p: int(re.search(r'shell-(\d+)', p).group(1))) if have else None
+
+
 async def main(only, use_cache=True):
     sc, gsap = scenes()
     if only:
@@ -518,7 +580,7 @@ async def main(only, use_cache=True):
     new_cache, cached, all_lines = {}, 0, []
     bad = total = 0
     async with async_playwright() as pw:
-        br = await pw.chromium.launch()
+        br = await pw.chromium.launch(executable_path=chrome_path(pw))
         page = await br.new_page(viewport={'width': W, 'height': H})
         for sid, name, t0, dur, face in sc:
             key = scene_key(sid, name, dur, face, gsap)
@@ -544,10 +606,16 @@ async def main(only, use_cache=True):
                 samples = []
                 for t in times:
                     await page.evaluate('([s, t]) => { window.__timelines[s].seek(t, false); }', [sid, t])
-                    items = await page.evaluate(PROBE_UNZOOMED if CANVAS else PROBE, sid)
+                    items = await page.evaluate(PROBE_UNZOOMED if CANVAS else PROBE_REST, sid)
                     if items is None:
                         break
                     samples.append((t, items))
+                states = []
+                if not CANVAS:
+                    for i in range(int(max(0, dur - 0.5) / 0.2)):
+                        t = round(0.1 + 0.2 * i, 2)
+                        await page.evaluate('([s, t]) => { window.__timelines[s].seek(t, false); }', [sid, t])
+                        states.append((t, await page.evaluate(STATE, sid)))
             finally:
                 os.remove(tmp)
             if not samples:
@@ -555,6 +623,8 @@ async def main(only, use_cache=True):
                 continue
             found = analyse(samples, dur, face, geometry(sid, face))
             lines = []
+            for code, msg, tt in pacing(states, dur) if states else []:
+                found[(code, ('scene',))] = '%s  (t=%.1f)' % (msg, t0 + tt)
             for (code, _), msg in sorted(found.items(), key=lambda kv: (kv[0][0] not in HARD, kv[0])):
                 line = '%s %-18s %-13s %s' % (sid, name[:18], code, msg)
                 print(line)

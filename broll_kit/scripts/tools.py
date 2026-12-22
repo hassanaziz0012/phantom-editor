@@ -9,7 +9,8 @@
                                              collect all of a storyboard's anchors in one call)
   python3 scripts/tools.py share             face vs B-roll seconds and % (needs a build: reads scene-list.txt)
   python3 scripts/tools.py snaptimes [BACK]  comma list: each B-roll scene's end - BACK (default 0.6 s), for
-                                             `hyperframes snapshot --at ...` (every element should be on screen)
+                                             `hyperframes snapshot --at ...` (every element should be on screen).
+                                             snaptimes motion: three times per scene (1 s in, middle, end)
   python3 scripts/tools.py check             run `hyperframes check` and print only errors/warnings, one line each
                                              (in a Short's broll/: anchors, build, share, layout, snap in one go;
                                              stops at the first stage with problems; --no-snap skips the snap)
@@ -246,8 +247,15 @@ def main(argv):
         print('face %.1fs  b-roll %.1fs  b-roll %.0f%%' % (f, b, pct)
               + ('  (full-screen %.1fs, stacked %.1fs)' % (full, b - full) if shorts else ''))
     elif cmd == 'snaptimes':
-        back = float(argv[1]) if len(argv) > 1 else 0.6
         rows, total = scene_rows()
+        if argv[1:] == ['motion']:   # three moments per scene: 1 s in, the middle, 0.6 s before the end
+            ts = []
+            for i, (_, t, name) in enumerate(rows):
+                z = rows[i + 1][1] if i + 1 < len(rows) else total
+                if name != 'FACE':
+                    ts += ['%.2f' % v for v in (min(t + 1.0, (t + z) / 2), (t + z) / 2, z - 0.6)]
+            return print(','.join(ts))
+        back = float(argv[1]) if len(argv) > 1 else 0.6
         ts = ['%.2f' % ((rows[i + 1][1] if i + 1 < len(rows) else total) - back)
               for i, (_, _, name) in enumerate(rows) if name != 'FACE']
         print(','.join(ts))

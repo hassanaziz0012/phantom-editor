@@ -70,7 +70,8 @@ Keep `broll/HANDOFF.md` updated after each step so a run can resume after rate l
    `echo light > <project>/broll/research/theme.txt` (any time; the next build picks it up). Write scenes exactly the same either way: see Colours in `scenes.md`.
 2. **Storyboard**: decide the face segments and B-roll scenes (rules below). Write
    `broll/research/storyboard.md`, one entry per segment in board order: scene id, time window, FACE or
-   concept, what must be visible (exact on-screen text, what each ring/arrow points at), the real assets
+   concept, **what happens** (one verb: falls, cracks, gets buried, sneaks in, is pulled out, tips over), what must be
+   visible (exact on-screen text, what each ring/arrow points at), the real assets
    it needs, face square on/off. The reviewer works from it.
 2b. **Ask about real assets** (one message, before writing scenes): list the scenes where a real asset
    beats a drawing, in two groups: ones the agent can fetch (say from where) and ones only the user can
@@ -140,6 +141,18 @@ sits above the scene, so anything drawn under it is hidden.
   sit left of x 1480. `k.face` tells a scene whether the square is shown.
 - Turn it off only when a scene truly needs the whole canvas (prefer redesigning), or the user names the
   scene: `(T('phrase'), s_dashboard, {'face': False})`.
+
+## Keep it moving
+
+- **The board is never bare.** A scene opens with something already drawn, or with `k.ghost(...)` pencil outlines of
+  what is coming, inked on their words. layout.py fails a board that is bare for more than 0.8 s (`empty_board`).
+- **Nothing holds for more than 4 s** (`long_hold`). The usual fix is the camera: `k.push` onto the thing being named.
+  Every real screenshot gets at least one push onto the line the user is talking about.
+- **Draw the verb.** Each scene's "what happens" is seen happening, not labelled: dominoes topple, a load drops on
+  someone, a lock lands. Boxes joined by arrows are the last resort. One big payoff (`k.drop`, `k.slam`, `cast.tilt`,
+  with `k.jolt`) about every 60-90 s; more than that stops being one.
+- **The cast acts.** The AI agent is always `cast.bot`, the user is `cast.me`. They walk in, change mood on the word
+  that causes it and react to each other. Give them a job in the scene; never stand one there as decoration.
 
 ## Make it unique (not templated)
 
