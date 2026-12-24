@@ -272,6 +272,36 @@ def transcribe_single_chunk(chunk_info, clients, model_name, total_chunks, start
             time.sleep(delay)
 
 
+def drop_invented_speech(segments, words):
+    """Removes text Whisper made up for stretches without speech, such as "Thank you.".
+
+    Its own scores give these away, but no_speech_prob alone does not: clear speech can
+    score 0.8. So it only counts together with a second sign. Segments decoded in the same
+    30 s window share their scores and are judged together.
+    """
+    windows = []
+    for seg in segments:
+        scores = (seg.get("no_speech_prob") or 0.0, seg.get("avg_logprob") or 0.0)
+        if windows and windows[-1][0] == scores:
+            windows[-1][1].append(seg)
+        else:
+            windows.append((scores, [seg]))
+
+    kept, dropped = [], []
+    for (no_speech, logprob), segs in windows:
+        spoken = re.findall(r"\w+", " ".join(s.get("text", "") for s in segs).lower())
+        repetitive = len(spoken) >= 8 and len(set(spoken)) / len(spoken) < 0.5
+        invented = (no_speech > 0.4 and (logprob < -1.0 or repetitive)) or (no_speech > 0.7 and len(spoken) <= 4)
+        (dropped if invented else kept).extend(segs)
+    for seg in dropped:
+        print(f"Dropped likely invented text at {seg['start']:.1f}s: {seg.get('text', '').strip()}")
+    # A word belongs to the segment its middle falls in.
+    words = [w for w in words
+             if not any(s["start"] <= (w["start"] + w["end"]) / 2 <= s["end"] for s in dropped)
+             or any(s["start"] <= (w["start"] + w["end"]) / 2 <= s["end"] for s in kept)]
+    return kept, words
+
+
 def _transcribe_chunk_once(chunk_info, client, model_name, total_chunks):
     """Single Groq request for one chunk; adjusts segment/word offsets."""
     chunk_path = chunk_info["path"]
@@ -307,13 +337,13 @@ def _transcribe_chunk_once(chunk_info, client, model_name, total_chunks):
         chunk_segments.append(new_seg)
 
     chunk_words = []
-    for w in resp_dict.get("words", []):
+    for w in (resp_dict.get("words") or []):
         new_w = dict(w)
         new_w["start"] = w.get("start", 0.0) + offset
         new_w["end"] = w.get("end", 0.0) + offset
         chunk_words.append(new_w)
 
-    return idx, chunk_segments, chunk_words
+    return idx, *drop_invented_speech(chunk_segments, chunk_words)
 
 def transcribe_chunks_parallel(audio_chunks, clients, model_name, max_threads=4):
     """Transcribes audio chunks in parallel using ThreadPoolExecutor."""

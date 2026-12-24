@@ -60,6 +60,7 @@ Transcribes audio from a video using Groq Cloud's Whisper API and outputs a stan
   - `--threads`, `-t`: Number of parallel transcription requests to Groq (default: `4`).
 * **Key Features**:
   - Automatically handles the 25 MB file size limit of Groq Cloud by compressing audio, or splitting it into chunks of about 300 s (5 minutes) using `ffmpeg`. Cuts are placed at silences, so no word is split at a seam.
+  - Removes text Whisper invents for stretches without speech (such as "Thank you."), judged by its own confidence scores. Each removal is printed.
   - Waits out Groq's rate limits (requests per minute, audio per hour) for as long as Groq asks, up to 50 minutes per chunk, instead of failing. With several `GROQ_API_KEY_*` keys it moves to a free one first.
   - Runs transcription in the cloud for near-instant speeds compared to local execution.
   - Processes word-level timestamps returned from Groq's top-level `"words"` response array and always saves a companion 1-word-per-timestamp subtitle file named `{output_file}-1word.srt` in the same directory.
