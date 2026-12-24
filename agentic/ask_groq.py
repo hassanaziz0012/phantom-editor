@@ -9,7 +9,6 @@ schema normalization.
 from __future__ import annotations
 
 import logging
-import os
 import time
 from typing import Any, Dict, List, Optional, Type, TypeVar, Union
 
@@ -18,6 +17,7 @@ from groq import Groq
 from pydantic import BaseModel
 
 from agentic.schema_utils import build_messages, json_schema_response_format, parse_structured_response
+from shared.groq_keys import KeyPool, add_vault_keys, groq_clients, is_dead_key, retry_after
 
 logger = logging.getLogger("phantom.agentic.groq")
 
@@ -53,17 +53,20 @@ def ask_groq(
         strict: Whether to enforce strict mode constrained decoding (default: True).
         max_tokens: Maximum tokens in response.
         client: Optional pre-configured Groq client instance.
-        timeout: Per-request timeout in seconds. Rate limits, connection errors and 5xx answers are
+        timeout: Per-request timeout in seconds. A rate-limited key is swapped for a free one. If none is
+            free, the request waits. Such waits, connection errors and 5xx answers are
             retried up to 3 times with backoff; other errors fail at once.
 
     Returns:
         Instance of Pydantic model (if BaseModel subclass was passed as schema) or parsed Dict.
     """
     if client is None:
-        api_key = os.getenv("GROQ_API_KEY")
-        if not api_key:
+        clients = groq_clients(timeout)
+        if not clients:
             raise ValueError("GROQ_API_KEY environment variable is not set.")
-        client = Groq(api_key=api_key)
+    else:
+        clients = [client]
+    pool = KeyPool(clients)
 
     create_kwargs: Dict[str, Any] = {
         "model": model,
@@ -76,21 +79,35 @@ def ask_groq(
 
     create_kwargs["timeout"] = timeout
 
-    for attempt in range(1, MAX_ATTEMPTS + 1):
+    attempt = 1
+    while True:
+        key, wait = pool.pick()
+        if wait:
+            time.sleep(wait)
         try:
-            response = client.chat.completions.create(**create_kwargs)
+            response = pool.clients[key].chat.completions.create(**create_kwargs)
             break
-        except (groq.RateLimitError, groq.APIConnectionError, groq.InternalServerError) as exc:
+        except Exception as exc:
+            limited = isinstance(exc, groq.RateLimitError)
+            if not (limited or is_dead_key(exc)
+                    or isinstance(exc, (groq.APIConnectionError, groq.InternalServerError))):
+                raise
+            delay = max(float(2 ** attempt), retry_after(exc) or 0.0)
+            if limited or is_dead_key(exc):
+                pool.block(key, delay if limited else float("inf"))
+                _, wait = pool.pick()
+                if wait == 0:
+                    logger.warning("Groq %s on key %d, switching to another key...", type(exc).__name__, key + 1)
+                    continue
+                if wait == float("inf"):
+                    raise
+                delay = 0.0  # the next round waits for the first key to come free
             if attempt == MAX_ATTEMPTS:
                 raise
-            delay = float(2 ** attempt)
-            retry_after = getattr(getattr(exc, "response", None), "headers", {}).get("retry-after")
-            try:
-                delay = max(delay, float(retry_after))
-            except (TypeError, ValueError):
-                pass
-            logger.warning("Groq %s, retrying in %.0fs (%d/%d)...", type(exc).__name__, delay, attempt, MAX_ATTEMPTS - 1)
+            logger.warning("Groq %s, retrying in %.0fs (%d/%d)...", type(exc).__name__, delay or wait, attempt,
+                           MAX_ATTEMPTS - 1)
             time.sleep(delay)
+            attempt += 1
 
     content = response.choices[0].message.content if response.choices else None
     if not content or not content.strip():
@@ -99,6 +116,7 @@ def ask_groq(
 
 
 if __name__ == "__main__":
+    add_vault_keys()
     # Self-test when run directly
     print("Testing ask_groq with a sample Pydantic model...")
 

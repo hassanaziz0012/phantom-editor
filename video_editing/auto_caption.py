@@ -286,6 +286,9 @@ def generate_captions(video_path, model_name="whisper-large-v3", max_words=None,
             os.remove(output_srt_path)
 
 if __name__ == "__main__":
+    from shared.groq_keys import add_vault_keys
+
+    add_vault_keys()
     import argparse
 
     def positive_int(value):
