@@ -1,9 +1,11 @@
 import os
 import subprocess
+import random
 import re
 import shutil
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -169,17 +171,45 @@ def prepare_audio_chunks(input_path, base_audio, scratch_dir, cut_points=None):
 
     return audio_chunks
 
+# Longest a chunk may spend waiting for Groq's rate limits. Groq caps requests per
+# minute and seconds of audio per hour, so a long recording can wait a good while.
+RATE_LIMIT_MAX_WAIT = 50 * 60.0
+
+
+def _retry_after(exc):
+    """Seconds Groq asked us to wait (Retry-After header), or None."""
+    response = getattr(exc, "response", None)
+    try:
+        return max(0.0, float(response.headers.get("retry-after")))
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
 def _retry_delay(exc, attempt):
     """Seconds to wait before the next attempt (honours Retry-After when present)."""
     delay = min(2.0 * (attempt + 1), 20.0)
-    response = getattr(exc, "response", None)
-    try:
-        retry_after = float(response.headers.get("retry-after")) if response is not None else None
-    except (TypeError, ValueError):
-        retry_after = None
-    if retry_after is not None:
-        delay = max(delay, min(retry_after, 60.0))
-    return delay
+    return max(delay, min(_retry_after(exc) or 0.0, 60.0))
+
+
+class KeyPool:
+    """Shares the Groq keys between threads, so all of them respect a key's rate limit."""
+
+    def __init__(self, clients):
+        self.clients = list(clients)
+        self._free_at = [0.0] * len(self.clients)
+        self._lock = threading.Lock()
+
+    def pick(self, preferred):
+        """(key index, seconds until it is usable): the preferred key if free, else the soonest."""
+        with self._lock:
+            now = time.monotonic()
+            order = [(preferred + n) % len(self.clients) for n in range(len(self.clients))]
+            best = min(order, key=lambda i: max(self._free_at[i] - now, 0.0))
+            return best, max(self._free_at[best] - now, 0.0)
+
+    def block(self, index, seconds):
+        with self._lock:
+            self._free_at[index] = max(self._free_at[index], time.monotonic() + seconds)
 
 
 def _is_transient(exc):
@@ -194,33 +224,52 @@ def _is_transient(exc):
 def transcribe_single_chunk(chunk_info, clients, model_name, total_chunks, start_client=0):
     """Transcribes a single audio chunk via Groq, retrying transient failures with the next key.
 
-    Rate limits (429) and transient errors (5xx, timeouts, connection errors) are retried
-    by rotating through the configured keys with a short backoff. Gives up with a clear
-    error once the attempt cap is reached.
+    A rate limit (429) is not a failure: the key is rested for as long as Groq asks, and the
+    chunk carries on with another key or waits, up to RATE_LIMIT_MAX_WAIT in total. Other
+    transient errors (5xx, timeouts, connection errors) are retried with a short backoff
+    until the attempt cap is reached.
     """
-    if not isinstance(clients, (list, tuple)):
-        clients = [clients]
-    max_attempts = min(max(3, len(clients) * 2), 8)
+    pool = clients if isinstance(clients, KeyPool) else KeyPool(
+        clients if isinstance(clients, (list, tuple)) else [clients])
+    label = f"Chunk {chunk_info['index'] + 1}/{total_chunks}"
+    max_attempts = min(max(3, len(pool.clients) * 2), 8)
+    failures = rate_limits = 0
+    deadline = time.monotonic() + RATE_LIMIT_MAX_WAIT
     last_exc = None
-    for attempt in range(max_attempts):
-        client = clients[(start_client + attempt) % len(clients)]
+    while True:
+        key, wait = pool.pick(start_client + failures)
+        while wait > 0:
+            if time.monotonic() + wait > deadline:
+                raise RuntimeError(
+                    f"{label} gave up: Groq's rate limit needs another {wait / 60:.0f} min "
+                    f"on all {len(pool.clients)} key(s); last error: {last_exc}"
+                ) from last_exc
+            # Spread the threads out a little, so they do not all come back at once.
+            time.sleep(wait + random.uniform(0.0, 1.0))
+            key, wait = pool.pick(start_client + failures)
         try:
-            return _transcribe_chunk_once(chunk_info, client, model_name, total_chunks)
+            return _transcribe_chunk_once(chunk_info, pool.clients[key], model_name, total_chunks)
+        except groq.RateLimitError as exc:
+            last_exc = exc
+            asked = _retry_after(exc)
+            delay = max(1.0, asked if asked is not None else _retry_delay(exc, rate_limits))
+            rate_limits += 1
+            pool.block(key, delay)
+            print(f"{label}: rate limited by Groq; key {key + 1} rests for {delay:.0f}s...")
         except Exception as exc:
             if not _is_transient(exc):
                 raise
+            failures += 1
+            if failures >= max_attempts:
+                raise RuntimeError(
+                    f"{label} failed after {max_attempts} attempts "
+                    f"across {len(pool.clients)} Groq key(s); last error: {type(exc).__name__}: {exc}"
+                ) from exc
             last_exc = exc
-            if attempt + 1 >= max_attempts:
-                break
-            delay = _retry_delay(exc, attempt)
-            print(f"Chunk {chunk_info['index'] + 1}/{total_chunks}: {type(exc).__name__} "
-                  f"({exc}); retrying with next key in {delay:.0f}s "
-                  f"(attempt {attempt + 2}/{max_attempts})...")
+            delay = _retry_delay(exc, failures - 1)
+            print(f"{label}: {type(exc).__name__} ({exc}); retrying in {delay:.0f}s "
+                  f"(attempt {failures + 1}/{max_attempts})...")
             time.sleep(delay)
-    raise RuntimeError(
-        f"Chunk {chunk_info['index'] + 1}/{total_chunks} failed after {max_attempts} attempts "
-        f"across {len(clients)} Groq key(s); last error: {type(last_exc).__name__}: {last_exc}"
-    ) from last_exc
 
 
 def _transcribe_chunk_once(chunk_info, client, model_name, total_chunks):
@@ -273,12 +322,13 @@ def transcribe_chunks_parallel(audio_chunks, clients, model_name, max_threads=4)
     print(f"Transcribing {total_chunks} chunk(s) using {num_threads} thread(s)...")
 
     results = [None] * total_chunks
+    pool = KeyPool(clients)
     with ThreadPoolExecutor(max_workers=num_threads) as executor:
         future_to_idx = {
             executor.submit(
                 transcribe_single_chunk,
                 chunk,
-                clients,
+                pool,
                 model_name,
                 total_chunks,
                 i % len(clients)
