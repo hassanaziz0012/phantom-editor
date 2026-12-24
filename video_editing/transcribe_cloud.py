@@ -5,14 +5,13 @@ import re
 import shutil
 import sys
 import tempfile
-import threading
 import time
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import groq
-from groq import Groq
 
 from video_editing.utils import get_video_info
+from shared.groq_keys import KeyPool, add_vault_keys, groq_clients, is_dead_key, retry_after
 from shared.media import AUDIO_EXTENSIONS as _SHARED_AUDIO_EXTENSIONS, extract_audio
 from shared.timecodes import format_srt_timestamp as format_srt_time
 
@@ -32,22 +31,12 @@ def is_audio_file(file_path):
     return False
 
 def init_groq_clients():
-    """Loads API keys and returns a list of initialized Groq clients."""
-    api_keys = []
-    if os.environ.get("GROQ_API_KEY"):
-        api_keys.append(os.environ["GROQ_API_KEY"])
-
-    numbered_keys = sorted([k for k in os.environ.keys() if k.startswith("GROQ_API_KEY_")])
-    for k in numbered_keys:
-        val = os.environ.get(k)
-        if val and val not in api_keys:
-            api_keys.append(val)
-
-    if not api_keys:
+    """Returns a Groq client for every API key in the environment."""
+    clients = groq_clients(timeout=300.0)
+    if not clients:
         print("Error: GROQ_API_KEY environment variable is not set. Please set it in your environment or .env file.")
         sys.exit(1)
-
-    return [Groq(api_key=k, timeout=300.0, max_retries=0) for k in api_keys]
+    return clients
 
 CHUNK_TARGET_SECONDS = 300.0   # aim for 5-minute chunks
 SILENCE_SEARCH_WINDOW = 30.0   # look for a silence within +/- this many seconds of the target cut
@@ -176,40 +165,10 @@ def prepare_audio_chunks(input_path, base_audio, scratch_dir, cut_points=None):
 RATE_LIMIT_MAX_WAIT = 50 * 60.0
 
 
-def _retry_after(exc):
-    """Seconds Groq asked us to wait (Retry-After header), or None."""
-    response = getattr(exc, "response", None)
-    try:
-        return max(0.0, float(response.headers.get("retry-after")))
-    except (AttributeError, TypeError, ValueError):
-        return None
-
-
 def _retry_delay(exc, attempt):
     """Seconds to wait before the next attempt (honours Retry-After when present)."""
     delay = min(2.0 * (attempt + 1), 20.0)
-    return max(delay, min(_retry_after(exc) or 0.0, 60.0))
-
-
-class KeyPool:
-    """Shares the Groq keys between threads, so all of them respect a key's rate limit."""
-
-    def __init__(self, clients):
-        self.clients = list(clients)
-        self._free_at = [0.0] * len(self.clients)
-        self._lock = threading.Lock()
-
-    def pick(self, preferred):
-        """(key index, seconds until it is usable): the preferred key if free, else the soonest."""
-        with self._lock:
-            now = time.monotonic()
-            order = [(preferred + n) % len(self.clients) for n in range(len(self.clients))]
-            best = min(order, key=lambda i: max(self._free_at[i] - now, 0.0))
-            return best, max(self._free_at[best] - now, 0.0)
-
-    def block(self, index, seconds):
-        with self._lock:
-            self._free_at[index] = max(self._free_at[index], time.monotonic() + seconds)
+    return max(delay, min(retry_after(exc) or 0.0, 60.0))
 
 
 def _is_transient(exc):
@@ -239,6 +198,8 @@ def transcribe_single_chunk(chunk_info, clients, model_name, total_chunks, start
     while True:
         key, wait = pool.pick(start_client + failures)
         while wait > 0:
+            if wait == float("inf"):
+                raise RuntimeError(f"{label} failed: Groq refused every key; last error: {last_exc}") from last_exc
             if time.monotonic() + wait > deadline:
                 raise RuntimeError(
                     f"{label} gave up: Groq's rate limit needs another {wait / 60:.0f} min "
@@ -251,12 +212,17 @@ def transcribe_single_chunk(chunk_info, clients, model_name, total_chunks, start
             return _transcribe_chunk_once(chunk_info, pool.clients[key], model_name, total_chunks)
         except groq.RateLimitError as exc:
             last_exc = exc
-            asked = _retry_after(exc)
+            asked = retry_after(exc)
             delay = max(1.0, asked if asked is not None else _retry_delay(exc, rate_limits))
             rate_limits += 1
             pool.block(key, delay)
             print(f"{label}: rate limited by Groq; key {key + 1} rests for {delay:.0f}s...")
         except Exception as exc:
+            if is_dead_key(exc):
+                last_exc = exc
+                pool.block(key, float("inf"))
+                print(f"{label}: Groq refused key {key + 1} ({type(exc).__name__}); not using it again.")
+                continue
             if not _is_transient(exc):
                 raise
             failures += 1
@@ -485,6 +451,7 @@ def transcribe_video_cloud(input_path=None, model_name="whisper-large-v3", outpu
         shutil.rmtree(scratch_dir, ignore_errors=True)
 
 if __name__ == "__main__":
+    add_vault_keys()
     import argparse
 
     def positive_int(value):

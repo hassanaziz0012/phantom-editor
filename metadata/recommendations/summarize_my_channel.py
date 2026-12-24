@@ -322,4 +322,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    from shared.groq_keys import add_vault_keys
+
+    add_vault_keys()
     main()

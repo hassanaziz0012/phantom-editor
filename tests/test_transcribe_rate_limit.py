@@ -16,7 +16,7 @@ def clock(monkeypatch):
 
 def error(status, headers=None):
     response = httpx.Response(status, headers=headers, request=httpx.Request("POST", "http://groq.test"))
-    kind = groq.RateLimitError if status == 429 else groq.InternalServerError
+    kind = {429: groq.RateLimitError, 401: groq.AuthenticationError}.get(status, groq.InternalServerError)
     return kind("nope", response=response, body=None)
 
 
@@ -65,3 +65,15 @@ def test_server_errors_still_stop_after_three_attempts(monkeypatch, clock):
     with pytest.raises(RuntimeError, match="after 3 attempts"):
         tc.transcribe_single_chunk({"index": 0}, ["a"], "m", 1)
     assert len(calls) == 3
+
+
+def test_a_refused_key_is_skipped(monkeypatch, clock):
+    calls = answers(monkeypatch, [error(401), "ok"])
+    assert tc.transcribe_single_chunk({"index": 0}, ["a", "b"], "m", 1) == "ok"
+    assert calls == ["a", "b"]
+
+
+def test_fails_at_once_when_every_key_is_refused(monkeypatch, clock):
+    answers(monkeypatch, [error(401), error(401)])
+    with pytest.raises(RuntimeError, match="refused every key"):
+        tc.transcribe_single_chunk({"index": 0}, ["a", "b"], "m", 1)
