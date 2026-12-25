@@ -51,6 +51,15 @@ def decode_args():
     return ['-hwaccel', 'vaapi', '-hwaccel_device', VAAPI_DEVICE] if vaapi_ok() else []
 
 
+def decode_scaled(w, h):
+    """(input args, filters) that decode on the iGPU and shrink there to w x h, so only the small frames are
+    copied back and scaled further on the CPU. For measurements that shrink the picture anyway."""
+    if not vaapi_ok():
+        return None
+    return (['-hwaccel', 'vaapi', '-hwaccel_device', VAAPI_DEVICE, '-hwaccel_output_format', 'vaapi'],
+            'scale_vaapi=w=%d:h=%d:mode=hq,hwdownload,format=nv12,' % (w, h))
+
+
 def vaapi_input_args():
     """Opens the VAAPI device for the encoder's hwupload; put before the first -i."""
     return ['-vaapi_device', VAAPI_DEVICE]

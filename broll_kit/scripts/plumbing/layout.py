@@ -68,6 +68,14 @@ PROBE = r"""
 (sid) => {
   const cam = document.getElementById(sid + '-cam');
   if (!cam) return null;
+  // A path's length and the points along it, in its own coordinates: walked once per shape, not once per sample
+  // (getPointAtLength was most of this script's run time). Only the drawn length and the transform change.
+  const along = (p, step) => {
+    const memo = window.__along || (window.__along = new WeakMap()), d = p.getAttribute('d') + '|' + step;
+    let P = memo.get(p);
+    if (!P || P.d !== d) memo.set(p, P = {d, L: p.getTotalLength(), xy: []});
+    return P;
+  };
   const strip = id => (id || '').replace(sid + '-', '');
   const num = v => parseFloat(v) || 0;
   // how much of an item is revealed: opacity chain x the part of its box left by clip-path insets
@@ -197,12 +205,13 @@ PROBE = r"""
       pts = [];
       const step = ['ring', 'uline'].includes(svg.dataset.k) ? 2 : 5;   // rings: dense enough to see each glyph it crosses
       for (const p of svg.querySelectorAll('.o path')) {
-        const L = p.getTotalLength(), cs = getComputedStyle(p), m = p.getScreenCTM();
+        const P = along(p, step), L = P.L, cs = getComputedStyle(p), m = p.getScreenCTM();
         const arr = num(cs.strokeDasharray), off = num(cs.strokeDashoffset);
         const len = arr ? Math.max(0, Math.min(L, arr - Math.abs(off))) : L;
-        for (let s = 0; s <= len && pts.length < 4000; s += step) {
-          const q = p.getPointAtLength(s);
-          pts.push([Math.round(q.x * m.a + q.y * m.c + m.e), Math.round(q.x * m.b + q.y * m.d + m.f)]);
+        for (let s = 0, i = 0; s <= len && pts.length < 4000; s += step, i++) {
+          if (i === P.xy.length) { const q = p.getPointAtLength(s); P.xy.push([q.x, q.y]); }
+          const [x, y] = P.xy[i];
+          pts.push([Math.round(x * m.a + y * m.c + m.e), Math.round(x * m.b + y * m.d + m.f)]);
         }
       }
     }
@@ -335,7 +344,18 @@ NICK_GLYPHS, NICK_SPAN = 2, 30   # or this many glyph-sized crossings (not a rul
 GLYPH_MAX = 42                   # canvas px: ink longer than this in both directions is a rule, a border, a photo edge
 
 
+_RINGS = {}
+
+
 def ring_on_image(pts, im, nicks=True):
+    """_ring_on_image, remembered: a ring at rest is sampled every 0.5 s with the same stroke over the same image."""
+    key = (tuple(map(tuple, pts)), im['src'], tuple(im['map']), tuple(im['box']), nicks)
+    if key not in _RINGS:
+        _RINGS[key] = _ring_on_image(pts, im, nicks)
+    return _RINGS[key]
+
+
+def _ring_on_image(pts, im, nicks=True):
     """Where a ring's stroke runs through text inside a screenshot: (canvas x, y, image x, y) of the first
     cluster of crossings, else None. Along the stroke, every point over the image is mapped to image px and
     called ink when a pixel under the stroke stands out from the paper around it (the median of a wider
@@ -592,7 +612,8 @@ async def measure(page, sc, gsap):
         os.remove(tmp)
     if not samples:
         return None
-    found = analyse(samples, dur, face, geometry(sid, face))
+    # In a thread: it decodes screenshots with ffmpeg, and the other tabs can go on meanwhile.
+    found = await asyncio.to_thread(analyse, samples, dur, face, geometry(sid, face))
     for code, msg, tt in pacing(states, dur) if states else []:
         found[(code, ('scene',))] = '%s  (t=%.1f)' % (msg, t0 + tt)
     return [(code, '%s %-18s %-13s %s' % (sid, name[:18], code, msg))
