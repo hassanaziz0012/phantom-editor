@@ -38,6 +38,23 @@ def write_json_atomic(path: str | Path, data: Any, indent: int | None = 2, mode:
     write_text_atomic(path, json.dumps(data, indent=indent, **dump_kwargs) + "\n", mode=mode)
 
 
+def read_cache(path: str | Path) -> dict:
+    """The JSON object in a cache file, or {} if it's missing, damaged or not an object."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_cache(path: str | Path, data: Any, indent: int | None = 2) -> None:
+    """``write_json_atomic`` for caches: a failed write is ignored, the next fetch just writes it again."""
+    try:
+        write_json_atomic(path, data, indent=indent)
+    except OSError:
+        pass
+
+
 def read_json(path: str | Path, default: Any = None) -> Any:
     """Parsed JSON from ``path``, or ``default`` if the file doesn't exist.
 

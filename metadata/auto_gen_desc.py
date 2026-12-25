@@ -10,7 +10,6 @@ to metadata.json.
 from __future__ import annotations
 
 import argparse
-import sys
 from pathlib import Path
 
 import metadata.utils as utils
@@ -28,15 +27,7 @@ def generate_description_for_project(
 
     print("🤖 Generating video description with Claude via BrowserLLM...")
     parsed = utils.ask_claude_json("generate_video_description.md", profile, transcript=inputs.transcript)
-    if isinstance(parsed, dict):
-        description = str(parsed.get("description") or parsed.get("text") or "").strip()
-    elif isinstance(parsed, str):
-        description = parsed.strip()
-    else:
-        raise ValueError(f"Unexpected response format from Claude: {type(parsed)}")
-
-    if not description:
-        raise ValueError(f"Could not extract description from Claude response:\n{parsed}")
+    description = utils.text_reply(parsed, "description", "text", what="description")
 
     # Load and update metadata.json
     metadata = utils.load_metadata_json(inputs.metadata_path)
@@ -48,41 +39,22 @@ def generate_description_for_project(
     return description
 
 
+def run(args: argparse.Namespace) -> None:
+    description = generate_description_for_project(args.target, metadata_path=args.metadata, profile=args.profile)
+
+    print("\n📄 Generated Description:")
+    print("-" * 50)
+    print(description)
+    print("-" * 50)
+    print("\n💾 Saved description to metadata.json")
+
+
 def main():
-    parser = argparse.ArgumentParser(
-        description="Generate video description from .srt captions using Claude and update metadata.json."
+    utils.generator_cli(
+        "Generate video description from .srt captions using Claude and update metadata.json.",
+        "Path to .srt captions file, video file, or project folder (default: current directory).",
+        run,
     )
-    parser.add_argument(
-        "target",
-        nargs="?",
-        default=None,
-        help="Path to .srt captions file, video file, or project folder (default: current directory).",
-    )
-    parser.add_argument(
-        "--metadata", "-m",
-        default=None,
-        help="Path to metadata.json (default: metadata.json in the project folder).",
-    )
-    parser.add_argument(
-        "--profile",
-        default=None,
-        help="BrowserLLM browser profile to use (default: BrowserLLM's default).",
-    )
-
-    args = parser.parse_args()
-
-    try:
-        custom_meta = Path(args.metadata).resolve() if args.metadata else None
-        description = generate_description_for_project(args.target, metadata_path=custom_meta, profile=args.profile)
-
-        print("\n📄 Generated Description:")
-        print("-" * 50)
-        print(description)
-        print("-" * 50)
-        print("\n💾 Saved description to metadata.json")
-    except Exception as e:
-        print(f"❌ Error: {e}", file=sys.stderr)
-        sys.exit(1)
 
 
 if __name__ == "__main__":

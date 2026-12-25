@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import subprocess
 from shared.hwenc import run_ffmpeg_hw
 from dataclasses import dataclass
 from pathlib import Path

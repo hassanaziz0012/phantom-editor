@@ -1,8 +1,18 @@
 """The error handling every browser-automation CLI shares: JSON or text errors and exit codes."""
 
+import argparse
 import json
 import sys
 from typing import Any, Awaitable, Callable, Dict, Optional
+
+from browser.cdp import CDP_PORT
+
+
+def add_browser_options(parser: argparse.ArgumentParser) -> None:
+    """--headless, --port and --json, which every scraper takes."""
+    parser.add_argument("--headless", action="store_true", help="Run Chrome in headless mode if starting it (default: headful).")
+    parser.add_argument("--port", type=int, default=CDP_PORT, help=f"Chrome CDP debugging port (default: {CDP_PORT}).")
+    parser.add_argument("--json", action="store_true", help="Suppress all logs and output raw JSON to stdout.")
 
 
 async def run_cli(

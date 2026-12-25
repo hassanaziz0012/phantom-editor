@@ -39,7 +39,7 @@ from typing import List, Optional, Tuple
 from pydantic import BaseModel, Field
 
 from browser.cdp import CDP_PORT, PROFILE_DIR, scraper_page
-from browser.cli import run_cli
+from browser.cli import add_browser_options, run_cli
 from reddit.reddit_json import relative_age
 from reddit.fetcher import HOME_URL, RedditFetcher
 
@@ -327,25 +327,7 @@ def parse_arguments():
         default=20,
         help="Target number of posts to scrape from the results (default: 20).",
     )
-    parser.add_argument(
-        "--headless",
-        action="store_true",
-        default=False,
-        help="Run Chrome in headless mode if starting instance.",
-    )
-    parser.add_argument(
-        "--port",
-        type=int,
-        default=CDP_PORT,
-        help=f"Chrome CDP debugging port (default: {CDP_PORT}).",
-    )
-    parser.add_argument(
-        "--json",
-        action="store_true",
-        default=False,
-        help="Output raw JSON to stdout.",
-    )
-
+    add_browser_options(parser)
     return parser.parse_args()
 
 

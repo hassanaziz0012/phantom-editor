@@ -24,7 +24,7 @@ from playwright.async_api import Error as PlaywrightError
 from pydantic import BaseModel, Field
 
 from browser.cdp import CDP_PORT, PROFILE_DIR, scraper_page
-from browser.cli import run_cli
+from browser.cli import add_browser_options, run_cli
 
 # ==============================================================================
 # Pydantic Schemas for Scraped Skool Post Data
@@ -281,24 +281,7 @@ def parse_args():
         default="oldest",
         help="Comment order: thread order (oldest) or most-liked first (top). Default: oldest.",
     )
-    parser.add_argument(
-        "--json",
-        action="store_true",
-        default=False,
-        help="Suppress all logs and output raw scraped JSON to stdout.",
-    )
-    parser.add_argument(
-        "--headless",
-        action="store_true",
-        default=False,
-        help="Run Chrome in headless mode (default: False / headful).",
-    )
-    parser.add_argument(
-        "--port",
-        type=int,
-        default=CDP_PORT,
-        help=f"Chrome remote debugging CDP port (default: {CDP_PORT}).",
-    )
+    add_browser_options(parser)
     return parser.parse_args()
 
 

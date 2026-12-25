@@ -18,7 +18,6 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import sys
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -26,12 +25,14 @@ from agentic.ask_browserllm import ask_browserllm, load_prompt
 from agentic.logging_setup import configure_logging
 from ideas.common import (
     Colors,
-    export_ideas,
+    export_from_cli,
+    fail,
     fence_untrusted,
     fetch_recent_channel_titles,
     fetch_video_metadata,
     parse_ideas_response,
-    strip_control_chars,
+    print_ideas,
+    save_output,
 )
 from youtube_api.utils import extract_video_id
 
@@ -140,30 +141,7 @@ def print_terminal_results(
         print(f"  {c.YELLOW}No content ideas could be extracted from the video.{c.RESET}\n")
         return
 
-    for idx, item in enumerate(ideas, 1):
-        idea = strip_control_chars(item.get("idea", "")).strip()
-        source = strip_control_chars(item.get("source", "")).strip()
-        confidence = str(item.get("confidence_score", "")).strip()
-        raw_formats = item.get("best_formats", "")
-        if isinstance(raw_formats, list):
-            formats_str = ", ".join(raw_formats)
-        else:
-            formats_str = str(raw_formats).strip()
-        formats_str = strip_control_chars(formats_str)
-
-        score_tag = f" {c.GRAY}[Confidence: {c.BRIGHT_GREEN}{confidence}/10{c.GRAY}]{c.RESET}" if confidence else ""
-        formats_tag = f" {c.GRAY}[Formats: {c.BRIGHT_BLUE}{formats_str}{c.GRAY}]{c.RESET}" if formats_str else ""
-        print(f"  {c.BOLD}{c.BRIGHT_YELLOW}Idea #{idx:<2}{c.RESET}  {c.BOLD}{c.BRIGHT_CYAN}{idea}{c.RESET}{score_tag}{formats_tag}")
-        if source:
-            print(f"  {c.GRAY}Source Element:{c.RESET}")
-            for line in source.split("\n"):
-                print(f"    {c.DIM}{c.ITALIC}\"{line.strip()}\"{c.RESET}")
-        print(f"  {c.GRAY}{'┄' * 74}{c.RESET}\n")
-
-    print(f"  {c.BOLD}{c.BRIGHT_GREEN}✔ Extracted {len(ideas)} high-value content idea(s).{c.RESET}")
-    if exported:
-        print(f"  {c.BOLD}{c.BRIGHT_CYAN}✔ Exported {len(ideas)} idea(s) to Google Sheets ('Ideas' tab).{c.RESET}")
-    print()
+    print_ideas(ideas, "Source Element", "idea(s)", exported)
 
 
 # ── Main Entry Point ───────────────────────────────────────────────────────────
@@ -221,19 +199,11 @@ def main():
     args = parser.parse_args()
     configure_logging(logging.WARNING)
 
-    def fail(message: str) -> None:
-        """Report an error as JSON with --json, else as a red message, and exit 1."""
-        if args.json:
-            print(json.dumps({"error": message}, indent=2))
-        else:
-            print(f"{Colors.RED}Error:{Colors.RESET} {message}", file=sys.stderr)
-        sys.exit(1)
-
     # 1. Extract Video ID
     try:
         video_id = extract_video_id(args.video)
     except ValueError as e:
-        fail(str(e))
+        fail(str(e), args.json)
 
     video_url = f"https://www.youtube.com/watch?v={video_id}"
 
@@ -244,7 +214,7 @@ def main():
     try:
         meta = fetch_video_metadata(video_id)
     except Exception as e:
-        fail(f"Could not fetch video details: {e}")
+        fail(f"Could not fetch video details: {e}", args.json)
     title = meta.get("title", "")
     channel_name = meta.get("channel_title", "")
     description = meta.get("description", "")
@@ -268,7 +238,7 @@ def main():
                 fresh=args.fresh,
             )
         except Exception as e:
-            fail(f"Summarization failed: {e}")
+            fail(f"Summarization failed: {e}", args.json)
         recent_videos = titles_future.result()
 
     if not args.json and recent_videos:
@@ -295,24 +265,13 @@ def main():
             output_json=True,
         )
     except Exception as e:
-        fail(f"BrowserLLM query failed: {e}")
+        fail(f"BrowserLLM query failed: {e}", args.json)
 
     # 6. Parse the generated ideas
     ideas = parse_ideas_response(claude_raw_response)
 
     # 7. Save the ideas to the Google Sheet
-    exported_count = 0
-    should_export = not args.no_export
-
-    if should_export and ideas:
-        if not args.json:
-            print(f"{Colors.CYAN}Exporting {len(ideas)} ideas to Google Sheets...{Colors.RESET}")
-        try:
-            exported_count = export_ideas(ideas, video_url, "YT Outliers", spreadsheet_id=args.sheet_id)
-        except Exception as e:
-            logger.error("Failed to export ideas to Google Sheet: %s", e)
-            if not args.json:
-                print(f"{Colors.RED}Warning: Failed to export ideas to Google Sheet:{Colors.RESET} {e}", file=sys.stderr)
+    exported_count = export_from_cli(ideas, video_url, "YT Outliers", args)
 
     # 8. Output results
     payload = {
@@ -327,14 +286,7 @@ def main():
         "exported_count": exported_count,
     }
 
-    if args.output:
-        try:
-            with open(args.output, "w", encoding="utf-8") as f:
-                json.dump(payload, f, indent=2, ensure_ascii=False)
-            if not args.json:
-                print(f"  {Colors.GREEN}Saved results to:{Colors.RESET} {args.output}")
-        except Exception as e:
-            logger.error("Failed to save output to %s: %s", args.output, e)
+    save_output(payload, args, "results")
 
     if args.json:
         print(json.dumps(payload, indent=2, ensure_ascii=False))

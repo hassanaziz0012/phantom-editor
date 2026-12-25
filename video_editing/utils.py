@@ -1,3 +1,4 @@
+import argparse
 import sys
 import subprocess
 import json
@@ -14,6 +15,14 @@ from shared import colors
 from shared.srt import parse_srt, parse_srt_to_text, parse_srt_to_timestamped_transcript  # noqa: F401
 from shared.ffmpeg_qc import Glitch, QCLogParser
 from shared.timecodes import format_srt_timestamp, parse_timestamp  # noqa: F401
+
+
+def positive_int(value: str) -> int:
+    """argparse type: a whole number above zero."""
+    ivalue = int(value)
+    if ivalue <= 0:
+        raise argparse.ArgumentTypeError(f"{value} is an invalid positive int value")
+    return ivalue
 
 
 def print_info(text: str):

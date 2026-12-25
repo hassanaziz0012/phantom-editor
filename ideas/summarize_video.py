@@ -24,6 +24,7 @@ from agentic.ask_browserllm import load_prompt
 from agentic.ask_openrouter import ask_openrouter
 from agentic.logging_setup import configure_logging
 from shared.commands import python_module
+from shared.jsonio import read_cache
 from video_editing.utils import parse_srt_to_text
 from youtube_api.utils import extract_video_id
 
@@ -165,11 +166,7 @@ def summary_cache_path(video_id: str) -> Path:
 
 
 def load_summary_cache(video_id: str) -> Dict[str, Any]:
-    try:
-        data = json.loads(summary_cache_path(video_id).read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return read_cache(summary_cache_path(video_id))
 
 
 def save_summary_cache(video_id: str, cache: Dict[str, Any]) -> None:

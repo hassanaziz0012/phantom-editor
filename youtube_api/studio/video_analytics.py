@@ -16,12 +16,11 @@ The logged-in channel's ID is cached in cache/my_channel.json, so videos on othe
 channels are recognized without a request.
 """
 
-import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Optional
 
-from shared.jsonio import write_json_atomic
+from shared.jsonio import read_cache, write_cache
 from youtube_api.studio.cards import (
     CARD_FAIL_PAGE, blank_undefined, date_id_to_iso, since_publish_period, timezone_offset_secs,
 )
@@ -61,19 +60,7 @@ CHANNEL_METRICS = {
 
 def get_cached_channel_id() -> Optional[str]:
     """The logged-in Studio channel's ID from the last scrape, or None before the first one."""
-    try:
-        with open(CHANNEL_CACHE_FILE, "r", encoding="utf-8") as f:
-            return json.load(f).get("channel_id")
-    except (OSError, ValueError):
-        return None
-
-
-def _cache_channel_id(channel_id: str) -> None:
-    # Cache failures shouldn't break the command; the next scrape just writes it again.
-    try:
-        write_json_atomic(CHANNEL_CACHE_FILE, {"channel_id": channel_id}, indent=None)
-    except OSError:
-        pass
+    return read_cache(CHANNEL_CACHE_FILE).get("channel_id")
 
 
 # ── Studio request ────────────────────────────────────────────────────────────
@@ -198,7 +185,7 @@ def fetch_studio(channel_id: str, video_ids: list[str] = (), channel_totals: boo
         return {"videos": {}, "channel": None}
 
     logged_in_channel_id, responses = _scrape(channel_id, requests)
-    _cache_channel_id(logged_in_channel_id)
+    write_cache(CHANNEL_CACHE_FILE, {"channel_id": logged_in_channel_id}, indent=None)
     if logged_in_channel_id != channel_id:
         return None
 
@@ -215,12 +202,3 @@ def fetch_studio(channel_id: str, video_ids: list[str] = (), channel_totals: boo
         if not channel:
             raise StudioError("Studio's response had no channel analytics.")
     return {"videos": videos, "channel": channel}
-
-
-def fetch_studio_analytics(video_id: str, video_channel_id: str) -> Optional[dict]:
-    """
-    Live totals plus one row per finished day for a video on the logged-in channel, or None
-    when the video belongs to another channel. CTR is a percentage (4.2 means 4.2%).
-    """
-    result = fetch_studio(video_channel_id, [video_id])
-    return None if result is None else result["videos"][video_id]

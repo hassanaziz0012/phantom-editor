@@ -454,11 +454,7 @@ if __name__ == "__main__":
     add_vault_keys()
     import argparse
 
-    def positive_int(value):
-        ivalue = int(value)
-        if ivalue <= 0:
-            raise argparse.ArgumentTypeError(f"{value} is an invalid positive int value")
-        return ivalue
+    from video_editing.utils import positive_int
 
     parser = argparse.ArgumentParser(
         description="Transcribe a video or audio file using Groq Cloud Whisper API and generate subtitles SRT file."

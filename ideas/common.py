@@ -5,12 +5,14 @@ and `phantom ideas from-outlier`).
 
 from __future__ import annotations
 
+import argparse
 import json
 import logging
 import os
 import re
 import subprocess
-from typing import Any, Dict, List, Optional, Union
+import sys
+from typing import Any, Dict, List, NoReturn, Optional, Union
 
 from agentic.schema_utils import parse_json_response
 from shared import colors
@@ -229,3 +231,71 @@ def export_ideas(
         })
     result = export_ideas_to_sheet(payload, spreadsheet_id=spreadsheet_id)
     return result.get("appended_count", len(payload))
+
+
+# ── Command-line output ───────────────────────────────────────────────────────
+
+def print_ideas(ideas: List[Dict[str, Any]], source_label: str, noun: str, exported: bool) -> None:
+    """Prints the idea list and the closing summary, in color."""
+    c = Colors
+    for idx, item in enumerate(ideas, 1):
+        idea = strip_control_chars(item.get("idea", "")).strip()
+        source = strip_control_chars(item.get("source", "")).strip()
+        confidence = str(item.get("confidence_score", "")).strip()
+        raw_formats = item.get("best_formats", "")
+        if isinstance(raw_formats, list):
+            formats_str = ", ".join(raw_formats)
+        else:
+            formats_str = str(raw_formats).strip()
+        formats_str = strip_control_chars(formats_str)
+
+        score_tag = f" {c.GRAY}[Confidence: {c.BRIGHT_GREEN}{confidence}/10{c.GRAY}]{c.RESET}" if confidence else ""
+        formats_tag = f" {c.GRAY}[Formats: {c.BRIGHT_BLUE}{formats_str}{c.GRAY}]{c.RESET}" if formats_str else ""
+        print(f"  {c.BOLD}{c.BRIGHT_YELLOW}Idea #{idx:<2}{c.RESET}  {c.BOLD}{c.BRIGHT_CYAN}{idea}{c.RESET}{score_tag}{formats_tag}")
+        if source:
+            print(f"  {c.GRAY}{source_label}:{c.RESET}")
+            for line in source.split("\n"):
+                print(f"    {c.DIM}{c.ITALIC}\"{line.strip()}\"{c.RESET}")
+        print(f"  {c.GRAY}{'┄' * 74}{c.RESET}\n")
+
+    print(f"  {c.BOLD}{c.BRIGHT_GREEN}✔ Extracted {len(ideas)} high-value content {noun}.{c.RESET}")
+    if exported:
+        print(f"  {c.BOLD}{c.BRIGHT_CYAN}✔ Exported {len(ideas)} idea(s) to Google Sheets ('Ideas' tab).{c.RESET}")
+    print()
+
+
+def fail(message: str, json_mode: bool) -> NoReturn:
+    """Reports an error as JSON with --json, else as a red message, and exits 1."""
+    if json_mode:
+        print(json.dumps({"error": message}, indent=2))
+    else:
+        print(f"{Colors.RED}Error:{Colors.RESET} {message}", file=sys.stderr)
+    sys.exit(1)
+
+
+def export_from_cli(ideas: List[Dict[str, Any]], video_url: str, source_type: str, args: argparse.Namespace) -> int:
+    """Exports the ideas unless --no-export was given. A failure only warns. Returns the rows appended."""
+    if args.no_export or not ideas:
+        return 0
+    if not args.json:
+        print(f"{Colors.CYAN}Exporting {len(ideas)} ideas to Google Sheets...{Colors.RESET}")
+    try:
+        return export_ideas(ideas, video_url, source_type, spreadsheet_id=args.sheet_id)
+    except Exception as e:
+        logger.error("Failed to export ideas to Google Sheet: %s", e)
+        if not args.json:
+            print(f"{Colors.RED}Warning: Failed to export ideas to Google Sheet:{Colors.RESET} {e}", file=sys.stderr)
+        return 0
+
+
+def save_output(payload: Dict[str, Any], args: argparse.Namespace, what: str) -> None:
+    """Writes the results to --output, if given. A failure is only logged."""
+    if not args.output:
+        return
+    try:
+        with open(args.output, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2, ensure_ascii=False)
+        if not args.json:
+            print(f"  {Colors.GREEN}Saved {what} to:{Colors.RESET} {args.output}")
+    except Exception as e:
+        logger.error("Failed to save output to %s: %s", args.output, e)
