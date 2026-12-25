@@ -50,12 +50,16 @@ def layout_times(meta: dict) -> list[tuple[float, float, str]]:
     return out
 
 
-def find_flashes(video: Path, pieces: list[tuple[float, float, str]]) -> list[dict]:
-    """Face shots shorter than MIN_SHOT frames that a hard cut creates. [{"at": seconds, "frames": n}]"""
+def find_flashes(video: Path, pieces: list[tuple[float, float, str]], frames=None) -> list[dict]:
+    """Face shots shorter than MIN_SHOT frames that a hard cut creates. [{"at": seconds, "frames": n}]
+
+    ``frames``: the video as W x H grey uint8 frames, if the caller has already decoded it."""
     import numpy as np
-    raw = run_ffmpeg_hw(["-v", "error", "-i", str(video), "-vf", f"scale={W}:{H},format=gray",
-                         "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
-    frames = np.frombuffer(raw, np.uint8)[:len(raw) // (W * H) * W * H].reshape(-1, H, W).astype(np.float32)
+    if frames is None:
+        raw = run_ffmpeg_hw(["-v", "error", "-i", str(video), "-vf", f"scale={W}:{H},format=gray",
+                             "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
+        frames = np.frombuffer(raw, np.uint8)[:len(raw) // (W * H) * W * H].reshape(-1, H, W)
+    frames = frames.astype(np.float32)
     n = len(frames)
     # Each piece edge is a layout switch or a segment cut: snap it to the biggest whole-frame change
     # within a frame of the nominal time (meta.json's times are rounded, which can be a frame off).

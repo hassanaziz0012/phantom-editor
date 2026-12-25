@@ -10,18 +10,22 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any, Dict, List, Optional, Type, TypeVar, Union
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Type, TypeVar, Union
 
-import groq
-from groq import Groq
-from pydantic import BaseModel
 
 from agentic.schema_utils import build_messages, json_schema_response_format, parse_structured_response
 from shared.groq_keys import KeyPool, add_vault_keys, groq_clients, is_dead_key, retry_after
+from shared.lazy import lazy
+
+if TYPE_CHECKING:
+    from groq import Groq
+    from pydantic import BaseModel
+
+groq = lazy("groq")
 
 logger = logging.getLogger("phantom.agentic.groq")
 
-T = TypeVar("T", bound=BaseModel)
+T = TypeVar("T", bound="BaseModel")
 
 MAX_ATTEMPTS = 3
 REQUEST_TIMEOUT_SECONDS = 120.0
@@ -119,6 +123,8 @@ if __name__ == "__main__":
     add_vault_keys()
     # Self-test when run directly
     print("Testing ask_groq with a sample Pydantic model...")
+
+    from pydantic import BaseModel
 
     class SentimentTest(BaseModel):
         sentiment: str

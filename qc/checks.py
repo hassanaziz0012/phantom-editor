@@ -9,6 +9,7 @@ known-good boundary measured on real projects and on synthetic broken files (tes
 from __future__ import annotations
 
 import re
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -468,12 +469,15 @@ def cut_edges(check: str, segments: list[list[float]], levels: SpeechLevels, max
     return [r1, r2]
 
 
-def black_frames(check: str, path: Path, fps: int = 30, dark: float = 20.0, max_run: int = 3) -> Result:
+def black_frames(check: str, path: Path, fps: int = 30, dark: float = 20.0, max_run: int = 3,
+                 load=None) -> Result:
     """No frame drops to black for a moment: 1-3 near-black frames with picture on both sides. A frame between two
     clips once showed the empty page (C1; a 1-frame black glitch in a Short, B6). Longer dark stretches are left
-    alone: the dark theme's canvas is video black, and a beat may open on it."""
+    alone: the dark theme's canvas is video black, and a beat may open on it.
+
+    ``load`` returns the video's media.ShortFrames when the caller shares one decode between checks."""
     def run():
-        frames = media.gray_frames(path, 36, 64)
+        frames = load().black if load else media.gray_frames(path, 36, 64)
         means = frames.reshape(len(frames), -1).mean(axis=1)
         is_dark = means < dark
         hits, k, n = [], 0, len(means)
@@ -495,21 +499,21 @@ def black_frames(check: str, path: Path, fps: int = 30, dark: float = 20.0, max_
     return _guard(check, ("C1", "B6"), run)
 
 
-_CASCADE = None
+_LOCAL = threading.local()   # an OpenCV classifier can't be shared by threads checking different Shorts
 
 
 def _faces(gray: np.ndarray) -> list[tuple[int, int, int, int]]:
-    global _CASCADE
     import cv2
-    if _CASCADE is None:
-        _CASCADE = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+    if not hasattr(_LOCAL, "cascade"):
+        _LOCAL.cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
     h = gray.shape[0]
     return [tuple(map(int, f)) for f in
-            _CASCADE.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=6, minSize=(h // 10, h // 10))]
+            _LOCAL.cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=6, minSize=(h // 10, h // 10))]
 
 
 def face_and_captions(check: str, video: Path, ass: Path | None, pieces: list[tuple[float, float, str]],
-                      fonts_dir: Path | None = None, step: float = 0.5, mouth_limit: float = 0.03) -> list[Result]:
+                      fonts_dir: Path | None = None, step: float = media.FACE_STEP, mouth_limit: float = 0.03,
+                      load=None) -> list[Result]:
     """Two results from frames sampled every `step` s in the face and stacked pieces of a 9:16 Short:
 
     * captions over the mouth: the captions are rendered alone (on grey) and compared with the mouth area of the
@@ -522,7 +526,7 @@ def face_and_captions(check: str, video: Path, ass: Path | None, pieces: list[tu
 
     def run():
         dur = media.probe(video).duration
-        frames = media.gray_frames(video, W, H, vf_before=f"fps=1/{step}")
+        frames = load().face if load and step == media.FACE_STEP else media.gray_frames(video, W, H, vf_before=f"fps=1/{step}")
         cap = None
         if ass is not None and Path(ass).is_file():
             esc = str(ass).replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")

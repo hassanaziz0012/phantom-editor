@@ -12,16 +12,19 @@ import logging
 import os
 import re
 import time
-from typing import Any, Dict, List, Optional, Tuple, Type, TypeVar, Union
-
-from pydantic import BaseModel
-import requests
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple, Type, TypeVar, Union
 
 from agentic.schema_utils import build_messages, json_schema_response_format, parse_structured_response
+from shared.lazy import lazy
+
+if TYPE_CHECKING:
+    from pydantic import BaseModel
+
+requests = lazy("requests")
 
 logger = logging.getLogger("phantom.agentic.openrouter")
 
-T = TypeVar("T", bound=BaseModel)
+T = TypeVar("T", bound="BaseModel")
 
 OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
 DEFAULT_OPENROUTER_MODEL = "google/gemma-4-26b-a4b-it:free"
@@ -216,6 +219,8 @@ def ask_openrouter(
 
 if __name__ == "__main__":
     print("Testing ask_openrouter with a sample Pydantic model...")
+
+    from pydantic import BaseModel
 
     class SentimentTest(BaseModel):
         sentiment: str

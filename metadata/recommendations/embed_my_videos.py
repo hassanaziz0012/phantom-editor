@@ -22,11 +22,13 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-import numpy as np
 
+from shared.lazy import lazy
 from agentic.logging_setup import configure_logging
 from shared.jsonio import write_json_atomic
 from shared.paths import REPO_ROOT
+
+np = lazy("numpy")
 
 logger = logging.getLogger("phantom.metadata.embed_videos")
 

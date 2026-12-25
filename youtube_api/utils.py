@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse
 
-from googleapiclient.discovery import build
 
 from shared.jsonio import write_json_atomic
 from youtube_api.video_id import extract_video_id  # noqa: F401  (re-exported for existing callers)
@@ -30,6 +29,7 @@ def get_youtube_client(api_key: Optional[str] = None):
     key = api_key or os.getenv("YOUTUBE_API_KEY")
     if not key:
         raise EnvironmentError("YOUTUBE_API_KEY environment variable or --api-key argument must be set.")
+    from googleapiclient.discovery import build
     return build("youtube", "v3", developerKey=key)
 
 

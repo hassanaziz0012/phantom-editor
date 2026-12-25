@@ -13,8 +13,9 @@ import sys
 import threading
 import time
 
-import groq
-from groq import Groq
+from shared.lazy import lazy
+
+groq = lazy("groq")   # ~0.8 s to import, and add_vault_keys restarts the command after this module is loaded
 
 _LOADED = "PHANTOM_GROQ_VAULT_LOADED"
 _NAME = re.compile(r"GROQ_API_KEY(_\w+)?")
@@ -51,11 +52,11 @@ def add_vault_keys() -> None:
     os.execvp("secrets", [*command, "--", sys.executable, *sys.orig_argv[1:]])
 
 
-def groq_clients(timeout: float) -> list[Groq]:
+def groq_clients(timeout: float) -> list:
     """One client per different key in the environment. Empty when there is none."""
     names = sorted(n for n in os.environ if _NAME.fullmatch(n))
     keys = dict.fromkeys(os.environ[n] for n in names if os.environ[n])
-    return [Groq(api_key=k, timeout=timeout, max_retries=0) for k in keys]
+    return [groq.Groq(api_key=k, timeout=timeout, max_retries=0) for k in keys]
 
 
 def retry_after(exc) -> float | None:

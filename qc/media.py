@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -201,6 +202,21 @@ def db(x: float | np.ndarray) -> float | np.ndarray:
     return 20 * np.log10(np.maximum(x, 1e-9))
 
 
+def _fast_len(n: int) -> int:
+    """The smallest 2^a * 3^b * 5^c >= n: a length the FFT is fast at."""
+    best, five = 1 << int(np.ceil(np.log2(max(n, 1)))), 1
+    while five < best:
+        three = five
+        while three < best:
+            size = three
+            while size < n:
+                size *= 2
+            best = min(best, size)
+            three *= 3
+        five *= 5
+    return best
+
+
 def lag_seconds(a: np.ndarray, b: np.ndarray, rate: int, max_lag: float = 0.5) -> tuple[float, float]:
     """(lag, normalised correlation) of b against a: positive lag = b is late (its content comes after a's).
 
@@ -211,9 +227,10 @@ def lag_seconds(a: np.ndarray, b: np.ndarray, rate: int, max_lag: float = 0.5) -
         return 0.0, 0.0
     a = a[:n].astype(np.float64) - np.mean(a[:n])
     b = b[:n].astype(np.float64) - np.mean(b[:n])
-    size = 1 << int(np.ceil(np.log2(2 * n)))
-    c = np.fft.irfft(np.fft.rfft(b, size) * np.conj(np.fft.rfft(a, size)), size)
     m = int(max_lag * rate)
+    # Circular correlation only wraps lags beyond size - n, so n + m samples keep every searched lag exact.
+    size = _fast_len(n + m + 1)
+    c = np.fft.irfft(np.fft.rfft(b, size) * np.conj(np.fft.rfft(a, size)), size)
     window = np.r_[c[: m + 1], c[-m:]] if m else c[:1]
     lags = np.r_[np.arange(0, m + 1), np.arange(-m, 0)] if m else np.zeros(1, int)
     i = int(np.argmax(window))
@@ -263,3 +280,41 @@ def gray_frames(path: str | Path, w: int, h: int, start: float | None = None, fr
     raw = r.stdout
     n = len(raw) // (w * h)
     return np.frombuffer(raw[: n * w * h], np.uint8).reshape(n, h, w)
+
+
+@dataclass(frozen=True)
+class ShortFrames:
+    """The three small grey copies of a Short that its checks read, all from one decode."""
+    flash: np.ndarray          # 90x160, every frame (shorts/qc.py find_flashes)
+    black: np.ndarray          # 36x64, every frame (checks.black_frames)
+    face: np.ndarray           # 360x640, one frame per FACE_STEP seconds (checks.face_and_captions)
+
+
+FACE_STEP = 0.5
+SHORT_VIEWS = (
+    # (width, height, filter chain): the chains the checks ran on their own, so the pixels are the same
+    (90, 160, "scale=90:160,format=gray"),
+    (36, 64, "scale=36:64:flags=area,format=gray"),
+    (360, 640, f"fps=1/{FACE_STEP},scale=360:640:flags=area,format=gray"),
+)
+
+
+def short_frames(path: str | Path) -> ShortFrames:
+    """Decode a Short once and return every view its checks need (each check decoding it itself took 3x longer)."""
+    from shared.hwenc import run_ffmpeg_hw
+    n = len(SHORT_VIEWS)
+    graph = f"[0:v]split={n}" + "".join(f"[i{k}]" for k in range(n)) + ";"
+    graph += ";".join(f"[i{k}]{vf}[o{k}]" for k, (_, _, vf) in enumerate(SHORT_VIEWS))
+    with tempfile.TemporaryDirectory(prefix="shortqc_") as tmp:
+        files = [Path(tmp) / f"{k}.gray" for k in range(n)]
+        args = ["-nostdin", "-v", "error", "-y", "-i", str(path), "-an", "-filter_complex", graph]
+        for k, f in enumerate(files):
+            args += ["-map", f"[o{k}]", "-f", "rawvideo", str(f)]
+        r = run_ffmpeg_hw(args, capture_output=True)
+        if r.returncode != 0:
+            raise MediaError(f"ffmpeg can't decode the video of {path}: {r.stderr.decode(errors='replace')[:300]}")
+        views = []
+        for f, (w, h, _) in zip(files, SHORT_VIEWS):
+            raw = np.fromfile(f, np.uint8)
+            views.append(raw[: len(raw) // (w * h) * w * h].reshape(-1, h, w))
+    return ShortFrames(*views)

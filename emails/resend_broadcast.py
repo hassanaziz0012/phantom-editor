@@ -9,11 +9,13 @@ import argparse
 import html
 import re
 from pathlib import Path
-import resend
 
 from emails.resend_response import resend_field
 from shared import colors
+from shared.lazy import lazy
 from youtube_api.video_id import is_valid_yt_url, video_id_or_none
+
+resend = lazy("resend")
 
 
 # Determine paths

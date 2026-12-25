@@ -3,10 +3,12 @@ import os
 import sys
 import argparse
 import subprocess
-import numpy as np
 
+from shared.lazy import lazy
 from shared.media import is_video_file
 from video_editing.utils import get_video_info
+
+np = lazy("numpy")
 
 
 def load_audio_with_ffmpeg(file_path, sampling_rate=16000):

@@ -29,16 +29,15 @@ from metadata.read_metadata import DEFAULT_CATEGORY_ID, DEFAULT_TWEET_TEMPLATE, 
 from metadata.check_resource_links import blank_resources
 from metadata.approve_title import format_candidates, resolve_choice
 from projects.current_pipeline import is_thumbnail_file
+from shared.lazy import lazy
 
-
-import httplib2
-from googleapiclient.discovery import build
-from googleapiclient.errors import HttpError
-from googleapiclient.http import MediaFileUpload, MediaIoBaseUpload
-from google_auth_oauthlib.flow import InstalledAppFlow, WSGITimeoutError
-from google.auth.transport.requests import Request
-from google.oauth2.credentials import Credentials
-from tqdm import tqdm
+httplib2 = lazy("httplib2")
+google_credentials = lazy("google.oauth2.credentials")
+google_discovery = lazy("googleapiclient.discovery")
+google_errors = lazy("googleapiclient.errors")
+google_flow = lazy("google_auth_oauthlib.flow")
+google_http = lazy("googleapiclient.http")
+google_requests = lazy("google.auth.transport.requests")
 
 
 # ---------------------------------------------------------------------------
@@ -81,7 +80,7 @@ def get_authenticated_service():
     if TOKEN_FILE.exists():
         try:
             # Load with the token's own scopes so has_scopes() reflects what was actually granted.
-            creds = Credentials.from_authorized_user_file(str(TOKEN_FILE))
+            creds = google_credentials.Credentials.from_authorized_user_file(str(TOKEN_FILE))
         except Exception as e:
             print(f"⚠️ Error reading token file {TOKEN_FILE}: {e}. Re-authenticating...")
 
@@ -92,7 +91,7 @@ def get_authenticated_service():
     if not creds or not creds.valid:
         if creds and creds.expired and creds.refresh_token:
             try:
-                creds.refresh(Request())
+                creds.refresh(google_requests.Request())
             except Exception as e:
                 print(f"⚠️ Failed to refresh token: {e}. Re-running auth flow...")
                 creds = None
@@ -105,10 +104,10 @@ def get_authenticated_service():
                 )
 
             TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
-            flow = InstalledAppFlow.from_client_secrets_file(str(CLIENT_SECRETS_FILE), SCOPES)
+            flow = google_flow.InstalledAppFlow.from_client_secrets_file(str(CLIENT_SECRETS_FILE), SCOPES)
             try:
                 creds = flow.run_local_server(port=0, timeout_seconds=LOGIN_TIMEOUT_SECONDS)
-            except WSGITimeoutError:
+            except google_flow.WSGITimeoutError:
                 raise RuntimeError(
                     f"Google login timed out after {LOGIN_TIMEOUT_SECONDS}s with nobody approving it in the browser. "
                     "Run `phantom publish yt` interactively to log in again."
@@ -118,7 +117,7 @@ def get_authenticated_service():
         # Written atomically so a crash can't leave a truncated token behind.
         write_text_atomic(TOKEN_FILE, creds.to_json(), mode=0o600)
 
-    return build(YOUTUBE_API_SERVICE, YOUTUBE_API_VERSION, credentials=creds)
+    return google_discovery.build(YOUTUBE_API_SERVICE, YOUTUBE_API_VERSION, credentials=creds)
 
 
 # ---------------------------------------------------------------------------
@@ -396,7 +395,7 @@ def is_transient_upload_error(error: Exception) -> bool:
 
     A bare OSError (missing or unreadable video file) is not: retrying can't fix it.
     """
-    if isinstance(error, HttpError):
+    if isinstance(error, google_errors.HttpError):
         return error.resp.status in RETRYABLE_HTTP_STATUSES
     return isinstance(error, (ConnectionError, TimeoutError, httplib2.HttpLib2Error))
 
@@ -448,7 +447,7 @@ def upload_video(
         body["status"]["privacyStatus"] = "private"
         body["status"]["publishAt"] = publish_at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    media = MediaFileUpload(
+    media = google_http.MediaFileUpload(
         str(video_path),
         mimetype=mimetypes.guess_type(video_path.name)[0] or "application/octet-stream",
         chunksize=CHUNK_SIZE,
@@ -462,6 +461,7 @@ def upload_video(
     response = None
 
     print(f"\n📤 Uploading: {video_path.name}")
+    from tqdm import tqdm
     with tqdm(total=file_size, unit="B", unit_scale=True, unit_divisor=1024,
               desc="Progress", ncols=80,
               disable=not sys.stderr.isatty()) as pbar:
@@ -550,7 +550,7 @@ def thumbnail_media(thumbnail_file: Path, work_dir: Path):
         if thumbnail_file.stat().st_size > THUMBNAIL_MAX_BYTES:
             thumbnail_file = shrunk_thumbnail(thumbnail_file, work_dir)
             mimetype = "image/jpeg"
-        return MediaFileUpload(str(thumbnail_file), mimetype=mimetype)
+        return google_http.MediaFileUpload(str(thumbnail_file), mimetype=mimetype)
 
     from PIL import Image
 
@@ -558,9 +558,9 @@ def thumbnail_media(thumbnail_file: Path, work_dir: Path):
     with Image.open(thumbnail_file) as image:
         image.convert("RGB").save(buffer, format="PNG")
     if buffer.getbuffer().nbytes > THUMBNAIL_MAX_BYTES:
-        return MediaFileUpload(str(shrunk_thumbnail(thumbnail_file, work_dir)), mimetype="image/jpeg")
+        return google_http.MediaFileUpload(str(shrunk_thumbnail(thumbnail_file, work_dir)), mimetype="image/jpeg")
     buffer.seek(0)
-    return MediaIoBaseUpload(buffer, mimetype="image/png")
+    return google_http.MediaIoBaseUpload(buffer, mimetype="image/png")
 
 
 def set_thumbnail(youtube, video_id: str, thumbnail_file: Optional[Path]) -> bool:
