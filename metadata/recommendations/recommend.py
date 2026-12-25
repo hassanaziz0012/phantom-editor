@@ -25,9 +25,9 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-import numpy as np
 
 
+from shared.lazy import lazy
 from agentic.ask_browserllm import ask_browserllm, load_prompt, parse_json_response
 from agentic.logging_setup import configure_logging
 from metadata import utils
@@ -43,6 +43,8 @@ from metadata.recommendations.embed_my_videos import (
     generate_video_embeddings,
     resolve_api_key,
 )
+
+np = lazy("numpy")
 
 logger = logging.getLogger("phantom.metadata.recommend")
 

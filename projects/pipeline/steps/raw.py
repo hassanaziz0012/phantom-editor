@@ -35,7 +35,9 @@ from projects.pipeline.ffmpeg import AAC_ARGS, KEYFRAME_INTERVAL, X264_ARGS, ffm
 from projects.pipeline.state import file_fingerprint
 from projects.pipeline.summary import VideoFlag
 from shared.audio_filters import MONO_TO_STEREO, TRUE_PEAK_LIMITER
-from shared.hwenc import VAAPI_UPLOAD, vaapi_input_args, vaapi_ok, vaapi_video_args
+from shared.hwenc import (
+    VAAPI_UPLOAD, gpu_frames_input_args, gpu_frames_ok, vaapi_input_args, vaapi_ok, vaapi_video_args,
+)
 
 FPS = 30
 AUDIO_RATE = 48000
@@ -49,7 +51,10 @@ ENCODE_STAMP = "phantom-encode"
 # Freeze detection is deliberately absent: this branch sees the encoder's
 # *input*, where static screen recordings look frozen. Real encoder stalls are
 # caught on the finished file by the verify step.
-INLINE_QC_FILTER = "scale=320:-2:flags=fast_bilinear,blackdetect=d=0.1:pic_th=0.98:pix_th=0.10"
+BLACKDETECT = "blackdetect=d=0.1:pic_th=0.98:pix_th=0.10"
+INLINE_QC_FILTER = f"scale=320:-2:flags=fast_bilinear,{BLACKDETECT}"
+# The same on frames that live on the iGPU: shrunk there, so only the small ones are downloaded.
+GPU_QC_FILTER = f"scale_vaapi=w=320:h=-2,hwdownload,format=nv12,{BLACKDETECT}"
 
 # h264_vaapi's constant QP for final.mp4. On a real recording, against a lossless encode
 # of the same cut: x264 veryfast CRF 20 scored VMAF 92.0 / SSIM 0.9916, qp 22 scored
@@ -303,14 +308,15 @@ def encode_final(ctx: PipelineContext) -> None:
     info = ctx.video_info
     out_size = ctx.output_size
 
-    def make_video_filter(kept: list[tuple[float, float]]) -> str:
+    def make_video_filter(kept: list[tuple[float, float]], on_gpu: bool = False) -> str:
         # fps first puts the frames on the grid the select expression assumes.
         vf = f"fps={FPS}"
         if kept:
             vf += f",select='{_select_expr(kept)}'"
         vf += f",setpts=N/{FPS}/TB"
         if ctx.needs_downscale:
-            vf += f",scale={out_size[0]}:{out_size[1]}:flags=bicubic"
+            vf += (f",scale_vaapi=w={out_size[0]}:h={out_size[1]}:mode=hq" if on_gpu
+                   else f",scale={out_size[0]}:{out_size[1]}:flags=bicubic")
         return vf
 
     video_filter = make_video_filter(intervals)
@@ -336,7 +342,8 @@ def encode_final(ctx: PipelineContext) -> None:
         audio_filter = ""
 
     def build_cmd(paths: dict[Path, str], output: str, video_args: list[str], main_input_args: list[str],
-                  video_input: list[str] | None = None, vf: str = video_filter, hw_upload: bool = False) -> list[str]:
+                  video_input: list[str] | None = None, vf: str = video_filter, hw_upload: bool = False,
+                  qc_filter: str = INLINE_QC_FILTER) -> list[str]:
         """The encode's ffmpeg argv, with each local input mapped through ``paths``.
 
         ``video_input`` replaces the source video input (the relight feeds raw frames on
@@ -347,7 +354,7 @@ def encode_final(ctx: PipelineContext) -> None:
         # [v_enc] feeds the encoder; [v_qc] runs blackdetect on the same decoded
         # frames, so black-frame QC needs no separate pass over the output.
         enc_branch = f"[v_pre][v_qc];[v_pre]{VAAPI_UPLOAD}[v_enc]" if hw_upload else "[v_enc][v_qc]"
-        filter_complex = f"[0:v]{vf},split=2{enc_branch};[v_qc]{INLINE_QC_FILTER}[v_qc_out]{audio_filter}"
+        filter_complex = f"[0:v]{vf},split=2{enc_branch};[v_qc]{qc_filter}[v_qc_out]{audio_filter}"
         # What this encode really does, stamped into final.mp4 so QC can compare it with what was asked for
         # (--relight once fell back to a plain encode while the log still said relight was on: render-issues E2).
         # Only the relight passes its own video_input (raw relit frames on stdin).
@@ -421,18 +428,29 @@ def encode_final(ctx: PipelineContext) -> None:
         # truncated final.mp4 that a later run (or the uploader) could take for a finished one (render-issues A3/A10).
         partial = part_path(ctx.outputs.final)
         remove_quietly(partial)
+        cmds = []   # best first; the next one runs if ffmpeg fails
         if use_vaapi:
-            cmd = build_cmd(local_paths, str(partial), vaapi_video_args(VAAPI_QP, KEYFRAME_INTERVAL),
-                            vaapi_input_args(), hw_upload=True)
+            gpu_args = vaapi_video_args(VAAPI_QP, KEYFRAME_INTERVAL)
+            if gpu_frames_ok(str(ctx.main_video)):
+                cmds.append(build_cmd(local_paths, str(partial), gpu_args, gpu_frames_input_args(),
+                                      vf=make_video_filter(intervals, on_gpu=True), qc_filter=GPU_QC_FILTER))
+            cmds.append(build_cmd(local_paths, str(partial), gpu_args, vaapi_input_args(), hw_upload=True))
         else:
             if ctx.args.encoder == "vaapi":
                 print_warning("The iGPU (VAAPI) encoder is unavailable; encoding with x264 instead.")
-            cmd = build_cmd(local_paths, str(partial), X264_ARGS, [])
+            cmds.append(build_cmd(local_paths, str(partial), X264_ARGS, []))
         if use_relight:
             print_warning("Face relight needs the Colab T4; this local encode is not relit.")
-        qc = VideoQCCollector()
-        print(f"Executing: {' '.join(cmd)}")
-        _run_ffmpeg(cmd, duration, description, stderr_line_callback=qc.handle_line)
+        for i, cmd in enumerate(cmds):
+            qc = VideoQCCollector()
+            print(f"Executing: {' '.join(cmd)}")
+            try:
+                _run_ffmpeg(cmd, duration, description, stderr_line_callback=qc.handle_line)
+                break
+            except PipelineError as e:
+                if i + 1 == len(cmds):
+                    raise
+                print_warning(f"{e}; decoding on the CPU instead.")
         promote(partial, ctx.outputs.final)
         ctx.summary.encoder = f"local iGPU (h264_vaapi qp {VAAPI_QP})" if use_vaapi else "local (libx264)"
     qc.finalize(duration)

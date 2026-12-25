@@ -18,22 +18,21 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from shared import colors
+from shared.lazy import lazy
 from shared.paths import REPO_ROOT
-
-from google.auth.transport.requests import Request
-from google.oauth2.credentials import Credentials
-from googleapiclient.discovery import build
-from googleapiclient.errors import HttpError
 
 from agentic.logging_setup import configure_logging
 from ideas.common import strip_control_chars
 from youtube_api.utils import extract_video_id
 
+google_credentials = lazy("google.oauth2.credentials")
+google_discovery = lazy("googleapiclient.discovery")
+google_errors = lazy("googleapiclient.errors")
+google_requests = lazy("google.auth.transport.requests")
 
 logger = logging.getLogger("phantom.ideas.comments")
 
 DEFAULT_TOKEN_FILE = REPO_ROOT / "youtube_api" / "tokens" / "token.json"
-
 
 
 def format_relative_time(iso_str: str) -> str:
@@ -76,26 +75,26 @@ def get_youtube_service(token_path: Optional[Path | str] = None, api_key: Option
 
     if token_file.exists():
         try:
-            creds = Credentials.from_authorized_user_file(str(token_file))
+            creds = google_credentials.Credentials.from_authorized_user_file(str(token_file))
             if creds:
                 # commentThreads.list over OAuth only accepts youtube.force-ssl;
                 # tokens without it 403, so fall back to the API key instead.
                 has_read_scope = "https://www.googleapis.com/auth/youtube.force-ssl" in (creds.scopes or [])
                 if has_read_scope:
                     if creds.expired and creds.refresh_token:
-                        creds.refresh(Request())
+                        creds.refresh(google_requests.Request())
                         try:
                             with open(token_file, "w", encoding="utf-8") as f:
                                 f.write(creds.to_json())
                         except OSError as e:
                             logger.warning("Could not save the refreshed token to %s: %s", token_file, e)
                     if creds.valid:
-                        return build("youtube", "v3", credentials=creds)
+                        return google_discovery.build("youtube", "v3", credentials=creds)
         except Exception as e:
             logger.debug("OAuth load failed: %s", e)
 
     if env_api_key:
-        return build("youtube", "v3", developerKey=env_api_key)
+        return google_discovery.build("youtube", "v3", developerKey=env_api_key)
 
     raise EnvironmentError("No valid authentication found. Please set YOUTUBE_API_KEY in .env or pass --api-key.")
 
@@ -136,7 +135,7 @@ def scrape_comments(
                 pageToken=page_token,
             )
             response = req.execute()
-        except HttpError as err:
+        except google_errors.HttpError as err:
             if err.resp.status == 403 and "commentsDisabled" in str(err):
                 logger.warning("Comments are disabled for video %s.", video_id)
                 break

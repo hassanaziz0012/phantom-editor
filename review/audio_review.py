@@ -17,12 +17,12 @@ import os
 import sys
 import tempfile
 
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
+from pathlib import Path
+
 import numpy as np
-import librosa
 import soundfile as sf
-import torch
-from tqdm import tqdm
-from panns_inference import AudioTagging, labels
 
 from review.utils import Colors, colorize
 from shared.media import extract_audio
@@ -55,20 +55,58 @@ DEFAULT_TARGET_CLASSES = [
 ]
 
 
-class Cnn14Classifier(torch.nn.Module):
-    """Lightweight wrapper around a Cnn14 model that returns only clipwise_output.
+PANNS_DIR = Path.home() / "panns_data"
+CHECKPOINT = PANNS_DIR / "Cnn14_mAP=0.431.pth"
+LABELS_CSV = PANNS_DIR / "class_labels_indices.csv"
+# Made from the checkpoint on first use. Bump the name when review/cnn14.py changes what it computes.
+ONNX_MODEL = PANNS_DIR / "Cnn14-phantom-v1.onnx"
+# Full-core jobs starve the desktop (see broll_kit/heavy.sh), so one core is left free.
+WORKERS = max(1, min(3, len(os.sched_getaffinity(0))))
+# Windows per inference call. Each worker runs its own calls on one core, which beats one call on all of them.
+CHUNK = 4
 
-    Runs in eager mode on purpose: TorchScript trace + freeze was measured at
-    ~19.5s of one-off setup on this CPU, while it only made inference ~9%
-    faster (a 3:48 video infers in ~13s eager), so it was a net loss.
+
+@lru_cache(maxsize=1)
+def load_labels() -> list[str]:
+    """The 527 AudioSet class names, in the model's output order."""
+    if not LABELS_CSV.is_file():
+        from panns_inference import labels   # downloads the CSV
+        return list(labels)
+    import csv
+    with open(LABELS_CSV, encoding="utf-8") as f:
+        return [row[2] for row in list(csv.reader(f))[1:]]
+
+
+def load_model():
+    """A callable: float32 windows [B, samples] -> class probabilities [B, 527], both numpy.
+
+    onnxruntime runs the network ~1.3x faster than torch on this CPU and starts without importing it. Same
+    weights, same numbers (within 1e-6). Falls back to torch if the ONNX file can't be made or loaded.
     """
+    if not CHECKPOINT.is_file() or CHECKPOINT.stat().st_size < 3e8:
+        from panns_inference import AudioTagging
+        AudioTagging(checkpoint_path=None, device="cpu")   # downloads the checkpoint
+    try:
+        if not ONNX_MODEL.is_file():
+            from review.cnn14 import export_onnx
+            print("Converting the PANNs model for faster inference (first run only)...", file=sys.stderr)
+            export_onnx(str(CHECKPOINT), ONNX_MODEL)
+        import onnxruntime
+        options = onnxruntime.SessionOptions()
+        options.intra_op_num_threads = options.inter_op_num_threads = 1
+        session = onnxruntime.InferenceSession(str(ONNX_MODEL), options, providers=["CPUExecutionProvider"])
+        return lambda windows: session.run(None, {"wave": windows})[0]
+    except Exception as e:  # noqa: BLE001 - any problem with the fast path means the slow one
+        print(f"onnxruntime unavailable ({type(e).__name__}: {e}); using torch.", file=sys.stderr)
+    import torch
+    from review.cnn14 import Cnn14
+    torch.set_num_threads(1)
+    model = Cnn14(str(CHECKPOINT))
 
-    def __init__(self, panns_model):
-        super().__init__()
-        self.model = panns_model
-
-    def forward(self, x):
-        return self.model(x)['clipwise_output']
+    def run(windows):
+        with torch.inference_mode():
+            return model(torch.from_numpy(windows)).numpy()
+    return run
 
 
 def extract_wav_to_temp(input_path: str) -> str:
@@ -96,6 +134,7 @@ def load_audio_file(file_path: str, target_sr: int = SAMPLE_RATE) -> tuple[np.nd
     if audio.ndim > 1:
         audio = np.mean(audio, axis=1)
     if sr != target_sr:
+        import librosa
         audio = librosa.resample(audio, orig_sr=sr, target_sr=target_sr)
     return audio, target_sr
 
@@ -107,29 +146,31 @@ def window_starts(n_samples: int, sr: int, win_sec: float, hop_sec: float) -> li
     return list(range(0, max(1, n_samples - win_size + hop_size), hop_size))
 
 
-def run_batched_inference(model, audio: np.ndarray, starts: list[int], win_size: int, batch_size: int):
+def run_batched_inference(model, audio: np.ndarray, starts: list[int], win_size: int, batch_size: int = CHUNK):
     """
-    Runs PANNs inference in batches to keep CPU memory/time reasonable. Each batch of
-    windows is sliced out of ``audio`` on demand, so the overlapping windows (about 1 GB
-    for a one-hour file) are never all held in memory at once.
+    Class probabilities [N, num_classes] of the windows at ``starts``.
 
-    ``model`` is a callable (e.g. ``Cnn14Classifier``) mapping a
-    float32 tensor [B, win_size] to clipwise_output [B, num_classes].
-    Returns array of shape [N, num_classes] of class probabilities.
+    WORKERS threads each run ``batch_size`` windows at a time. A batch is sliced out of ``audio`` when its turn
+    comes, so the overlapping windows (about 1 GB for a one-hour file) are never all held in memory at once.
+    ``model`` maps a float32 array [B, win_size] to [B, num_classes].
     """
+    from tqdm import tqdm
+
+    def run(i: int) -> np.ndarray:
+        batch_starts = starts[i:i + batch_size]
+        batch = np.zeros((len(batch_starts), win_size), dtype=np.float32)
+        for row, start in enumerate(batch_starts):
+            chunk = audio[start:start + win_size]
+            batch[row, :len(chunk)] = chunk  # a short last window is zero-padded
+        return model(batch)
+
     all_probs = []
-    n = len(starts)
-    with torch.inference_mode():
-        with tqdm(total=n, desc="Inference progress", unit="windows", file=sys.stderr) as pbar:
-            for i in range(0, n, batch_size):
-                batch_starts = starts[i:i + batch_size]
-                batch = np.zeros((len(batch_starts), win_size), dtype=np.float32)
-                for row, start in enumerate(batch_starts):
-                    chunk = audio[start:start + win_size]
-                    batch[row, :len(chunk)] = chunk  # a short last window is zero-padded
-                all_probs.append(model(torch.from_numpy(batch)))
-                pbar.update(len(batch_starts))
-    return torch.cat(all_probs, dim=0).cpu().numpy()
+    with ThreadPoolExecutor(WORKERS) as pool, \
+            tqdm(total=len(starts), desc="Inference progress", unit="windows", file=sys.stderr) as pbar:
+        for probs in pool.map(run, range(0, len(starts), batch_size)):
+            all_probs.append(probs)
+            pbar.update(len(probs))
+    return np.concatenate(all_probs)
 
 
 def collect_hits(probs: np.ndarray, start_times: list, target_idx: dict, threshold: float):
@@ -174,6 +215,7 @@ def summarize_detected_classes(probs: np.ndarray, start_times: list, top_k: int 
     """
     Finds the highest confidence sound classes detected across all windows in the file.
     """
+    labels = load_labels()
     max_probs = np.max(probs, axis=0)
     top_indices = np.argsort(max_probs)[::-1]
 
@@ -191,9 +233,6 @@ def summarize_detected_classes(probs: np.ndarray, start_times: list, top_k: int 
 
 
 def main():
-    cpu_cores = os.cpu_count() or 4
-    torch.set_num_threads(cpu_cores)
-
     parser = argparse.ArgumentParser(description="Detect unwanted noise events in a video/audio file.")
     parser.add_argument("input", nargs="?", help="Path to input video or audio file")
     parser.add_argument("--list-classes", nargs="?", const="",
@@ -202,7 +241,8 @@ def main():
     parser.add_argument("--threshold", type=float, default=0.15, help="Confidence threshold (default: 0.15)")
     parser.add_argument("--win-sec", type=float, default=2.0, help="Window size in seconds (default: 2.0)")
     parser.add_argument("--hop-sec", type=float, default=1.0, help="Hop size in seconds (default: 1.0)")
-    parser.add_argument("--batch-size", type=int, default=64, help="Inference batch size (default: 64)")
+    parser.add_argument("--batch-size", type=int, default=CHUNK,
+                        help=f"Windows per inference call, per worker (default: {CHUNK})")
     parser.add_argument("--gap-thresh", type=float, default=1.0, help="Max gap (sec) to merge adjacent hits of the same class (default: 1.0)")
     parser.add_argument("--min-duration", type=float, default=0.15, help="Drop merged segments shorter than this, in seconds (default: 0.15)")
     parser.add_argument("--classes", nargs="*",
@@ -212,6 +252,8 @@ def main():
     parser.add_argument("--top-classes", type=int, default=3,
                         help="Number of top detected sound classes across the entire file to display in summary (default: 3, 0 to disable)")
     args = parser.parse_args()
+
+    labels = load_labels()
 
     if args.list_classes is not None:
         query = args.list_classes.strip().lower()
@@ -270,12 +312,10 @@ def main():
         print(f"{len(starts)} windows to process", file=sys.stderr)
 
         print("Loading PANNs model (CPU)...", file=sys.stderr)
-        model = AudioTagging(checkpoint_path=None, device='cpu')
-
-        inference_model = Cnn14Classifier(model.model).eval()
+        model = load_model()
 
         print("Running inference...", file=sys.stderr)
-        probs = run_batched_inference(inference_model, audio, starts, win_size, args.batch_size)
+        probs = run_batched_inference(model, audio, starts, win_size, args.batch_size)
 
         # Show top detected classes across all 527 AudioSet classes in the entire audio
         if args.top_classes > 0:

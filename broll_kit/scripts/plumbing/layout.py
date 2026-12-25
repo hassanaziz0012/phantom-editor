@@ -68,6 +68,14 @@ PROBE = r"""
 (sid) => {
   const cam = document.getElementById(sid + '-cam');
   if (!cam) return null;
+  // A path's length and the points along it, in its own coordinates: walked once per shape, not once per sample
+  // (getPointAtLength was most of this script's run time). Only the drawn length and the transform change.
+  const along = (p, step) => {
+    const memo = window.__along || (window.__along = new WeakMap()), d = p.getAttribute('d') + '|' + step;
+    let P = memo.get(p);
+    if (!P || P.d !== d) memo.set(p, P = {d, L: p.getTotalLength(), xy: []});
+    return P;
+  };
   const strip = id => (id || '').replace(sid + '-', '');
   const num = v => parseFloat(v) || 0;
   // how much of an item is revealed: opacity chain x the part of its box left by clip-path insets
@@ -197,12 +205,13 @@ PROBE = r"""
       pts = [];
       const step = ['ring', 'uline'].includes(svg.dataset.k) ? 2 : 5;   // rings: dense enough to see each glyph it crosses
       for (const p of svg.querySelectorAll('.o path')) {
-        const L = p.getTotalLength(), cs = getComputedStyle(p), m = p.getScreenCTM();
+        const P = along(p, step), L = P.L, cs = getComputedStyle(p), m = p.getScreenCTM();
         const arr = num(cs.strokeDasharray), off = num(cs.strokeDashoffset);
         const len = arr ? Math.max(0, Math.min(L, arr - Math.abs(off))) : L;
-        for (let s = 0; s <= len && pts.length < 4000; s += step) {
-          const q = p.getPointAtLength(s);
-          pts.push([Math.round(q.x * m.a + q.y * m.c + m.e), Math.round(q.x * m.b + q.y * m.d + m.f)]);
+        for (let s = 0, i = 0; s <= len && pts.length < 4000; s += step, i++) {
+          if (i === P.xy.length) { const q = p.getPointAtLength(s); P.xy.push([q.x, q.y]); }
+          const [x, y] = P.xy[i];
+          pts.push([Math.round(x * m.a + y * m.c + m.e), Math.round(x * m.b + y * m.d + m.f)]);
         }
       }
     }
@@ -335,7 +344,18 @@ NICK_GLYPHS, NICK_SPAN = 2, 30   # or this many glyph-sized crossings (not a rul
 GLYPH_MAX = 42                   # canvas px: ink longer than this in both directions is a rule, a border, a photo edge
 
 
+_RINGS = {}
+
+
 def ring_on_image(pts, im, nicks=True):
+    """_ring_on_image, remembered: a ring at rest is sampled every 0.5 s with the same stroke over the same image."""
+    key = (tuple(map(tuple, pts)), im['src'], tuple(im['map']), tuple(im['box']), nicks)
+    if key not in _RINGS:
+        _RINGS[key] = _ring_on_image(pts, im, nicks)
+    return _RINGS[key]
+
+
+def _ring_on_image(pts, im, nicks=True):
     """Where a ring's stroke runs through text inside a screenshot: (canvas x, y, image x, y) of the first
     cluster of crossings, else None. Along the stroke, every point over the image is mapped to image px and
     called ink when a pixel under the stroke stands out from the paper around it (the median of a wider
@@ -562,6 +582,44 @@ def scene_key(sid, name, dur, face, gsap):
     return h.hexdigest()
 
 
+PAGES = 3   # scenes measured at once, each in its own tab (heavy.sh leaves 3 cores)
+
+
+async def measure(page, sc, gsap):
+    """One scene's findings as [(code, line)], or None when it can't be read."""
+    sid, name, t0, dur, face = sc
+    tmp = os.path.join(ROOT, 'research', '.layout-%s.html' % sid)
+    with open(tmp, 'w') as f:
+        f.write(page_html(sid, gsap))
+    try:
+        await page.goto('file://' + tmp, wait_until='load')
+        await page.evaluate('document.fonts.ready.then(() => 1)')
+        # every 0.5 s, then 0.85 s before the end (late elements), 0.6 s (what snap.sh shows) and
+        # just before the exit animation, which starts 0.45 s before the end
+        times = [round(0.7 + 0.5 * i, 2) for i in range(int(max(0, dur - 1.6) / 0.5) + 1)]
+        times += [round(max(0.1, dur - x), 2) for x in (0.85, 0.6, 0.47)]
+        # The whole sweep runs inside the page: a round trip per seek and per probe was most of the time.
+        sweep = ('([sid, times]) => { const probe = %s; const out = []; for (const t of times) {'
+                 ' window.__timelines[sid].seek(t, false); const r = probe(sid); if (r === null) break; out.push(r); }'
+                 ' return out; }')
+        items = await page.evaluate(sweep % (PROBE_UNZOOMED if CANVAS else PROBE_REST), [sid, times])
+        samples = list(zip(times, items))
+        states = []
+        if not CANVAS:
+            ts = [round(0.1 + 0.2 * i, 2) for i in range(int(max(0, dur - 0.5) / 0.2))]
+            states = list(zip(ts, await page.evaluate(sweep % STATE, [sid, ts])))
+    finally:
+        os.remove(tmp)
+    if not samples:
+        return None
+    # In a thread: it decodes screenshots with ffmpeg, and the other tabs can go on meanwhile.
+    found = await asyncio.to_thread(analyse, samples, dur, face, geometry(sid, face))
+    for code, msg, tt in pacing(states, dur) if states else []:
+        found[(code, ('scene',))] = '%s  (t=%.1f)' % (msg, t0 + tt)
+    return [(code, '%s %-18s %-13s %s' % (sid, name[:18], code, msg))
+            for (code, _), msg in sorted(found.items(), key=lambda kv: (kv[0][0] not in HARD, kv[0]))]
+
+
 async def main(only, use_cache=True):
     sc, gsap = scenes()
     if only:
@@ -572,61 +630,35 @@ async def main(only, use_cache=True):
         cache = {}
     new_cache, cached, all_lines = {}, 0, []
     bad = total = 0
-    async with async_playwright() as pw:
-        br = await pw.chromium.launch(executable_path=chrome_path(pw))
-        page = await br.new_page(viewport={'width': W, 'height': H})
-        for sid, name, t0, dur, face in sc:
-            key = scene_key(sid, name, dur, face, gsap)
-            hit = cache.get(sid)
-            if hit and hit['key'] == key:   # nothing this scene's findings depend on has changed
-                cached += 1
-                new_cache[sid] = hit
-                for code, line in hit['lines']:
-                    print(line)
-                    all_lines.append(line)
-                    total += 1
-                    bad += code in HARD
-                continue
-            tmp = os.path.join(ROOT, 'research', '.layout-%s.html' % sid)
-            open(tmp, 'w').write(page_html(sid, gsap))
-            try:
-                await page.goto('file://' + tmp, wait_until='load')
-                await page.evaluate('document.fonts.ready.then(() => 1)')
-                # every 0.5 s, then 0.85 s before the end (late elements), 0.6 s (what snap.sh shows) and
-                # just before the exit animation, which starts 0.45 s before the end
-                times = [round(0.7 + 0.5 * i, 2) for i in range(int(max(0, dur - 1.6) / 0.5) + 1)]
-                times += [round(max(0.1, dur - x), 2) for x in (0.85, 0.6, 0.47)]
-                samples = []
-                for t in times:
-                    await page.evaluate('([s, t]) => { window.__timelines[s].seek(t, false); }', [sid, t])
-                    items = await page.evaluate(PROBE_UNZOOMED if CANVAS else PROBE_REST, sid)
-                    if items is None:
-                        break
-                    samples.append((t, items))
-                states = []
-                if not CANVAS:
-                    for i in range(int(max(0, dur - 0.5) / 0.2)):
-                        t = round(0.1 + 0.2 * i, 2)
-                        await page.evaluate('([s, t]) => { window.__timelines[s].seek(t, false); }', [sid, t])
-                        states.append((t, await page.evaluate(STATE, sid)))
-            finally:
-                os.remove(tmp)
-            if not samples:
-                print('%s %-18s could not be read (no #%s-cam)' % (sid, name, sid))
-                continue
-            found = analyse(samples, dur, face, geometry(sid, face))
-            lines = []
-            for code, msg, tt in pacing(states, dur) if states else []:
-                found[(code, ('scene',))] = '%s  (t=%.1f)' % (msg, t0 + tt)
-            for (code, _), msg in sorted(found.items(), key=lambda kv: (kv[0][0] not in HARD, kv[0])):
-                line = '%s %-18s %-13s %s' % (sid, name[:18], code, msg)
-                print(line)
-                lines.append((code, line))
-                all_lines.append(line)
-                total += 1
-                bad += code in HARD
-            new_cache[sid] = {'key': key, 'lines': lines}
-        await br.close()
+    keys = {s[0]: scene_key(*s[:2], *s[3:], gsap) for s in sc}
+    todo = [s for s in sc if (cache.get(s[0]) or {}).get('key') != keys[s[0]]]
+    fresh = {}
+    if todo:   # nothing changed: no Chrome at all
+        async with async_playwright() as pw:
+            br = await pw.chromium.launch(executable_path=chrome_path(pw))
+            queue = list(reversed(todo))
+
+            async def tab():
+                page = await br.new_page(viewport={'width': W, 'height': H})
+                while queue:
+                    s = queue.pop()
+                    fresh[s[0]] = await measure(page, s, gsap)
+            await asyncio.gather(*(tab() for _ in range(min(PAGES, len(todo)))))
+            await br.close()
+    for sid, name, *_ in sc:
+        if sid not in fresh:   # nothing this scene's findings depend on has changed
+            cached += 1
+            new_cache[sid] = cache[sid]
+        elif fresh[sid] is None:
+            print('%s %-18s could not be read (no #%s-cam)' % (sid, name, sid))
+            continue
+        else:
+            new_cache[sid] = {'key': keys[sid], 'lines': fresh[sid]}
+        for code, line in new_cache[sid]['lines']:
+            print(line)
+            all_lines.append(line)
+            total += 1
+            bad += code in HARD
     if use_cache:   # scenes not in this run (only=...) keep their entries
         json.dump({**{k: v for k, v in cache.items() if k not in new_cache}, **new_cache}, open(CACHE_FILE + '.tmp', 'w'))
         os.replace(CACHE_FILE + '.tmp', CACHE_FILE)

@@ -105,6 +105,27 @@ def scale_expr(a, z):
     return "if(lt(t,%.3f),0.35+0.65*%s,1-0.6*pow(%s,3))" % (to, back, q)
 
 
+RATE = 44100   # of the SFX lanes: the kit's effects are 44.1 kHz, so they are placed sample-exact and unresampled
+
+
+def sfx_lanes(sfx):
+    """Greedy packing of SFX (file, start s, slot s, volume) into lanes where nothing overlaps.
+    Returns (lanes: lists of sfx indexes in time order, {index: (silent samples before it, its length in samples)})."""
+    lanes, ends, where = [], [], {}
+    for i in sorted(range(len(sfx)), key=lambda i: sfx[i][1]):
+        start = round(sfx[i][1] * 1000) * RATE // 1000
+        length = max(1, math.ceil(sfx[i][2] * RATE - 1e-6))   # the samples atrim=0:slot keeps
+        j = next((j for j, e in enumerate(ends) if e <= start), None)
+        if j is None:
+            j = len(lanes)
+            lanes.append([])
+            ends.append(0)
+        lanes[j].append(i)
+        where[i] = (start - ends[j], length)
+        ends[j] = start + length
+    return lanes, where
+
+
 def audio_inputs(ev, first_input, voice=True):
     """Inputs and filter lines for the soundtrack's parts: (input args, filter lines, labels to mix). Shared with
     shorts/fx.py (a Short's fx.m4a is the same mix without the voice). Several uses of one SFX file share one input."""
@@ -121,17 +142,25 @@ def audio_inputs(ev, first_input, voice=True):
         lines.append('[%d:a]volume=%.3f,afade=t=in:st=0:d=%.2f[ab]' % (k, vol, fade))
         labels.append('[ab]')
         k += 1
-    files = sorted({s[0] for s in ev['sfx']})
-    for f in files:
-        uses = [s for s in ev['sfx'] if s[0] == f]
+    # The SFX are laid end to end on a few lanes, each effect delayed from the end of the one before it, and only
+    # the lanes are mixed. One delayed stream per effect made amix carry hundreds of mostly silent inputs through
+    # the whole film (329 of them: 2/3 of assemble's time).
+    lanes, where = sfx_lanes(ev['sfx'])
+    for f in sorted({s[0] for s in ev['sfx']}):
+        uses = [i for i, s in enumerate(ev['sfx']) if s[0] == f]
         args += ['-i', f]
-        outs = ''.join('[x%d_%d]' % (k, j) for j in range(len(uses)))
+        outs = ''.join('[x%d]' % i for i in uses)
         lines.append('[%d:a]asplit=%d%s' % (k, len(uses), outs) if len(uses) > 1 else '[%d:a]anull%s' % (k, outs))
-        for j, (_, start, slot, vol) in enumerate(uses):
-            lab = '[s%d_%d]' % (k, j)
-            lines.append('[x%d_%d]atrim=0:%.3f,volume=%.3f,adelay=%d:all=1%s' % (k, j, slot, vol, round(start * 1000), lab))
-            labels.append(lab)
+        for i in uses:
+            _, _, slot, vol = ev['sfx'][i]
+            gap, length = where[i]
+            lines.append('[x%d]atrim=0:%.3f,volume=%.3f,aresample=%d,aformat=sample_fmts=fltp:channel_layouts=stereo,'
+                         'apad=whole_len=%d,atrim=end_sample=%d,adelay=%dS:all=1,asetpts=N/SR/TB[s%d]'
+                         % (i, slot, vol, RATE, length, length, gap, i))
         k += 1
+    for j, lane in enumerate(lanes):
+        lines.append('%sconcat=n=%d:v=0:a=1[lane%d]' % (''.join('[s%d]' % i for i in lane), len(lane), j))
+        labels.append('[lane%d]' % j)
     return args, lines, labels
 
 
@@ -215,9 +244,12 @@ def main(packed, out):
         v.append('[pv%d][%d:v]alphamerge[pm%d]' % (i, k + 2, i))
         v.append("[%d:v][pm%d]overlay=%d:%d:shortest=1:format=auto,setpts=PTS-STARTPTS+%.3f/TB,"
                  "fade=t=in:st=%.3f:d=0.19:alpha=1,fade=t=out:st=%.3f:d=0.28:alpha=1,"
-                 "scale=w='2*trunc(%d*(%s)/2)':h='2*trunc(%d*(%s)/2)':eval=frame[p%d]"
+                 "scale=w='2*trunc(%d*(%s)/2)':h='2*trunc(%d*(%s)/2)':eval=frame:"
+                 "out_color_matrix=bt709:out_range=tv,format=yuva420p[p%d]"
                  % (k + 1, i, M + BORDER, M + BORDER, a, a + 0.3, z - 0.55, CAN, sx, CAN, sx, i))
-        v.append("[%s][p%d]overlay=x='%d-%d*overlay_w/%d':y='%d-%d*overlay_h/%d':eof_action=pass:format=auto[b%d]"
+        # format=yuv420 keeps the film in its own pixel format. format=auto picked RGB because the square was RGBA,
+        # so every full 1080p frame was converted to RGB and back.
+        v.append("[%s][p%d]overlay=x='%d-%d*overlay_w/%d':y='%d-%d*overlay_h/%d':eof_action=pass:format=yuv420[b%d]"
                  % (cur, i, ax, M + pw, CAN, ay, M + ph, CAN, i))
         cur = 'b%d' % i
         k += 3

@@ -8,12 +8,14 @@ import tempfile
 import time
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
-import groq
 
 from video_editing.utils import get_video_info
 from shared.groq_keys import KeyPool, add_vault_keys, groq_clients, is_dead_key, retry_after
+from shared.lazy import lazy
 from shared.media import AUDIO_EXTENSIONS as _SHARED_AUDIO_EXTENSIONS, extract_audio
 from shared.timecodes import format_srt_timestamp as format_srt_time
+
+groq = lazy("groq")
 
 # Limit for Groq API in bytes (25MB hard limit, using 20MB threshold for safety)
 SAFE_CHUNK_BYTES = 20 * 1024 * 1024

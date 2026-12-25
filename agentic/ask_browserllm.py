@@ -12,14 +12,15 @@ import subprocess
 import tempfile
 import threading
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Type, TypeVar, Union
-
-from pydantic import BaseModel
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Type, TypeVar, Union
 
 # Re-exported: callers parse output_json replies with it
 from agentic.schema_utils import parse_json_response, parse_structured_response, schema_to_json  # noqa: F401
 
-T = TypeVar("T", bound=BaseModel)
+if TYPE_CHECKING:
+    from pydantic import BaseModel
+
+T = TypeVar("T", bound="BaseModel")
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PROMPTS_DIR = REPO_ROOT / "agentic" / "prompts"

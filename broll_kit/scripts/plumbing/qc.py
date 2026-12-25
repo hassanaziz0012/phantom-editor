@@ -42,10 +42,17 @@ def ffmpeg(args, **kw):
 
 def scan(video):
     """One decode: per-frame mean luma + freezedetect. Returns (fps, [(t, yavg)], [(start, end)])."""
-    r = ffmpeg(['-v', 'info', '-nostats', '-i', video, '-an', '-vf',
-                        'scale=192:108,freezedetect=n=0.003:d=0.5,signalstats,'
-                        'metadata=print:key=lavfi.signalstats.YAVG:file=-', '-f', 'null', '-'],
-                       capture_output=True, text=True)
+    vf = ('scale=192:108,freezedetect=n=0.003:d=0.5,signalstats,'
+          'metadata=print:key=lavfi.signalstats.YAVG:file=-')
+    tail = ['-f', 'null', '-']
+    # Shrunk on the iGPU first (several times faster than downloading 1080p frames). The luma means it feeds the
+    # black-frame check move by under 0.5 (a black frame is ~20 under the darkest real one); freezes it finds outside the B-roll are confirmed against face.mp4 as before.
+    hw, r = hwenc.decode_scaled(384, 216), None
+    if hw:
+        r = subprocess.run(['ffmpeg', '-v', 'info', '-nostats'] + hw[0] + ['-i', video, '-an', '-vf', hw[1] + vf] + tail,
+                           capture_output=True, text=True)
+    if r is None or r.returncode:
+        r = ffmpeg(['-v', 'info', '-nostats', '-i', video, '-an', '-vf', vf] + tail, capture_output=True, text=True)
     lum, t = [], None
     for line in r.stdout.splitlines():
         m = re.search(r'pts_time:([\d.]+)', line)

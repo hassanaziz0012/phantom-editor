@@ -9,6 +9,8 @@ This lists every issue from the December 2026 performance audit with what an age
 ## Ground rules
 
 - **Machine:** i5-4460S, 4 cores and 4 threads (Haswell), 15 GB RAM. The GTX 660 runs nouveau (`renderD128`), so NVENC is unusable. The Intel iGPU is `/dev/dri/renderD129` (i915). VAAPI H.264 encode and decode work there through the i965 driver. The `libva: /usr/lib/dri/iHD_drv_video.so init failed` line is harmless: it falls back to i965. `renderD128` cannot encode ("No usable encoding profile found").
+- **The iGPU's node number is not fixed.** The kernel numbers the two GPUs in probe order, so renderD128 and renderD129 swap between boots (seen 2026-12-25: every encode had silently gone back to x264). The code now finds the Intel node by vendor (`intel_render_node` in `shared/hwenc.py`, `broll_kit/scripts/plumbing/hwenc.py` and `broll_kit/lib.sh`); check `ls -l /dev/dri/by-path` before pasting the commands below.
+- **Benchmark with compiled bytecode.** Agent shells may set `PYTHONDONTWRITEBYTECODE=1`; a fresh worktree's venv then recompiles every import and looks 2x slower. Run `python -m compileall` on it first.
 - **Never use more cores.** `broll_kit/heavy.sh` caps heavy jobs at 3 cores, `CPUQuota=250%`, one job at a time, because full-core renders got GNOME Shell SIGKILLed (2026-12-09). Fixes must do less work, move work to the iGPU, or overlap work that waits on the network.
 - **Don't trigger real side effects while testing:** no uploads, posts, emails, Sheets writes, or paid API calls. Use dry-run flags where they exist, or mock.
 - **No test suite.** Verify with synthetic clips and with dry-run or `--help` runs.

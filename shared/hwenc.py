@@ -1,7 +1,8 @@
 """H.264 encoding on the Intel iGPU (VAAPI), with libx264 as the fallback.
 
-The machine's i5-4460S iGPU encodes through VAAPI on /dev/dri/renderD129 (the
-GTX 660 on renderD128 runs nouveau and can't encode). Encoding there is ~2x
+The machine's i5-4460S iGPU encodes through VAAPI; the GTX 660 beside it runs nouveau
+and can't encode. Which of the two is /dev/dri/renderD128 and which is renderD129 depends
+on the boot (the kernel numbers them in probe order), so the node is looked up by vendor. Encoding there is ~2x
 faster than x264 veryfast and leaves the CPU free (heavy jobs are capped at 3 of
 the 4 cores, see broll_kit/heavy.sh).
 
@@ -18,10 +19,25 @@ scripts are copied into each project and can't import the repo).
 """
 
 import functools
+import glob
+import json
 import os
 import subprocess
 
-VAAPI_DEVICE = os.environ.get("PHANTOM_VAAPI_DEVICE", "/dev/dri/renderD129")
+
+def intel_render_node(sysfs: str = "/sys/class/drm") -> str:
+    """The Intel GPU's /dev/dri/renderD* node ("" when there is none)."""
+    for vendor in sorted(glob.glob(f"{sysfs}/renderD*/device/vendor")):
+        try:
+            with open(vendor) as f:
+                if f.read().strip() == "0x8086":
+                    return f"/dev/dri/{vendor.split('/')[-3]}"
+        except OSError:
+            continue
+    return ""
+
+
+VAAPI_DEVICE = os.environ.get("PHANTOM_VAAPI_DEVICE") or intel_render_node()
 
 # Append as the last filter of the video chain that feeds h264_vaapi.
 VAAPI_UPLOAD = "format=nv12,hwupload"
@@ -61,6 +77,39 @@ def vaapi_video_args(qp: int, gop: int = 30) -> list[str]:
 def vaapi_decode_args() -> list[str]:
     """Hardware decode for analysis-only passes. Follow with ``scale_vaapi=...,hwdownload,format=nv12``."""
     return ["-hwaccel", "vaapi", "-hwaccel_device", VAAPI_DEVICE, "-hwaccel_output_format", "vaapi"]
+
+
+@functools.lru_cache(maxsize=64)
+def gpu_frames_ok(video: str) -> bool:
+    """True if ``video`` can stay on the iGPU from decode to encode and come out as the CPU path would make it.
+
+    Only 8-bit 4:2:0 H.264 tagged BT.709 limited range, without a rotation tag (what OBS records): anything
+    else needs a pixel or colour conversion, or ffmpeg's auto-rotate, and those can't run on GPU frames.
+    """
+    if not vaapi_ok():
+        return False
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_streams", "-of", "json",
+                            str(video)], capture_output=True, text=True, check=True)
+        s = json.loads(r.stdout)["streams"][0]
+    except (OSError, subprocess.CalledProcessError, ValueError, LookupError):
+        return False
+    rotated = any(d.get("rotation") for d in s.get("side_data_list", [])) or s.get("tags", {}).get("rotate")
+    return (s.get("codec_name") == "h264" and s.get("pix_fmt") == "yuv420p" and s.get("color_range") == "tv"
+            and s.get("color_space") == "bt709"
+            and s.get("field_order", "progressive") in ("progressive", "unknown") and not rotated)
+
+
+def gpu_frames_input_args() -> list[str]:
+    """Put before the ``-i`` of a ``gpu_frames_ok`` video: its frames are decoded on the iGPU and stay there.
+
+    fps, select, setpts, trim and split only touch timestamps, so they work on GPU frames; use scale_vaapi to
+    resize and h264_vaapi to encode, with no hwupload. ~1.5x faster than decoding on the CPU and uploading.
+    The extra surfaces cover the frames fps/split hold on to.
+    """
+    return ["-init_hw_device", f"vaapi=igpu:{VAAPI_DEVICE}", "-filter_hw_device", "igpu",
+            "-hwaccel", "vaapi", "-hwaccel_device", "igpu", "-hwaccel_output_format", "vaapi",
+            "-extra_hw_frames", "16"]
 
 
 def hw_decode_args() -> list[str]:

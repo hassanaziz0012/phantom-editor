@@ -12,13 +12,14 @@ from __future__ import annotations
 import json
 import re
 from copy import deepcopy
-from typing import Any, Dict, List, Optional, Type, TypeVar, Union
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Type, TypeVar, Union
 
-from pydantic import BaseModel
+if TYPE_CHECKING:
+    from pydantic import BaseModel
 
-T = TypeVar("T", bound=BaseModel)
+T = TypeVar("T", bound="BaseModel")
 
-Schema = Union[Type[BaseModel], Dict[str, Any]]
+Schema = Union[Type["BaseModel"], Dict[str, Any]]
 
 
 def build_messages(system_prompt: Optional[str], user_prompt: Union[str, List[Dict[str, str]]]) -> List[Dict[str, str]]:
@@ -36,7 +37,10 @@ def build_messages(system_prompt: Optional[str], user_prompt: Union[str, List[Di
 
 
 def is_pydantic_schema(schema: Any) -> bool:
-    return isinstance(schema, type) and issubclass(schema, BaseModel)
+    if not isinstance(schema, type):
+        return False
+    from pydantic import BaseModel   # here, so tools that never pass a model don't load pydantic
+    return issubclass(schema, BaseModel)
 
 
 def schema_to_json(schema: Schema) -> Dict[str, Any]:

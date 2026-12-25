@@ -14,11 +14,11 @@ import re
 import sys
 from typing import Optional
 
-
-from googleapiclient.errors import HttpError
-
+from shared.lazy import lazy
 from youtube_api.upload_video import get_authenticated_service
 from youtube_api.utils import extract_video_id
+
+google_errors = lazy("googleapiclient.errors")
 
 PLAYLIST_ID_RE = re.compile(r"(?:PL|UU|LL|FL|OL)[a-zA-Z0-9_-]{10,}")
 
@@ -142,7 +142,7 @@ def main():
 
     try:
         add_to_playlist(youtube, video_id, args.playlist, args.privacy)
-    except (ValueError, HttpError) as e:
+    except (ValueError, google_errors.HttpError) as e:
         print(f"❌ {e}", file=sys.stderr)
         sys.exit(1)
 

@@ -11,7 +11,11 @@ read, so `phantom publish yt` after `phantom qc` doesn't measure the same file t
 
 from __future__ import annotations
 
+import functools
 import json
+import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
 
@@ -41,6 +45,17 @@ def _fp(path: Path) -> list | None:
         return [str(path), st.st_size, st.st_mtime_ns]
     except OSError:
         return None
+
+
+# Independent checks run side by side: most of their time is ffmpeg/ffprobe children and numpy, which release the
+# GIL. One core is left free (full-core jobs starve the desktop, see broll_kit/heavy.sh).
+WORKERS = max(1, min(3, len(os.sched_getaffinity(0))))
+
+
+def _parallel(jobs: list) -> list[Result]:
+    """Run functions that each return a list of Results; their results in the order the jobs are listed."""
+    with ThreadPoolExecutor(WORKERS) as pool:
+        return [r for results in pool.map(lambda job: job(), jobs) for r in results]
 
 
 class Cache:
@@ -104,21 +119,28 @@ def final_checks(project: Path, video: Path | None = None, full: bool = False, c
     out += cache.run("final.readable", [video], lambda: C.readable("final.readable", video))
     if out[-1].failed:
         return out
-    out += cache.run("final.stream_integrity", [video], lambda: C.stream_integrity("final.stream_integrity", video))
+    run = functools.partial
+    jobs = [run(cache.run, "final.stream_integrity", [video], lambda: C.stream_integrity("final.stream_integrity", video))]
     if full:
-        out += cache.run("final.decode", [video], lambda: C.full_decode("final.decode", video))
-    out += cache.run("final.av_duration", [video], lambda: C.av_duration("final.av_duration", video))
-    out += cache.run("final.keyframes", [video], lambda: C.keyframes("final.keyframes", video))
-    out += cache.run("final.fps", [video, raw], lambda: C.frame_rate("final.fps", video, FPS, raw if raw.is_file() else None))
-    out += cache.run("final.true_peak", [video], lambda: C.true_peak("final.true_peak", video))
+        jobs.append(run(cache.run, "final.decode", [video], lambda: C.full_decode("final.decode", video)))
+    jobs += [
+        run(cache.run, "final.av_duration", [video], lambda: C.av_duration("final.av_duration", video)),
+        run(cache.run, "final.keyframes", [video], lambda: C.keyframes("final.keyframes", video)),
+        run(cache.run, "final.fps", [video, raw],
+            lambda: C.frame_rate("final.fps", video, FPS, raw if raw.is_file() else None)),
+        run(cache.run, "final.true_peak", [video], lambda: C.true_peak("final.true_peak", video)),
+    ]
     if processed.is_file():
-        out += cache.run("final.voice", [video, processed], lambda: C.voice_level("final.voice", video, processed))
-        out += cache.run("final.length", [video, processed], lambda: _length_vs(video, processed))
+        jobs += [
+            run(cache.run, "final.voice", [video, processed], lambda: C.voice_level("final.voice", video, processed)),
+            run(cache.run, "final.length", [video, processed], lambda: _length_vs(video, processed)),
+        ]
     if face.is_file() and face.resolve() != video.resolve():
         # final.mp4 is the B-roll film: it must run exactly as long as the face cut it was built on (C3).
-        out += cache.run("final.film_length", [video, face], lambda: _film_length(video, face))
-    out += cache.run("final.encode_stamp", [video], lambda: C.encode_stamp("final.encode_stamp", video,
-                                                                               _relight_requested(project)))
+        jobs.append(run(cache.run, "final.film_length", [video, face], lambda: _film_length(video, face)))
+    jobs.append(run(cache.run, "final.encode_stamp", [video],
+                    lambda: C.encode_stamp("final.encode_stamp", video, _relight_requested(project))))
+    out += _parallel(jobs)
     qc_txt = project / "broll" / "research" / "qc.txt"
     if qc_txt.is_file() and face.is_file():
         out.append(_broll_qc(qc_txt, video))
@@ -163,10 +185,12 @@ def audio_checks(project: Path, cache: Cache | None = None) -> list[Result]:
     raw, processed = project / "raw-audio.wav", project / "processed-audio.wav"
     if not (raw.is_file() and processed.is_file()):
         return [Result("audio", SKIP, "no raw-audio.wav / processed-audio.wav")]
-    out = cache.run("audio.alignment", [raw, processed],
-                    lambda: C.processed_matches_raw("audio.alignment", raw, processed))
-    out += cache.run("audio.dropouts", [raw, processed], lambda: C.audio_dropouts("audio.dropouts", raw, processed))
-    return out
+    return _parallel([
+        functools.partial(cache.run, "audio.alignment", [raw, processed],
+                          lambda: C.processed_matches_raw("audio.alignment", raw, processed)),
+        functools.partial(cache.run, "audio.dropouts", [raw, processed],
+                          lambda: C.audio_dropouts("audio.dropouts", raw, processed)),
+    ])
 
 
 def transcript_checks(project: Path, cache: Cache | None = None) -> list[Result]:
@@ -190,13 +214,21 @@ def short_dirs(project: Path, only: set[str] | None = None) -> list[Path]:
 
 
 _LEVELS: dict[str, C.SpeechLevels] = {}
+_LEVELS_LOCK = threading.Lock()
 
 
 def _levels(source: Path) -> C.SpeechLevels:
     key = repr(_fp(source))
-    if key not in _LEVELS:
-        _LEVELS[key] = C.SpeechLevels(source)
-    return _LEVELS[key]
+    with _LEVELS_LOCK:   # Shorts of one project share a source: measured once, the others wait for it
+        if key not in _LEVELS:
+            _LEVELS[key] = C.SpeechLevels(source)
+        return _LEVELS[key]
+
+
+def _decoded_once(video: Path):
+    """A function returning the Short's media.ShortFrames, decoded on its first call only."""
+    from qc import media
+    return functools.lru_cache(maxsize=1)(lambda: media.short_frames(video))
 
 
 def short_checks(clip_dir: Path, project: Path, cache: Cache | None = None) -> list[Result]:
@@ -226,9 +258,10 @@ def short_checks(clip_dir: Path, project: Path, cache: Cache | None = None) -> l
         out += cache.run(f"{p}.frames", [video, meta_path], lambda: C.frame_count(f"{p}.frames", video, expected))
     out += cache.run(f"{p}.true_peak", [video], lambda: C.true_peak(f"{p}.true_peak", video))
     pieces = shorts_qc.layout_times(meta) if meta.get("layout") else []
+    frames = _decoded_once(video)
     if pieces:
-        out += cache.run(f"{p}.flashes", [video, meta_path], lambda: _flashes(p, video, pieces))
-    out += cache.run(f"{p}.black", [video], lambda: C.black_frames(f"{p}.black", video))
+        out += cache.run(f"{p}.flashes", [video, meta_path], lambda: _flashes(p, video, pieces, frames))
+    out += cache.run(f"{p}.black", [video], lambda: C.black_frames(f"{p}.black", video, load=frames))
     source = project / "final-face.mp4"
     source = source if source.is_file() else project / "final.mp4"
     if segments and source.is_file():
@@ -248,7 +281,8 @@ def short_checks(clip_dir: Path, project: Path, cache: Cache | None = None) -> l
     if pieces:
         from shorts.captions import FONTS_DIR
         out += cache.run(f"{p}.face", [video, ass, meta_path],
-                         lambda: C.face_and_captions(p, video, ass if ass.is_file() else None, pieces, FONTS_DIR))
+                         lambda: C.face_and_captions(p, video, ass if ass.is_file() else None, pieces, FONTS_DIR,
+                                                     load=frames))
     words = clip_dir / "broll" / "research" / "words.txt"
     if words.is_file() and meta.get("transcript"):
         out.append(_broll_words(p, words, meta["transcript"]))
@@ -270,9 +304,12 @@ def _stale(p: str, video: Path, meta: dict, epoch: int) -> Result:
     return Result(f"{p}.stale", PASS, f"epoch {render['epoch']}, rendered {render.get('at')}", ("B12",))
 
 
-def _flashes(p: str, video: Path, pieces) -> Result:
+def _flashes(p: str, video: Path, pieces, frames) -> Result:
     from shorts import qc as shorts_qc
-    flashes = shorts_qc.find_flashes(video, pieces)
+    try:
+        flashes = shorts_qc.find_flashes(video, pieces, frames().flash)
+    except C.MediaError as e:
+        return Result(f"{p}.flashes", FAIL, str(e), ("B5", "B6"))
     if flashes:
         return Result(f"{p}.flashes", FAIL, f"face flash at {shorts_qc.describe(flashes)}", ("B5", "B6"))
     return Result(f"{p}.flashes", PASS, "no face shot under 5 frames", ("B5", "B6"))
@@ -306,8 +343,10 @@ def run_project(project: Path, parts: set[str], full: bool = False, only: set[st
         if "transcript" in parts:
             out["transcript"] = transcript_checks(project, cache)
         if "shorts" in parts:
-            for d in short_dirs(project, only):
-                out[f"short {d.name.split('-', 1)[0]}"] = short_checks(d, project, cache)
+            dirs = short_dirs(project, only)
+            with ThreadPoolExecutor(WORKERS) as pool:
+                for d, results in zip(dirs, pool.map(lambda d: short_checks(d, project, cache), dirs)):
+                    out[f"short {d.name.split('-', 1)[0]}"] = results
     finally:
         cache.save()
     return out
