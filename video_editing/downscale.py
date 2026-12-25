@@ -24,12 +24,7 @@ def _audio_codec(path: Path) -> str:
     return result.stdout.strip()
 
 
-def downscale_video(
-    input_path: Path,
-    output_path: Path,
-    crf: str = "20",
-    preset: str = "veryfast"
-):
+def downscale_video(input_path: Path, output_path: Path, crf: str = "20", preset: str = "veryfast"):
     if not input_path.is_file():
         print(f"Error: Input video file not found at '{input_path}'", file=sys.stderr)
         sys.exit(1)
@@ -101,24 +96,18 @@ def main():
     parser = argparse.ArgumentParser(
         description="Downscale a 16:9 video larger than 1080p to 1920x1080 using FFmpeg. Smaller videos are left alone and non-16:9 videos are refused."
     )
-    parser.add_argument(
-        "video_path",
-        help="Path to the input video file."
-    )
+    parser.add_argument("video_path", help="Path to the input video file.")
     parser.add_argument(
         "--output", "-o",
-        default=None,
         help="Path to save the downscaled output video (default: <input_basename>-1080.<ext> in the input file's directory)."
     )
     parser.add_argument(
-        "--crf",
-        default="20",
-        help="Constant Rate Factor (CRF) for video quality (lower = higher quality, default: 20)."
+        "--crf", default="20",
+        help="Constant Rate Factor (CRF) for video quality (lower = higher quality, default: 20).",
     )
     parser.add_argument(
-        "--preset",
-        default="veryfast",
-        help="FFmpeg H.264 encoding preset (e.g. slower, slow, medium, fast, veryfast, default: veryfast)."
+        "--preset", default="veryfast",
+        help="FFmpeg H.264 encoding preset (e.g. slower, slow, medium, fast, veryfast, default: veryfast).",
     )
 
     args = parser.parse_args()
@@ -126,12 +115,7 @@ def main():
     input_path = Path(args.video_path).resolve()
     output_path = resolve_output_path(input_path, args.output, "-1080")
 
-    downscale_video(
-        input_path,
-        output_path,
-        crf=args.crf,
-        preset=args.preset
-    )
+    downscale_video(input_path, output_path, crf=args.crf, preset=args.preset)
 
 if __name__ == "__main__":
     main()

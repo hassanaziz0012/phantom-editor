@@ -228,13 +228,7 @@ def run_ffmpeg_with_progress(
     
     process = None
     try:
-        process = subprocess.Popen(
-            progress_cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            bufsize=1
-        )
+        process = subprocess.Popen(progress_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
 
         def _drain_stderr() -> None:
             try:
@@ -253,9 +247,7 @@ def run_ffmpeg_with_progress(
                 # The pipe closed under us (ffmpeg killed or cancelled); the exit code says why.
                 pass
 
-        stderr_thread = threading.Thread(
-            target=_drain_stderr, name="ffmpeg-stderr", daemon=True
-        )
+        stderr_thread = threading.Thread(target=_drain_stderr, name="ffmpeg-stderr", daemon=True)
         stderr_thread.start()
         
         # Progress bar constants

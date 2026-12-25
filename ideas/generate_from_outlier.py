@@ -150,51 +150,22 @@ def main():
     parser = argparse.ArgumentParser(
         description="Generate content ideas from an outlier YouTube video using BrowserLLM and Claude."
     )
+    parser.add_argument("video", help="YouTube video URL or 11-character video ID.")
     parser.add_argument(
-        "video",
-        help="YouTube video URL or 11-character video ID.",
-    )
-    parser.add_argument(
-        "--no-export", "--no-sheet",
-        action="store_true",
-        dest="no_export",
+        "--no-export", "--no-sheet", action="store_true", dest="no_export",
         help="Skip saving generated ideas to Google Sheets.",
     )
+    parser.add_argument("--model", "-m", help="OpenRouter model for summarization if summarization is performed.")
     parser.add_argument(
-        "--model", "-m",
-        type=str,
-        default=None,
-        help="OpenRouter model for summarization if summarization is performed.",
-    )
-    parser.add_argument(
-        "--browserllm-profile", "--profile",
-        type=str,
-        default=None,
-        dest="profile",
+        "--browserllm-profile", "--profile", dest="profile",
         help="Browser profile name for browserllm (e.g. cdp, p9222, p9223).",
     )
     parser.add_argument(
-        "--fresh",
-        action="store_true",
-        help="Ignore the cached transcript and summary of this video and redo them.",
+        "--fresh", action="store_true", help="Ignore the cached transcript and summary of this video and redo them.",
     )
-    parser.add_argument(
-        "--sheet-id",
-        type=str,
-        default=None,
-        help="Google Sheets ID (defaults to CONTENT_CALENDAR_SHEET_ID in .env).",
-    )
-    parser.add_argument(
-        "--json",
-        action="store_true",
-        help="Output raw JSON instead of formatted terminal output.",
-    )
-    parser.add_argument(
-        "--output", "-O",
-        type=str,
-        default=None,
-        help="Path to file where results should be saved (JSON format).",
-    )
+    parser.add_argument("--sheet-id", help="Google Sheets ID (defaults to CONTENT_CALENDAR_SHEET_ID in .env).")
+    parser.add_argument("--json", action="store_true", help="Output raw JSON instead of formatted terminal output.")
+    parser.add_argument("--output", "-O", help="Path to file where results should be saved (JSON format).")
 
     args = parser.parse_args()
     configure_logging(logging.WARNING)
@@ -259,11 +230,7 @@ def main():
         print(f"{Colors.CYAN}Querying Claude via BrowserLLM (headful mode)...{Colors.RESET}")
 
     try:
-        claude_raw_response = ask_browserllm(
-            prompt_text,
-            profile=args.profile,
-            output_json=True,
-        )
+        claude_raw_response = ask_browserllm(prompt_text, profile=args.profile, output_json=True)
     except Exception as e:
         fail(f"BrowserLLM query failed: {e}", args.json)
 

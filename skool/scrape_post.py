@@ -201,9 +201,7 @@ async def scrape_skool_post(
         post_meta = await get_post_meta(page)
         if not quiet:
             print(f"[*] Fetching comments up to {max_comments}...")
-        comments_data = await fetch_comments(
-            page.context, post_meta["id"], post_meta["groupId"], max_comments, sort
-        )
+        comments_data = await fetch_comments(page.context, post_meta["id"], post_meta["groupId"], max_comments, sort)
 
         post_obj = ScrapedSkoolPost(
             url=url,
@@ -270,15 +268,11 @@ def parse_args():
     )
     parser.add_argument("url", help="Skool post URL to scrape.")
     parser.add_argument(
-        "--max-comments",
-        type=int,
-        default=100,
+        "--max-comments", type=int, default=100,
         help="Maximum total comments to scrape including replies (default: 100).",
     )
     parser.add_argument(
-        "--sort",
-        choices=["oldest", "top"],
-        default="oldest",
+        "--sort", choices=["oldest", "top"], default="oldest",
         help="Comment order: thread order (oldest) or most-liked first (top). Default: oldest.",
     )
     add_browser_options(parser)

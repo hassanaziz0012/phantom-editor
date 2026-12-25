@@ -75,12 +75,7 @@ def filter_comments(comments: List[Dict[str, Any]], min_length: int = 5) -> List
 
 # ── Build Prompt ──────────────────────────────────────────────────────────────
 
-def build_prompt(
-    title: str,
-    description: str,
-    comments: List[str],
-    recent_videos: Optional[List[str]] = None,
-) -> str:
+def build_prompt(title: str, description: str, comments: List[str], recent_videos: Optional[List[str]] = None) -> str:
     """
     Fills agentic/prompts/generate_ideas_from_comments.md: {title}, {description}, {recent_videos}
     and {comments}. Comments and recent videos are numbered lists; the comments and description
@@ -135,78 +130,35 @@ def main():
     parser = argparse.ArgumentParser(
         description="Generate content ideas from YouTube comments using BrowserLLM and Claude."
     )
+    parser.add_argument("video", help="YouTube video URL or 11-character video ID.")
+    parser.add_argument("--limit", "-l", type=int, default=100, help="Number of comments to scrape (default: 100).")
     parser.add_argument(
-        "video",
-        help="YouTube video URL or 11-character video ID.",
-    )
-    parser.add_argument(
-        "--limit",
-        "-l",
-        type=int,
-        default=100,
-        help="Number of comments to scrape (default: 100).",
-    )
-    parser.add_argument(
-        "--order",
-        "-o",
-        choices=["relevance", "time"],
-        default="relevance",
+        "--order", "-o", choices=["relevance", "time"], default="relevance",
         help="Comment sort order: 'relevance' (top comments) or 'time' (newest). Default: relevance.",
     )
     parser.add_argument(
-        "--min-length",
-        type=int,
-        default=5,
+        "--min-length", type=int, default=5,
         help="Minimum character length for comments to be sent to the LLM (default: 5).",
     )
     parser.add_argument(
-        "--no-export", "--no-sheet",
-        action="store_true",
-        dest="no_export",
+        "--no-export", "--no-sheet", action="store_true", dest="no_export",
         help="Skip saving generated ideas to Google Sheets (exported by default).",
     )
     parser.add_argument(
-        "--export",
-        action="store_false",
-        dest="no_export",
+        "--export", action="store_false", dest="no_export",
         help="Export generated ideas to Google Sheets (default: enabled).",
     )
     parser.add_argument(
-        "--sheet-id",
-        type=str,
-        default=None,
-        help="Google Sheets spreadsheet ID (defaults to CONTENT_CALENDAR_SHEET_ID from .env).",
+        "--sheet-id", help="Google Sheets spreadsheet ID (defaults to CONTENT_CALENDAR_SHEET_ID from .env).",
     )
+    parser.add_argument("--headless", action="store_true", help="Run browserllm browser in headless mode.")
     parser.add_argument(
-        "--headless",
-        action="store_true",
-        help="Run browserllm browser in headless mode.",
-    )
-    parser.add_argument(
-        "--browserllm-profile", "--profile",
-        type=str,
-        default=None,
-        dest="profile",
+        "--browserllm-profile", "--profile", dest="profile",
         help="Browser profile name for browserllm (e.g., cdp, p9222, p9223).",
     )
-    parser.add_argument(
-        "--api-key",
-        type=str,
-        default=None,
-        help="YouTube Data API key (defaults to YOUTUBE_API_KEY from .env).",
-    )
-    parser.add_argument(
-        "--json",
-        action="store_true",
-        help="Output raw JSON instead of formatted terminal output.",
-    )
-    parser.add_argument(
-        "--output",
-        "-O",
-        type=str,
-        default=None,
-        help="Path to file where results should be saved (JSON format).",
-    )
+    parser.add_argument("--api-key", help="YouTube Data API key (defaults to YOUTUBE_API_KEY from .env).")
+    parser.add_argument("--json", action="store_true", help="Output raw JSON instead of formatted terminal output.")
+    parser.add_argument("--output", "-O", help="Path to file where results should be saved (JSON format).")
 
     args = parser.parse_args()
     configure_logging(logging.WARNING)

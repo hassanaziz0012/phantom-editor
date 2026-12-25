@@ -56,15 +56,8 @@ def main():
     parser = argparse.ArgumentParser(
         description="Create a brand new folder in the 'YT Projects' directory for a new video project."
     )
-    parser.add_argument(
-        "name",
-        help="Name of the new video project."
-    )
-    parser.add_argument(
-        "--dir", "-d",
-        default=None,
-        help=f"Base directory for YT Projects (default: {DEFAULT_YT_PROJECTS_DIR})."
-    )
+    parser.add_argument("name", help="Name of the new video project.")
+    parser.add_argument("--dir", "-d", help=f"Base directory for YT Projects (default: {DEFAULT_YT_PROJECTS_DIR}).")
     args = parser.parse_args()
 
     base_dir = Path(args.dir) if args.dir else DEFAULT_YT_PROJECTS_DIR

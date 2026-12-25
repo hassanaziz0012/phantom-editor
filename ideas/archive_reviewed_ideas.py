@@ -132,12 +132,7 @@ def main():
         description=f"Move reviewed ideas (rows with a Decision) from '{IDEAS_SHEET_NAME}' to '{ARCHIVE_SHEET_NAME}'."
     )
     parser.add_argument("--dry-run", action="store_true", help="Only report what would be moved.")
-    parser.add_argument(
-        "--sheet-id",
-        type=str,
-        default=None,
-        help="Google Sheets ID (defaults to CONTENT_CALENDAR_SHEET_ID in .env).",
-    )
+    parser.add_argument("--sheet-id", help="Google Sheets ID (defaults to CONTENT_CALENDAR_SHEET_ID in .env).")
     args = parser.parse_args()
 
     res = archive_reviewed_ideas(spreadsheet_id=args.sheet_id, dry_run=args.dry_run)

@@ -139,15 +139,9 @@ def parse_arguments():
     parser = argparse.ArgumentParser(
         description="Scrape Reddit post engagement metrics and top comments using Playwright with Chrome CDP."
     )
+    parser.add_argument("url", help="Reddit post URL to scrape.")
     parser.add_argument(
-        "url",
-        help="Reddit post URL to scrape.",
-    )
-    parser.add_argument(
-        "--max-comments",
-        type=int,
-        default=10,
-        help="Maximum number of top comments to extract (default: 10).",
+        "--max-comments", type=int, default=10, help="Maximum number of top comments to extract (default: 10).",
     )
     add_browser_options(parser)
     return parser.parse_args()

@@ -24,15 +24,12 @@ def parse_args() -> argparse.Namespace:
         description="Count YouTube channel video uploads for today, last 7 days, last 14 days, and last 30 days."
     )
     parser.add_argument(
-        "channel",
-        nargs="?",
-        default=None,
-        help="YouTube channel ID, URL, or handle (@channel). Falls back to YOUTUBE_CHANNEL_ID in .env."
+        "channel", nargs="?",
+        help="YouTube channel ID, URL, or handle (@channel). Falls back to YOUTUBE_CHANNEL_ID in .env.",
     )
     parser.add_argument(
-        "--fresh",
-        action="store_true",
-        help="Force a fresh fetch from the YouTube API, bypassing and updating the local JSON cache."
+        "--fresh", action="store_true",
+        help="Force a fresh fetch from the YouTube API, bypassing and updating the local JSON cache.",
     )
     return parser.parse_args()
 

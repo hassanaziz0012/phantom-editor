@@ -37,10 +37,7 @@ DEFAULT_MODEL = "nvidia/nemotron-3-super-120b-a12b:free"
 class VideoSummaryResponse(BaseModel):
     """Structured response schema for YouTube video summary and takeaways."""
 
-    summary: str = Field(
-        ...,
-        description="A concise summary highlighting the overall overview of the YouTube video.",
-    )
+    summary: str = Field(..., description="A concise summary highlighting the overall overview of the YouTube video.")
     takeaways: List[str] = Field(
         ...,
         description="A list of key takeaways, main lessons, or actionable insights from the YouTube video.",
@@ -124,11 +121,7 @@ def run_transcription(audio_path: Path, output_srt_path: Path) -> Path:
     return output_srt_path
 
 
-def summarize_transcript(
-    transcript: str,
-    video_title: str = "",
-    model: str = DEFAULT_MODEL,
-) -> VideoSummaryResponse:
+def summarize_transcript(transcript: str, video_title: str = "", model: str = DEFAULT_MODEL) -> VideoSummaryResponse:
     """
     Sends the video transcript to OpenRouter and receives structured summary & takeaways.
     """
@@ -252,30 +245,18 @@ def main():
         help="YouTube video URL or 11-character Video ID (e.g. https://www.youtube.com/watch?v=... or dQw4w9WgXcQ).",
     )
     parser.add_argument(
-        "--model", "-m",
-        default=DEFAULT_MODEL,
-        help=f"OpenRouter model to use (default: {DEFAULT_MODEL})",
+        "--model", "-m", default=DEFAULT_MODEL, help=f"OpenRouter model to use (default: {DEFAULT_MODEL})",
     )
+    parser.add_argument("--json", action="store_true", help="Output raw JSON instead of human-readable formatting.")
     parser.add_argument(
-        "--json",
-        action="store_true",
-        help="Output raw JSON instead of human-readable formatting.",
-    )
-    parser.add_argument(
-        "--fresh",
-        action="store_true",
-        help="Ignore the cached transcript and summary and redo everything.",
+        "--fresh", action="store_true", help="Ignore the cached transcript and summary and redo everything.",
     )
 
     args = parser.parse_args()
     configure_logging()
 
     try:
-        summary_obj, v_id = summarize_video(
-            video_input=args.video,
-            model=args.model,
-            fresh=args.fresh,
-        )
+        summary_obj, v_id = summarize_video(video_input=args.video, model=args.model, fresh=args.fresh)
 
         if args.json:
             print(json.dumps(summary_obj.model_dump(), indent=2))

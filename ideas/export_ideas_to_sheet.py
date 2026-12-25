@@ -273,49 +273,18 @@ def export_ideas_to_sheet(
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="Export content ideas to the Google Sheets Content Calendar."
-    )
+    parser = argparse.ArgumentParser(description="Export content ideas to the Google Sheets Content Calendar.")
     parser.add_argument(
-        "--file", "-f",
-        type=str,
-        help="Path to JSON file containing ideas array (each with idea, source, confidence_score).",
+        "--file", "-f", help="Path to JSON file containing ideas array (each with idea, source, confidence_score).",
     )
+    parser.add_argument("--idea", help="Idea text (for quick single idea append).")
+    parser.add_argument("--source", default="", help="Source comment and URL.")
+    parser.add_argument("--source-type", default="YT Comments", help="Source type (default: 'YT Comments').")
+    parser.add_argument("--confidence-score", default="", help="Confidence score (e.g. 0-10).")
     parser.add_argument(
-        "--idea",
-        type=str,
-        help="Idea text (for quick single idea append).",
+        "--best-formats", default="", help=f"Comma-separated best formats, from: {', '.join(BEST_FORMAT_OPTIONS)}.",
     )
-    parser.add_argument(
-        "--source",
-        type=str,
-        default="",
-        help="Source comment and URL.",
-    )
-    parser.add_argument(
-        "--source-type",
-        type=str,
-        default="YT Comments",
-        help="Source type (default: 'YT Comments').",
-    )
-    parser.add_argument(
-        "--confidence-score",
-        type=str,
-        default="",
-        help="Confidence score (e.g. 0-10).",
-    )
-    parser.add_argument(
-        "--best-formats",
-        type=str,
-        default="",
-        help=f"Comma-separated best formats, from: {', '.join(BEST_FORMAT_OPTIONS)}.",
-    )
-    parser.add_argument(
-        "--sheet-id",
-        type=str,
-        default=None,
-        help="Google Sheets ID (defaults to CONTENT_CALENDAR_SHEET_ID in .env).",
-    )
+    parser.add_argument("--sheet-id", help="Google Sheets ID (defaults to CONTENT_CALENDAR_SHEET_ID in .env).")
 
     args = parser.parse_args()
 

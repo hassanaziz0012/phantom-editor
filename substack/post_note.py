@@ -404,12 +404,7 @@ Examples:
 
     try:
         asyncio.run(
-            post_substack_note(
-                text=content,
-                image_paths=args.images,
-                video_path=args.video,
-                headless=args.headless,
-            )
+            post_substack_note(text=content, image_paths=args.images, video_path=args.video, headless=args.headless)
         )
     except KeyboardInterrupt:
         print("\nOperation cancelled by user.", file=sys.stderr)

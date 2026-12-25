@@ -1045,16 +1045,16 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
 
 def main() -> None:
     p = argparse.ArgumentParser(description="Cut vertical Shorts from a finished project.")
-    p.add_argument("project", nargs="?", default=None,
+    p.add_argument("project", nargs="?",
                    help="Project folder or name (default: current directory; with --selected: every project in the sheet)")
-    p.add_argument("--count", type=int, default=None,
+    p.add_argument("--count", type=int,
                    help="Rough number of candidates to look for (default: as many as the video supports)")
     p.add_argument("--replan", action="store_true", help="Ask the LLM again instead of reusing shorts/plan.json")
     p.add_argument("--only", help="Render only these clips, by rank or ID, e.g. 1,b45_48h46. "
                                   "Default: every clip ranked 'keep'")
     p.add_argument("--selected", action="store_true",
                    help="Render the clips marked Selected in the 'Short Videos' sheet tab that aren't rendered yet")
-    p.add_argument("--face-x", type=float, default=None,
+    p.add_argument("--face-x", type=float,
                    help="Force the horizontal centre of your face, 0-1 (default: detected per layout piece)")
     p.add_argument("--no-short-broll", action="store_true",
                    help="Ignore the per-Short B-roll (<clip>/broll) and use the long-form B-roll")

@@ -281,10 +281,7 @@ def _camel_key(field_name: str) -> str:
 
 def parse_metadata_dict(data: dict[str, Any], file_path: Optional[Path] = None) -> VideoMetadata:
     """Parse a dictionary (from JSON) into a structured VideoMetadata instance."""
-    metadata = VideoMetadata(
-        file_path=file_path,
-        raw_data={k: v for k, v in data.items() if k not in KEY_TO_FIELD},
-    )
+    metadata = VideoMetadata(file_path=file_path, raw_data={k: v for k, v in data.items() if k not in KEY_TO_FIELD})
     for key, (field_name, _) in FIELDS.items():
         value = data[key] if key in data else data.get(field_name)
         # Missing or empty values keep the dataclass default
@@ -328,20 +325,12 @@ load_metadata = read_metadata
 # ---------------------------------------------------------------------------
 
 def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Inspect and parse metadata.json for a YouTube video project."
-    )
+    parser = argparse.ArgumentParser(description="Inspect and parse metadata.json for a YouTube video project.")
     parser.add_argument(
-        "target",
-        nargs="?",
-        default=".",
+        "target", nargs="?", default=".",
         help="Path to metadata.json, video file (.mp4), or project folder (default: current dir).",
     )
-    parser.add_argument(
-        "--json",
-        action="store_true",
-        help="Output raw JSON instead of human-readable summary.",
-    )
+    parser.add_argument("--json", action="store_true", help="Output raw JSON instead of human-readable summary.")
     args = parser.parse_args()
 
     try:

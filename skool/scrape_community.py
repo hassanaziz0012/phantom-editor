@@ -307,22 +307,10 @@ def parse_args():
         description="Scrape post titles and URLs from a Skool community page using Playwright via CDP."
     )
     parser.add_argument(
-        "url",
-        help="Skool community URL or slug (e.g. 'https://www.skool.com/maker-zero' or 'maker-zero').",
+        "url", help="Skool community URL or slug (e.g. 'https://www.skool.com/maker-zero' or 'maker-zero').",
     )
-    parser.add_argument(
-        "--limit",
-        type=int,
-        default=25,
-        help="Maximum total posts to scrape (default: 25).",
-    )
-    parser.add_argument(
-        "--output",
-        "-o",
-        type=str,
-        default=None,
-        help="Optional path to save scraped posts as a JSON file.",
-    )
+    parser.add_argument("--limit", type=int, default=25, help="Maximum total posts to scrape (default: 25).")
+    parser.add_argument("--output", "-o", help="Optional path to save scraped posts as a JSON file.")
     add_browser_options(parser)
     return parser.parse_args()
 

@@ -87,12 +87,7 @@ def create_playlist(youtube, title: str, privacy: str = "public") -> dict:
 
 
 def is_in_playlist(youtube, playlist_id: str, video_id: str) -> bool:
-    response = youtube.playlistItems().list(
-        part="id",
-        playlistId=playlist_id,
-        videoId=video_id,
-        maxResults=1,
-    ).execute()
+    response = youtube.playlistItems().list(part="id", playlistId=playlist_id, videoId=video_id, maxResults=1).execute()
     return bool(response.get("items"))
 
 
@@ -131,9 +126,7 @@ def main():
     parser.add_argument("video", help="Video ID or URL.")
     parser.add_argument("playlist", help="Playlist ID, playlist URL, or playlist title (a new title creates the playlist).")
     parser.add_argument(
-        "--privacy",
-        choices=["public", "unlisted", "private"],
-        default="public",
+        "--privacy", choices=["public", "unlisted", "private"], default="public",
         help="Privacy of the playlist if it has to be created (default: public).",
     )
     args = parser.parse_args()

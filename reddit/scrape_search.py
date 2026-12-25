@@ -304,28 +304,17 @@ def parse_arguments():
         description="Scrape Reddit post search results using Playwright connected to Chrome via CDP."
     )
     parser.add_argument(
-        "query",
-        nargs="+",
-        help="Search query (e.g. 'automate video editing'). Multiple words are joined with spaces.",
+        "query", nargs="+", help="Search query (e.g. 'automate video editing'). Multiple words are joined with spaces.",
     )
     parser.add_argument(
-        "--sort",
-        choices=SORT_OPTIONS,
-        default="relevance",
-        help="Result ordering (default: relevance).",
+        "--sort", choices=SORT_OPTIONS, default="relevance", help="Result ordering (default: relevance).",
     )
     parser.add_argument(
-        "--time",
-        dest="time_filter",
-        choices=TIME_OPTIONS,
-        default="all",
+        "--time", dest="time_filter", choices=TIME_OPTIONS, default="all",
         help="Time window for results (default: all).",
     )
     parser.add_argument(
-        "--limit",
-        type=int,
-        default=20,
-        help="Target number of posts to scrape from the results (default: 20).",
+        "--limit", type=int, default=20, help="Target number of posts to scrape from the results (default: 20).",
     )
     add_browser_options(parser)
     return parser.parse_args()
@@ -353,8 +342,7 @@ async def main():
         else:
             print_scraped_search_data(scraped_data)
 
-    await run_cli(work, json_mode=args.json, action="scrape search results",
-                  error_fields={"query": query, "posts": []})
+    await run_cli(work, json_mode=args.json, action="scrape search results", error_fields={"query": query, "posts": []})
 
 
 if __name__ == "__main__":

@@ -135,10 +135,7 @@ def _scrape(channel_id: str, requests: dict[str, Callable[[dict], dict]]) -> tup
 
 def _column_values(column: dict) -> list:
     """A metric column's values with undefined cells as None."""
-    values = next(
-        (v["values"] for key in ("counts", "percentages", "milliseconds") if (v := column.get(key))),
-        [],
-    )
+    values = next((v["values"] for key in ("counts", "percentages", "milliseconds") if (v := column.get(key))), [])
     return blank_undefined(values, column)
 
 

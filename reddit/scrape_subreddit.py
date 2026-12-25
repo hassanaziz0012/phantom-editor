@@ -232,8 +232,7 @@ def parse_arguments():
         description="Scrape Reddit subreddit feeds using Playwright connected to Chrome via CDP."
     )
     parser.add_argument(
-        "subreddit",
-        help="Subreddit to scrape (e.g. 'webdev', 'r/webdev', or 'https://www.reddit.com/r/webdev').",
+        "subreddit", help="Subreddit to scrape (e.g. 'webdev', 'r/webdev', or 'https://www.reddit.com/r/webdev').",
     )
 
     # Feed sorting flag group (mutually exclusive)
@@ -242,10 +241,7 @@ def parse_arguments():
         feed_group.add_argument(f"--{feed}", action="store_const", dest="feed", const=feed, help=help_text)
 
     parser.add_argument(
-        "--limit",
-        type=int,
-        default=20,
-        help="Target number of posts to scrape from the feed (default: 20).",
+        "--limit", type=int, default=20, help="Target number of posts to scrape from the feed (default: 20).",
     )
     add_browser_options(parser)
     return parser.parse_args()

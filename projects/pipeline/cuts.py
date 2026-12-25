@@ -56,9 +56,7 @@ def load_cuts(path: Path, video_duration: float) -> list[tuple[float, float]]:
     return merged
 
 
-def subtract_cuts(
-    intervals: list[tuple[float, float]], cuts: list[tuple[float, float]]
-) -> list[tuple[float, float]]:
+def subtract_cuts(intervals: list[tuple[float, float]], cuts: list[tuple[float, float]]) -> list[tuple[float, float]]:
     """Remove every cut range from the speech intervals, splitting intervals a cut lands inside."""
     result = []
     for start, end in intervals:

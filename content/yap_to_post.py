@@ -63,37 +63,17 @@ def generate_post(raw_yap: str, platform: str) -> Tuple[str, str]:
 def main():
     parser = argparse.ArgumentParser(description="Convert yapping into platform-specific social posts.")
     parser.add_argument(
-        "-p", "--platform",
-        choices=["linkedin", "substack"],
-        help="Target platform (linkedin or substack).",
+        "-p", "--platform", choices=["linkedin", "substack"], help="Target platform (linkedin or substack).",
     )
     parser.add_argument(
-        "platform_pos",
-        nargs="?",
-        choices=["linkedin", "substack"],
-        help="Target platform (positional alternative).",
+        "platform_pos", nargs="?", choices=["linkedin", "substack"], help="Target platform (positional alternative).",
     )
+    parser.add_argument("-f", "--file", type=Path, help="Optional path to a file containing the raw yapping text.")
+    parser.add_argument("-t", "--text", help="Optional raw yapping text string.")
     parser.add_argument(
-        "-f", "--file",
-        type=Path,
-        help="Optional path to a file containing the raw yapping text.",
+        "--no-sheet", action="store_true", help="Skip saving the generated post to Google Sheets Content Calendar.",
     )
-    parser.add_argument(
-        "-t", "--text",
-        type=str,
-        help="Optional raw yapping text string.",
-    )
-    parser.add_argument(
-        "--no-sheet",
-        action="store_true",
-        help="Skip saving the generated post to Google Sheets Content Calendar.",
-    )
-    parser.add_argument(
-        "--sheet-id",
-        type=str,
-        default=None,
-        help="Optional Google Sheets ID (defaults to CONTENT_CALENDAR_SHEET_ID in .env).",
-    )
+    parser.add_argument("--sheet-id", help="Optional Google Sheets ID (defaults to CONTENT_CALENDAR_SHEET_ID in .env).")
 
     args = parser.parse_args()
     platform = args.platform or args.platform_pos

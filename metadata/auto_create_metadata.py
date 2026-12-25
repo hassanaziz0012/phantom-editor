@@ -299,46 +299,28 @@ def main():
         description="Automatically create or update metadata.json for a YouTube video project."
     )
     parser.add_argument(
-        "target",
-        nargs="?",
-        default=None,
+        "target", nargs="?",
         help="Path to the video file, captions file, or project folder (default: current directory).",
     )
-    parser.add_argument("--title", "-t", default=None, help="Custom title for the video.")
-    parser.add_argument("--tags", default=None, help="Comma-separated tags for the video.")
+    parser.add_argument("--title", "-t", help="Custom title for the video.")
+    parser.add_argument("--tags", help="Comma-separated tags for the video.")
     # These default to None so a re-run keeps what metadata.json already says
+    parser.add_argument("--category-id", help="YouTube Category ID (default: keep existing, else 28 for Tech).")
     parser.add_argument(
-        "--category-id",
-        default=None,
-        help="YouTube Category ID (default: keep existing, else 28 for Tech).",
-    )
-    parser.add_argument(
-        "--privacy-status",
-        choices=["public", "private", "unlisted"],
-        default=None,
+        "--privacy-status", choices=["public", "private", "unlisted"],
         help="Privacy status (default: keep existing, else public).",
     )
     parser.add_argument(
-        "--made-for-kids",
-        action=argparse.BooleanOptionalAction,
-        default=None,
+        "--made-for-kids", action=argparse.BooleanOptionalAction, default=None,
         help="Whether the video is made for kids (default: keep existing, else no).",
     )
     parser.add_argument(
-        "--skip-ai",
-        action="store_true",
-        default=False,
+        "--skip-ai", action="store_true",
         help="Skip AI generation of description, tweet template, recommendations, timestamps, titles, and resources.",
     )
-    parser.add_argument(
-        "--skip-recommendations",
-        action="store_true",
-        default=False,
-        help="Skip generation of video recommendations.",
-    )
+    parser.add_argument("--skip-recommendations", action="store_true", help="Skip generation of video recommendations.")
     parser.add_argument(
         "--profile",
-        default=None,
         help="BrowserLLM browser profile to start with (default: p9222). On a usage limit it moves on to p9223, p9224, then p9225.",
     )
 

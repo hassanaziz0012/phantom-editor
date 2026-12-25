@@ -229,31 +229,23 @@ if __name__ == "__main__":
     parser.add_argument("video_path", help="Path to the input video file (or folder path if -R/--recursive is used).")
     parser.add_argument(
         "--output", "-o",
-        default=None,
         help="Path to save the trimmed output video (default: trimmed_output.mp4 in the input video's directory). Cannot be used with --recursive."
     )
     parser.add_argument(
-        "--recursive", "-R",
-        action="store_true",
-        help="Process a folder instead of a single video file, searching recursively for videos."
+        "--recursive", "-R", action="store_true",
+        help="Process a folder instead of a single video file, searching recursively for videos.",
     )
     parser.add_argument(
-        "--padding",
-        type=float,
-        default=0.15,
-        help="Padding in seconds to add to the start and end of each speech interval (default: 0.15)."
+        "--padding", type=float, default=0.15,
+        help="Padding in seconds to add to the start and end of each speech interval (default: 0.15).",
     )
     parser.add_argument(
-        "--min-silence",
-        type=float,
-        default=0.4,
-        help="Minimum silence duration in seconds to split segments (default: 0.4)."
+        "--min-silence", type=float, default=0.4,
+        help="Minimum silence duration in seconds to split segments (default: 0.4).",
     )
     parser.add_argument(
-        "--threshold",
-        type=float,
-        default=0.5,
-        help="Speech threshold. Probabilities above this value are considered speech (default: 0.5)."
+        "--threshold", type=float, default=0.5,
+        help="Speech threshold. Probabilities above this value are considered speech (default: 0.5).",
     )
 
     args = parser.parse_args()

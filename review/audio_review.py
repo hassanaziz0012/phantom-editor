@@ -139,16 +139,11 @@ def collect_hits(probs: np.ndarray, start_times: list, target_idx: dict, thresho
         for class_name, ci in target_idx.items():
             conf = float(row[ci])
             if conf > threshold:
-                hits.append({
-                    "time": round(t, 2),
-                    "class": class_name,
-                    "confidence": round(conf, 3),
-                })
+                hits.append({"time": round(t, 2), "class": class_name, "confidence": round(conf, 3)})
     return hits
 
 
-def merge_hits(hits: list, win_sec: float, gap_thresh: float = 1.0,
-               min_duration: float = 0.0):
+def merge_hits(hits: list, win_sec: float, gap_thresh: float = 1.0, min_duration: float = 0.0):
     """
     Merges overlapping/adjacent hits of the same class into single segments.
     """
@@ -189,11 +184,7 @@ def summarize_detected_classes(probs: np.ndarray, start_times: list, top_k: int 
             break
         best_win = int(np.argmax(probs[:, idx]))
         peak_time = start_times[best_win]
-        summary.append({
-            "class": labels[idx],
-            "max_confidence": round(conf, 3),
-            "peak_time": round(peak_time, 2),
-        })
+        summary.append({"class": labels[idx], "max_confidence": round(conf, 3), "peak_time": round(peak_time, 2)})
         if top_k and len(summary) >= top_k:
             break
     return summary
@@ -204,17 +195,17 @@ def main():
     torch.set_num_threads(cpu_cores)
 
     parser = argparse.ArgumentParser(description="Detect unwanted noise events in a video/audio file.")
-    parser.add_argument("input", nargs="?", default=None, help="Path to input video or audio file")
-    parser.add_argument("--list-classes", nargs="?", const="", default=None,
+    parser.add_argument("input", nargs="?", help="Path to input video or audio file")
+    parser.add_argument("--list-classes", nargs="?", const="",
                         help="List or search available PANNs/AudioSet labels (optional search filter)")
-    parser.add_argument("--json-out", default=None, help="Optional path to output JSON (default: None, prints to terminal only)")
+    parser.add_argument("--json-out", help="Optional path to output JSON (default: None, prints to terminal only)")
     parser.add_argument("--threshold", type=float, default=0.15, help="Confidence threshold (default: 0.15)")
     parser.add_argument("--win-sec", type=float, default=2.0, help="Window size in seconds (default: 2.0)")
     parser.add_argument("--hop-sec", type=float, default=1.0, help="Hop size in seconds (default: 1.0)")
     parser.add_argument("--batch-size", type=int, default=64, help="Inference batch size (default: 64)")
     parser.add_argument("--gap-thresh", type=float, default=1.0, help="Max gap (sec) to merge adjacent hits of the same class (default: 1.0)")
     parser.add_argument("--min-duration", type=float, default=0.15, help="Drop merged segments shorter than this, in seconds (default: 0.15)")
-    parser.add_argument("--classes", nargs="*", default=None,
+    parser.add_argument("--classes", nargs="*",
                          help="Override target class names (case-insensitive search or exact label name)")
     parser.add_argument("--all-classes", action="store_true",
                         help="Flag events for ALL 527 sound classes exceeding threshold (not just target list)")

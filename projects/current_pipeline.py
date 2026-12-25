@@ -631,9 +631,7 @@ def analyze_project(project_dir: Path) -> VideoProject:
     elif len(project.raw_files) > 0:
         project.stage_num = 4
         project.stage_name = "Recorded"
-        project.next_step = with_thumbnail_todo(
-            project, "Process video using Phantom (`phantom projects process`)"
-        )
+        project.next_step = with_thumbnail_todo(project, "Process video using Phantom (`phantom projects process`)")
         project.status_color = colors.MAGENTA
 
     # Stage 3: Added Thumbnail (scripted + thumbnail(s), no raw video files)
@@ -892,60 +890,29 @@ def main():
         description="Display summary of current YouTube video projects and pipeline stage."
     )
     parser.add_argument(
-        "--dir", "-d",
-        default=str(YT_PROJECTS_DIR),
-        help=f"Path to YouTube projects directory (default: {YT_PROJECTS_DIR})."
+        "--dir", "-d", default=str(YT_PROJECTS_DIR),
+        help=f"Path to YouTube projects directory (default: {YT_PROJECTS_DIR}).",
     )
+    parser.add_argument("--new", action="store_true", help="Display only new stage projects (Stage 1).")
+    parser.add_argument("--scripted", action="store_true", help="Display only scripted stage projects (Stage 2).")
     parser.add_argument(
-        "--new",
-        action="store_true",
-        help="Display only new stage projects (Stage 1).",
-    )
-    parser.add_argument(
-        "--scripted",
-        action="store_true",
-        help="Display only scripted stage projects (Stage 2).",
-    )
-    parser.add_argument(
-        "--pending",
-        action="store_true",
+        "--pending", action="store_true",
         help="Display in-progress stages (Stages 3-5: Added Thumbnail through Reviewed).",
     )
     parser.add_argument(
-        "--finished",
-        action="store_true",
+        "--finished", action="store_true",
         help="Display ready to schedule, scheduled, uploaded, needs-repackaging or repurpose projects (Stages 6-10).",
     )
     parser.add_argument(
-        "--repackage",
-        action="store_true",
-        help="Display only projects that need repackaging (Stage 9).",
+        "--repackage", action="store_true", help="Display only projects that need repackaging (Stage 9).",
     )
     parser.add_argument(
-        "--repurpose",
-        action="store_true",
-        help="Display only uploaded projects with no Shorts built yet (Stage 10).",
+        "--repurpose", action="store_true", help="Display only uploaded projects with no Shorts built yet (Stage 10).",
     )
-    parser.add_argument(
-        "--json",
-        action="store_true",
-        help="Output summary in JSON format."
-    )
-    parser.add_argument(
-        "--less", "-l",
-        action="store_true",
-        help="Display a concise one-line-per-project summary."
-    )
-    parser.add_argument(
-        "--verbose", "-v",
-        action="store_true",
-        help="Show detailed file list for each project."
-    )
-    parser.add_argument(
-        "--no-sync",
-        action="store_true",
-        help="Skip syncing pipeline status with Google Sheets.",
-    )
+    parser.add_argument("--json", action="store_true", help="Output summary in JSON format.")
+    parser.add_argument("--less", "-l", action="store_true", help="Display a concise one-line-per-project summary.")
+    parser.add_argument("--verbose", "-v", action="store_true", help="Show detailed file list for each project.")
+    parser.add_argument("--no-sync", action="store_true", help="Skip syncing pipeline status with Google Sheets.")
     parser.add_argument(
         "--no-analytics",
         action="store_true",

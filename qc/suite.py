@@ -112,8 +112,7 @@ def final_checks(project: Path, video: Path | None = None, full: bool = False, c
     out += cache.run("final.fps", [video, raw], lambda: C.frame_rate("final.fps", video, FPS, raw if raw.is_file() else None))
     out += cache.run("final.true_peak", [video], lambda: C.true_peak("final.true_peak", video))
     if processed.is_file():
-        out += cache.run("final.voice", [video, processed],
-                         lambda: C.voice_level("final.voice", video, processed))
+        out += cache.run("final.voice", [video, processed], lambda: C.voice_level("final.voice", video, processed))
         out += cache.run("final.length", [video, processed], lambda: _length_vs(video, processed))
     if face.is_file() and face.resolve() != video.resolve():
         # final.mp4 is the B-roll film: it must run exactly as long as the face cut it was built on (C3).
@@ -224,8 +223,7 @@ def short_checks(clip_dir: Path, project: Path, cache: Cache | None = None) -> l
     segments = meta.get("segments") or []
     if segments:
         expected = round(sum(z - a for a, z in segments) * FPS)
-        out += cache.run(f"{p}.frames", [video, meta_path],
-                         lambda: C.frame_count(f"{p}.frames", video, expected))
+        out += cache.run(f"{p}.frames", [video, meta_path], lambda: C.frame_count(f"{p}.frames", video, expected))
     out += cache.run(f"{p}.true_peak", [video], lambda: C.true_peak(f"{p}.true_peak", video))
     pieces = shorts_qc.layout_times(meta) if meta.get("layout") else []
     if pieces:

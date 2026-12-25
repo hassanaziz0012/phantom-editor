@@ -66,10 +66,7 @@ def format_relative_time(iso_str: str) -> str:
 
 # ── YouTube Client Initialization ──────────────────────────────────────────────
 
-def get_youtube_service(
-    token_path: Optional[Path | str] = None,
-    api_key: Optional[str] = None,
-):
+def get_youtube_service(token_path: Optional[Path | str] = None, api_key: Optional[str] = None):
     """
     Builds and returns an authorized YouTube Data API v3 client.
     Checks OAuth tokens first, then falls back to YOUTUBE_API_KEY from .env or CLI.
@@ -100,9 +97,7 @@ def get_youtube_service(
     if env_api_key:
         return build("youtube", "v3", developerKey=env_api_key)
 
-    raise EnvironmentError(
-        "No valid authentication found. Please set YOUTUBE_API_KEY in .env or pass --api-key."
-    )
+    raise EnvironmentError("No valid authentication found. Please set YOUTUBE_API_KEY in .env or pass --api-key.")
 
 
 # ── Comment Scraping ───────────────────────────────────────────────────────────
@@ -212,11 +207,7 @@ def scrape_comments(
 
 # ── Terminal Display Formatting ────────────────────────────────────────────────
 
-def print_clean_terminal(
-    video_id: str,
-    comments: List[Dict[str, Any]],
-    order: str = "relevance",
-):
+def print_clean_terminal(video_id: str, comments: List[Dict[str, Any]], order: str = "relevance"):
     """Prints scraped comments in a clean, human-readable terminal layout."""
 
     # Comments are written by strangers: control characters and escape sequences are stripped
@@ -272,43 +263,18 @@ def print_clean_terminal(
 # ── Main Entry Point ───────────────────────────────────────────────────────────
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="Scrape top comments from a YouTube video URL or ID."
-    )
+    parser = argparse.ArgumentParser(description="Scrape top comments from a YouTube video URL or ID.")
+    parser.add_argument("video", help="YouTube video URL (watch, youtu.be, shorts) or 11-character video ID.")
+    parser.add_argument("--limit", "-l", type=int, default=100, help="Number of comments to fetch (default: 100).")
     parser.add_argument(
-        "video",
-        help="YouTube video URL (watch, youtu.be, shorts) or 11-character video ID.",
-    )
-    parser.add_argument(
-        "--limit",
-        "-l",
-        type=int,
-        default=100,
-        help="Number of comments to fetch (default: 100).",
-    )
-    parser.add_argument(
-        "--order",
-        "-o",
-        choices=["relevance", "time"],
-        default="relevance",
+        "--order", "-o", choices=["relevance", "time"], default="relevance",
         help="Comment order in YouTube API: 'relevance' (top comments) or 'time' (newest first). Default: relevance.",
     )
     parser.add_argument(
-        "--json",
-        action="store_true",
-        help="Output comments as JSON string instead of human-readable text.",
+        "--json", action="store_true", help="Output comments as JSON string instead of human-readable text.",
     )
-    parser.add_argument(
-        "--include-replies",
-        action="store_true",
-        help="Include inline top replies in comment output.",
-    )
-    parser.add_argument(
-        "--api-key",
-        type=str,
-        default=None,
-        help="YouTube Data API key (defaults to YOUTUBE_API_KEY from .env).",
-    )
+    parser.add_argument("--include-replies", action="store_true", help="Include inline top replies in comment output.")
+    parser.add_argument("--api-key", help="YouTube Data API key (defaults to YOUTUBE_API_KEY from .env).")
 
     args = parser.parse_args()
     configure_logging(logging.WARNING)

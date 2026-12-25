@@ -97,21 +97,13 @@ def get_current_video_info(
     return project_dir, save_meta_path, metadata, title, description, current_video_id
 
 
-def compute_video_embedding(
-    title: str,
-    description: str,
-    api_key: Optional[str] = None,
-) -> np.ndarray:
+def compute_video_embedding(title: str, description: str, api_key: Optional[str] = None) -> np.ndarray:
     """Generates a semantic embedding vector for the current video using Gemini."""
     resolved_key = resolve_api_key(api_key=api_key)
 
     embed_text = build_embedding_text({"title": title, "ai_summary": description})
     logger.info("Generating embedding for current video using '%s'...", EMBEDDING_MODEL_NAME)
-    embeddings = fetch_embeddings_batch(
-        texts=[embed_text],
-        api_key=resolved_key,
-        model=EMBEDDING_MODEL_NAME,
-    )
+    embeddings = fetch_embeddings_batch(texts=[embed_text], api_key=resolved_key, model=EMBEDDING_MODEL_NAME)
     if not embeddings:
         raise RuntimeError("Gemini Embedding API returned empty embedding list.")
 
@@ -346,37 +338,19 @@ def main() -> None:
         description="Recommend top 2-3 relevant channel videos for a project and update metadata.json."
     )
     parser.add_argument(
-        "target",
-        nargs="?",
-        default=None,
+        "target", nargs="?",
         help="Path to project directory, video file, or metadata.json (default: current directory).",
     )
+    parser.add_argument("--metadata", "-m", help="Path to metadata.json directly.")
     parser.add_argument(
-        "--metadata", "-m",
-        default=None,
-        help="Path to metadata.json directly.",
-    )
-    parser.add_argument(
-        "--top-n",
-        type=int,
-        default=TOP_CANDIDATES_COUNT,
+        "--top-n", type=int, default=TOP_CANDIDATES_COUNT,
         help=f"Number of semantic matches to shortlist for Claude (default: {TOP_CANDIDATES_COUNT}).",
     )
     parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Compute and display recommendations without modifying metadata.json.",
+        "--dry-run", action="store_true", help="Compute and display recommendations without modifying metadata.json.",
     )
-    parser.add_argument(
-        "--json",
-        action="store_true",
-        help="Output recommendations exclusively as formatted JSON.",
-    )
-    parser.add_argument(
-        "--profile",
-        default=None,
-        help="BrowserLLM browser profile to use (default: BrowserLLM's default).",
-    )
+    parser.add_argument("--json", action="store_true", help="Output recommendations exclusively as formatted JSON.")
+    parser.add_argument("--profile", help="BrowserLLM browser profile to use (default: BrowserLLM's default).")
 
     args = parser.parse_args()
     configure_logging()

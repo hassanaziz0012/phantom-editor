@@ -73,13 +73,7 @@ def run_inspection(video_path: str, args) -> tuple:
 
     print(colorize("Starting glitch detection scan...", Colors.BOLD + Colors.BLUE))
 
-    process = subprocess.Popen(
-        cmd,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        text=True,
-        bufsize=4096
-    )
+    process = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, bufsize=4096)
 
     buffer = ""
     stderr_tail = []
@@ -293,7 +287,7 @@ def main():
     parser.add_argument("--tail-freeze-duration", "-tfd", type=float, default=2.0, help="Minimum duration of frozen video at the very end of video in seconds before flagging (default: 2.0).")
     parser.add_argument("--freeze-noise", "-fn", type=float, default=0.003, help="Noise tolerance threshold for freeze detection (default: 0.003).")
     parser.add_argument("--scale-width", "-sw", type=int, default=640, help="Downscale width for faster inspection (default: 640, 0 to disable).")
-    parser.add_argument("--json-out", default=None, help="Optional path to output JSON with detected glitches (default: None, prints to terminal only)")
+    parser.add_argument("--json-out", help="Optional path to output JSON with detected glitches (default: None, prints to terminal only)")
     
     args = parser.parse_args()
 

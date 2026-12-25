@@ -31,15 +31,11 @@ PROMPT_PATH = os.path.join(REPO_ROOT, "agentic", "prompts", "analyse_reddit_post
 # Pydantic Schemas for Sentiment Analysis Output
 # -----------------------------------------------------------------------------
 class RedditPostAnalysis(BaseModel):
-    rating: float = Field(
-        description="Rating of the post out of 10.0 based on community reception and engagement"
-    )
+    rating: float = Field(description="Rating of the post out of 10.0 based on community reception and engagement")
     reception: Literal["positively received", "negatively received", "mixed", "neutral"] = Field(
         description="Categorical verdict on whether the post was positively or negatively received"
     )
-    verdict: str = Field(
-        description="Concise summary headline of the community verdict"
-    )
+    verdict: str = Field(description="Concise summary headline of the community verdict")
     summary: str = Field(
         description="Comprehensive analytical summary synthesizing upvotes, views, and comment feedback"
     )
@@ -74,9 +70,7 @@ def analyze_scraped_data(data: ScrapedPostData, quiet: bool = False) -> RedditPo
     # Format the top comments for the prompt
     comments_formatted = []
     for idx, c in enumerate(data.top_comments, start=1):
-        comments_formatted.append(
-            f"{idx}. [{c.author}] (Score: {c.score} upvotes):\n   \"{c.text}\""
-        )
+        comments_formatted.append(f"{idx}. [{c.author}] (Score: {c.score} upvotes):\n   \"{c.text}\"")
     comments_block = "\n\n".join(comments_formatted) if comments_formatted else "No comments found."
 
     user_prompt = f"""Please analyze the community reception and sentiment for this Reddit post:
@@ -162,34 +156,13 @@ def print_analysis_report(data: ScrapedPostData, analysis: RedditPostAnalysis):
 
 
 def parse_arguments():
-    parser = argparse.ArgumentParser(
-        description="Scrape and analyze Reddit post sentiment using Playwright and Groq."
-    )
+    parser = argparse.ArgumentParser(description="Scrape and analyze Reddit post sentiment using Playwright and Groq.")
+    parser.add_argument("url", nargs="?", help="Reddit post URL to scrape and analyze.")
+    parser.add_argument("--url", dest="flag_url", help="Alternative flag to supply the Reddit post URL.")
     parser.add_argument(
-        "url",
-        nargs="?",
-        default=None,
-        help="Reddit post URL to scrape and analyze.",
+        "--headless", action="store_true", help="Run Playwright in headless mode (default: headful mode).",
     )
-    parser.add_argument(
-        "--url",
-        dest="flag_url",
-        type=str,
-        default=None,
-        help="Alternative flag to supply the Reddit post URL.",
-    )
-    parser.add_argument(
-        "--headless",
-        action="store_true",
-        default=False,
-        help="Run Playwright in headless mode (default: headful mode).",
-    )
-    parser.add_argument(
-        "--json",
-        action="store_true",
-        default=False,
-        help="Output the raw analysis JSON to stdout.",
-    )
+    parser.add_argument("--json", action="store_true", help="Output the raw analysis JSON to stdout.")
     args = parser.parse_args()
 
     if not (args.flag_url or args.url):

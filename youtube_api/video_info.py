@@ -346,20 +346,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Show quick details about a YouTube video: thumbnail URL, stats, and outlier score."
     )
+    parser.add_argument("video", help="YouTube video URL (watch, youtu.be, shorts, live) or 11-character video ID.")
     parser.add_argument(
-        "video",
-        help="YouTube video URL (watch, youtu.be, shorts, live) or 11-character video ID.",
+        "--fresh", action="store_true", help="Refetch the channel's baseline instead of using the 24h cache.",
     )
-    parser.add_argument(
-        "--fresh",
-        action="store_true",
-        help="Refetch the channel's baseline instead of using the 24h cache.",
-    )
-    parser.add_argument(
-        "--json",
-        action="store_true",
-        help="Output as JSON instead of human-readable text.",
-    )
+    parser.add_argument("--json", action="store_true", help="Output as JSON instead of human-readable text.")
     parser.add_argument(
         "--days",
         type=int,

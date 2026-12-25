@@ -92,11 +92,7 @@ def summarize_single_video(video: Video) -> str:
     return generate_video_ai_summary(transcript_text)
 
 
-def categorize_video(
-    title: str,
-    ai_summary: str,
-    existing_categories: Union[Set[str], List[str]],
-) -> str:
+def categorize_video(title: str, ai_summary: str, existing_categories: Union[Set[str], List[str]]) -> str:
     """Categorizes a video using ChatGPT via BrowserLLM based on its title and AI summary."""
     logger.info("Categorizing video '%s' with ChatGPT via BrowserLLM...", title)
     categories_list = sorted(list(set(existing_categories)))
@@ -272,37 +268,21 @@ def main() -> None:
         description="Download, transcribe with Groq Whisper, and summarize/categorize YouTube channel videos using ChatGPT via BrowserLLM."
     )
     parser.add_argument(
-        "channel",
-        nargs="?",
-        default=None,
+        "channel", nargs="?",
         help="YouTube channel ID, handle (@channel), or custom URL (default: YOUTUBE_CHANNEL_ID in .env).",
     )
     parser.add_argument(
-        "--output", "-o",
-        default=str(DEFAULT_OUTPUT_PATH),
+        "--output", "-o", default=str(DEFAULT_OUTPUT_PATH),
         help=f"Path to save output JSON (default: {DEFAULT_OUTPUT_PATH}).",
     )
+    parser.add_argument("--limit", "-l", type=int, help="Maximum number of videos to process.")
     parser.add_argument(
-        "--limit", "-l",
-        type=int,
-        default=None,
-        help="Maximum number of videos to process.",
+        "--force", "-f", action="store_true", help="Force re-summarization of videos that already have an ai_summary.",
     )
     parser.add_argument(
-        "--force", "-f",
-        action="store_true",
-        help="Force re-summarization of videos that already have an ai_summary.",
+        "--fresh", action="store_true", help="Force fresh video list fetch from YouTube API, bypassing local cache.",
     )
-    parser.add_argument(
-        "--fresh",
-        action="store_true",
-        help="Force fresh video list fetch from YouTube API, bypassing local cache.",
-    )
-    parser.add_argument(
-        "--reverse",
-        action="store_true",
-        help="Process oldest videos first (default is newest first).",
-    )
+    parser.add_argument("--reverse", action="store_true", help="Process oldest videos first (default is newest first).")
 
     args = parser.parse_args()
     configure_logging()

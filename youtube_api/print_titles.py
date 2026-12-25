@@ -18,51 +18,23 @@ from youtube_api.fetch_videos import load_channel_videos
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Print all video titles from a YouTube channel."
+    parser = argparse.ArgumentParser(description="Print all video titles from a YouTube channel.")
+    parser.add_argument(
+        "channel", nargs="?",
+        help="YouTube channel ID, handle (@channel), or custom URL. Defaults to YOUTUBE_CHANNEL_ID in .env.",
     )
     parser.add_argument(
-        "channel",
-        nargs="?",
-        default=None,
-        help="YouTube channel ID, handle (@channel), or custom URL. Defaults to YOUTUBE_CHANNEL_ID in .env."
+        "--fresh", action="store_true",
+        help="Force a fresh fetch from the YouTube API, bypassing and updating the local cache.",
     )
+    parser.add_argument("--limit", type=int, help="Maximum number of video titles to output.")
+    parser.add_argument("--reverse", action="store_true", help="Print oldest videos first (default is newest first).")
+    parser.add_argument("--json", action="store_true", help="Output titles as a JSON array.")
     parser.add_argument(
-        "--fresh",
-        action="store_true",
-        help="Force a fresh fetch from the YouTube API, bypassing and updating the local cache."
+        "--with-id", action="store_true", help="Include video ID with each title (format: '<title> (<video_id>)').",
     )
-    parser.add_argument(
-        "--limit",
-        type=int,
-        default=None,
-        help="Maximum number of video titles to output."
-    )
-    parser.add_argument(
-        "--reverse",
-        action="store_true",
-        help="Print oldest videos first (default is newest first)."
-    )
-    parser.add_argument(
-        "--json",
-        action="store_true",
-        help="Output titles as a JSON array."
-    )
-    parser.add_argument(
-        "--with-id",
-        action="store_true",
-        help="Include video ID with each title (format: '<title> (<video_id>)')."
-    )
-    parser.add_argument(
-        "--numbered",
-        action="store_true",
-        help="Prefix each title with a line number."
-    )
-    parser.add_argument(
-        "--verbose", "-v",
-        action="store_true",
-        help="Print progress logs to stderr while fetching."
-    )
+    parser.add_argument("--numbered", action="store_true", help="Prefix each title with a line number.")
+    parser.add_argument("--verbose", "-v", action="store_true", help="Print progress logs to stderr while fetching.")
     return parser.parse_args()
 
 

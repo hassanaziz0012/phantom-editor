@@ -108,20 +108,15 @@ def generate_titles_for_project(
 
 def add_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
-        "--traffic",
-        choices=TRAFFIC_GOALS,
-        default="both",
+        "--traffic", choices=TRAFFIC_GOALS, default="both",
         help="Traffic goal: search keywords, browse/home-feed emotion, or both (default: both).",
     )
     parser.add_argument(
-        "--channel-size",
-        choices=CHANNEL_SIZES,
-        default="small",
+        "--channel-size", choices=CHANNEL_SIZES, default="small",
         help="Channel size; smaller channels get more concrete titles (default: small).",
     )
     parser.add_argument(
-        "--thumbnail",
-        default="none yet",
+        "--thumbnail", default="none yet",
         help="Thumbnail concept/text so titles don't repeat it (default: 'none yet').",
     )
 

@@ -46,12 +46,11 @@ def parse_cli_args() -> argparse.Namespace:
                     "silence trimming, audio processing, BGM addition, encode, review and metadata "
                     "generation (with a Groq cloud transcription of the cut)."
     )
-    parser.add_argument("video", nargs="?", default=None, help="Path to the raw video file.")
+    parser.add_argument("video", nargs="?", help="Path to the raw video file.")
     # --raw <path> (or -r) is the usual way to pass the recording; the positional works too.
-    parser.add_argument("--raw", "-r", dest="raw", nargs="?", const=True, default=None, help=argparse.SUPPRESS)
-    parser.add_argument("--bgm", "--bgm-track", dest="bgm", default=None,
-                        help="BGM track file path or track name in BGM directory.")
-    parser.add_argument("--title", "-t", default=None,
+    parser.add_argument("--raw", "-r", dest="raw", nargs="?", const=True, help=argparse.SUPPRESS)
+    parser.add_argument("--bgm", "--bgm-track", dest="bgm", help="BGM track file path or track name in BGM directory.")
+    parser.add_argument("--title", "-t",
                         help="Optional custom title for the video project (default: project folder name).")
     parser.add_argument("--volume", type=_volume_percent, default=10, help="Volume percentage for BGM (0-100, default: 10).")
     parser.add_argument("-y", "--yes", action="store_true", help="Skip confirmation prompt and proceed automatically.")
@@ -59,7 +58,7 @@ def parse_cli_args() -> argparse.Namespace:
                         help="Force re-execution of all pipeline steps, ignoring existing step files.")
     parser.add_argument("--skip-review", action="store_true", help="Skip the review steps (audio/video inspection and repetition review).")
     parser.add_argument(
-        "--encoder", choices=("vaapi", "colab", "local"), default=None,
+        "--encoder", choices=("vaapi", "colab", "local"),
         help="Where the encode step encodes final.mp4: 'vaapi' (this machine's Intel iGPU; the default), "
              "'colab' (free Colab T4 GPU, NVENC; the default with --relight) or 'local' (x264 on the CPU). "
              "'vaapi' falls back to x264 if the iGPU can't encode; 'colab' falls back to a local encode "

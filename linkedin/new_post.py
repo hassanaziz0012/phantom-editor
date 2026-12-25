@@ -5,12 +5,7 @@ from urllib.parse import quote
 
 import requests
 
-from linkedin.authenticate import (
-    LINKEDIN_API_VERSION,
-    REQUEST_TIMEOUT,
-    get_valid_access_token,
-    get_member_urn,
-)
+from linkedin.authenticate import (LINKEDIN_API_VERSION, REQUEST_TIMEOUT, get_valid_access_token, get_member_urn)
 from shared.posting import read_post_text, validate_media
 
 # A post that just went through shows up in your recent posts with a timestamp inside this window
@@ -172,7 +167,7 @@ def resolve_unclear_post(headers, author_urn, text_content, why):
 
 def main():
     parser = argparse.ArgumentParser(description="Publish a post to LinkedIn.")
-    parser.add_argument("text", nargs="?", default=None, help="Post text content.")
+    parser.add_argument("text", nargs="?", help="Post text content.")
     parser.add_argument("-f", "--file", help="Path to text file with post content.")
     parser.add_argument("-i", "--images", nargs="+", help="Path(s) to local image file(s) to attach.")
     parser.add_argument("--url", help="Rich link URL.")

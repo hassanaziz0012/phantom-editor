@@ -122,10 +122,7 @@ def fetch_video_metadata(video_id: str, api_key: Optional[str] = None) -> Dict[s
 
 # ── Fetch Recent Channel Video Titles ──────────────────────────────────────────
 
-def fetch_recent_channel_titles(
-    channel: Optional[str] = None,
-    limit: int = 20,
-) -> List[str]:
+def fetch_recent_channel_titles(channel: Optional[str] = None, limit: int = 20) -> List[str]:
     """
     Fetches the latest `limit` video titles from the user's YouTube channel
     (YOUTUBE_CHANNEL_ID and YOUTUBE_API_KEY from .env). Returns [] if either is

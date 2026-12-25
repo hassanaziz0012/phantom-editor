@@ -414,7 +414,7 @@ def main() -> None:
     sub.add_parser("login", help="Sign in to Google Drive once (opens the browser)")
     s = sub.add_parser("sync", aliases=["sweep"], help="Upload missing or re-rendered Shorts, delete the ones no longer needed")
     s.add_argument("--dry-run", action="store_true", help="Show what would change without touching Drive or the sheet")
-    s.add_argument("--sheet-id", default=None, help="Google Sheets ID (default: CONTENT_CALENDAR_SHEET_ID)")
+    s.add_argument("--sheet-id", help="Google Sheets ID (default: CONTENT_CALENDAR_SHEET_ID)")
     args = p.parse_args()
     if args.command == "login":
         return login()
