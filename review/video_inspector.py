@@ -9,6 +9,7 @@ import subprocess
 
 from review.utils import Colors, colorize, format_time, parse_time_to_seconds
 from shared.ffmpeg_qc import Glitch, QCLogParser
+from shared.hwenc import gpu_frames_ok, vaapi_decode_args
 
 def compute_aspect_ratio(width: int, height: int) -> str:
     """Computes simplified aspect ratio from width and height."""
@@ -44,20 +45,42 @@ def probe_video_stream(video_path: str) -> dict:
     return meta
 
 def run_inspection(video_path: str, args) -> tuple:
+    """The glitch scan, on the iGPU when it can decode this video, else (or if that fails) on the CPU."""
+    if args.scale_width and args.scale_width > 0 and gpu_frames_ok(video_path):
+        try:
+            return _run_inspection(video_path, args, on_gpu=True)
+        except ScanFailed:
+            print("iGPU scan failed; scanning on the CPU.", file=sys.stderr)
+    try:
+        return _run_inspection(video_path, args, on_gpu=False)
+    except ScanFailed as e:
+        print(colorize(f"Error: ffmpeg failed with exit code {e.returncode}; the file may be corrupt.", Colors.FAIL), file=sys.stderr)
+        print(e.tail, file=sys.stderr)
+        sys.exit(1)
+
+
+class ScanFailed(Exception):
+    def __init__(self, returncode: int, tail: str):
+        super().__init__(f"ffmpeg exited with code {returncode}")
+        self.returncode, self.tail = returncode, tail
+
+
+def _run_inspection(video_path: str, args, on_gpu: bool) -> tuple:
     """Runs ffmpeg blackdetect and freezedetect filters and parses outputs in real time."""
     # Build filtergraph with optional downscaling for performance
-    black_filter = f"blackdetect=d={args.black_duration}:pic_th={args.black_pic_th}:pix_th={args.black_pix_th}"
-    freeze_filter = f"freezedetect=d={args.freeze_duration}:n={args.freeze_noise}"
-    
-    if args.scale_width and args.scale_width > 0:
-        scale_filter = f"scale={args.scale_width}:-2:flags=fast_bilinear"
-        vf_chain = f"{scale_filter},{black_filter},{freeze_filter}"
+    detect = (f"blackdetect=d={args.black_duration}:pic_th={args.black_pic_th}:pix_th={args.black_pix_th},"
+              f"freezedetect=d={args.freeze_duration}:n={args.freeze_noise}")
+    scaled = bool(args.scale_width and args.scale_width > 0)
+    if on_gpu:   # decoded and shrunk on the iGPU, so only the small frames reach the CPU (~2.5x faster)
+        hw_args = vaapi_decode_args()
+        vf_chain = f"scale_vaapi=w={args.scale_width}:h=-2,hwdownload,format=nv12,{detect}"
     else:
-        vf_chain = f"{black_filter},{freeze_filter}"
-    
+        hw_args = ['-threads', '0']
+        vf_chain = f"scale={args.scale_width}:-2:flags=fast_bilinear,{detect}" if scaled else detect
+
     cmd = [
         'ffmpeg', '-y',
-        '-threads', '0',
+        *hw_args,
         '-i', video_path,
         '-an',
         '-vf', vf_chain,
@@ -144,9 +167,7 @@ def run_inspection(video_path: str, args) -> tuple:
     sys.stdout.flush()
 
     if process.returncode != 0:
-        print(colorize(f"Error: ffmpeg failed with exit code {process.returncode}; the file may be corrupt.", Colors.FAIL), file=sys.stderr)
-        print("\n".join(stderr_tail), file=sys.stderr)
-        sys.exit(1)
+        raise ScanFailed(process.returncode, "\n".join(stderr_tail))
 
     # Check for a freeze frame that was in progress when the video ended
     for glitch in parser.finish(total_duration, args.tail_freeze_duration):

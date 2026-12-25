@@ -11,6 +11,7 @@ dependencies = [
     "groq>=1.5.0",
     "librosa>=1.0.0",
     "numpy>=2.4.6",
+    "onnx>=1.20",
     "opencv-python-headless>=4.10,<5",
     "panns-inference>=0.1.1",
     "pillow>=12.2.0",

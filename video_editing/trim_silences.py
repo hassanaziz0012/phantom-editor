@@ -42,20 +42,45 @@ def load_audio_with_ffmpeg(file_path, sampling_rate=16000):
 
     return np.frombuffer(out, np.int16).flatten().astype(np.float32) / 32768.0
 
+def _load_vad():
+    """faster_whisper's Silero VAD module, without the rest of the package.
+
+    ``import faster_whisper`` pulls in ctranslate2 and torch (~3 s) for transcription; the VAD is a small ONNX
+    model that needs neither. A bare package entry stands in while its vad module is imported.
+    """
+    import importlib
+    import importlib.util
+    import types
+    if "faster_whisper" in sys.modules:
+        return importlib.import_module("faster_whisper.vad")
+    spec = importlib.util.find_spec("faster_whisper")
+    if spec is None:
+        raise ModuleNotFoundError("No module named 'faster_whisper'", name="faster_whisper")
+    stand_in = types.ModuleType("faster_whisper")
+    stand_in.__path__ = list(spec.submodule_search_locations)
+    sys.modules["faster_whisper"] = stand_in
+    try:
+        return importlib.import_module("faster_whisper.vad")
+    finally:
+        # A later real `import faster_whisper` must get the whole package.
+        for name in [n for n in sys.modules if n.split(".")[0] == "faster_whisper"]:
+            del sys.modules[name]
+
+
 def get_speech_intervals(video_path, padding=0.15, min_silence=0.4, threshold=0.5):
     """
     Decodes audio from video_path and uses Silero VAD to detect active speech intervals.
     Returns: list of (start_sec, end_sec) tuples.
     """
-    from faster_whisper.vad import get_speech_timestamps, VadOptions
+    vad = _load_vad()
     audio = load_audio_with_ffmpeg(video_path, sampling_rate=16000)
-    vad_options = VadOptions(
+    vad_options = vad.VadOptions(
         threshold=threshold,
         min_silence_duration_ms=int(min_silence * 1000),
         speech_pad_ms=int(padding * 1000)
     )
 
-    speech_timestamps = get_speech_timestamps(audio, vad_options, sampling_rate=16000)
+    speech_timestamps = vad.get_speech_timestamps(audio, vad_options, sampling_rate=16000)
 
     intervals = []
     for item in speech_timestamps:
@@ -151,7 +176,9 @@ def cut_video_with_ffmpeg(input_video, output_video, intervals, fps=30):
     seeks land on the previous keyframe (every 4 s in OBS recordings), and the
     extra lead-in makes words go missing.
     """
-    from shared.hwenc import VAAPI_UPLOAD, vaapi_input_args, vaapi_ok, vaapi_video_args
+    from shared.hwenc import (
+        VAAPI_UPLOAD, gpu_frames_input_args, gpu_frames_ok, vaapi_input_args, vaapi_ok, vaapi_video_args,
+    )
 
     if not intervals:
         print("No active speech intervals found to keep.")
@@ -177,35 +204,43 @@ def cut_video_with_ffmpeg(input_video, output_video, intervals, fps=30):
     duration = total_frames / fps
     audio_rate = 48000
 
-    use_vaapi = vaapi_ok()
     video_chain = f"fps={fps},select='{select_expr}',setpts=N/{fps}/TB"
-    if use_vaapi:
-        video_chain += f",{VAAPI_UPLOAD}"
-        video_args = vaapi_video_args(qp=22)
-    else:
-        # A keyframe every second like the iGPU path: x264's default (250 frames, 8.3 s) makes frame-accurate
-        # seeks in the B-roll kit freeze and jump (docs/render-issues.md A4).
-        video_args = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
-                      '-g', str(fps), '-keyint_min', str(fps)]
+    # (label, input args, video chain, encoder args), best first; the next one runs if ffmpeg fails.
+    attempts = []
+    if vaapi_ok():
+        gpu_args = vaapi_video_args(qp=22)
+        if gpu_frames_ok(abs_input):
+            attempts.append(("iGPU decode + h264_vaapi", gpu_frames_input_args(), video_chain, gpu_args))
+        attempts.append(("iGPU h264_vaapi", vaapi_input_args(), f"{video_chain},{VAAPI_UPLOAD}", gpu_args))
+    # A keyframe every second like the iGPU path: x264's default (250 frames, 8.3 s) makes frame-accurate
+    # seeks in the B-roll kit freeze and jump (docs/render-issues.md A4).
+    attempts.append(("x264", [], video_chain, [
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
+        '-g', str(fps), '-keyint_min', str(fps)]))
     audio_chain = (f"aresample={audio_rate}:async=1:first_pts=0,asetnsamples=n={audio_rate // fps}:p=0,"
                    f"aselect='{select_expr}',asetpts=N/SR/TB")
 
     # Written beside the output and renamed when complete: a crash never leaves a truncated file under the
     # real name (docs/render-issues.md A10).
     part = f"{output_video}.part"
-    print(f"Cutting {len(frames)} intervals ({duration:.1f}s) in one pass"
-          f" ({'iGPU h264_vaapi' if use_vaapi else 'x264'})...")
-    subprocess.run([
-        'ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin', '-stats', '-y',
-        *(vaapi_input_args() if use_vaapi else []),
-        '-i', abs_input,
-        '-filter_complex', f"[0:v:0]{video_chain}[v];[0:a:0]{audio_chain}[a]",
-        '-map', '[v]', '-map', '[a]',
-        '-fps_mode', 'cfr', *video_args,
-        '-c:a', 'aac', '-b:a', '384k',
-        '-frames:v', str(total_frames), '-t', f"{duration:.6f}",
-        '-f', 'mp4', part,
-    ], check=True)
+    for i, (label, input_args, chain, video_args) in enumerate(attempts):
+        print(f"Cutting {len(frames)} intervals ({duration:.1f}s) in one pass ({label})...")
+        result = subprocess.run([
+            'ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin', '-stats', '-y',
+            *input_args,
+            '-i', abs_input,
+            '-filter_complex', f"[0:v:0]{chain}[v];[0:a:0]{audio_chain}[a]",
+            '-map', '[v]', '-map', '[a]',
+            '-fps_mode', 'cfr', *video_args,
+            '-c:a', 'aac', '-b:a', '384k',
+            '-frames:v', str(total_frames), '-t', f"{duration:.6f}",
+            '-f', 'mp4', part,
+        ])
+        if result.returncode == 0:
+            break
+        if i + 1 == len(attempts):
+            result.check_returncode()
+        print(f"{label} failed (exit {result.returncode}); trying the next encoder.")
     os.replace(part, output_video)
 
 def process_video(video_path, output_path, padding, min_silence, threshold):
