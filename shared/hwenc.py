@@ -83,8 +83,8 @@ def vaapi_decode_args() -> list[str]:
 def gpu_frames_ok(video: str) -> bool:
     """True if ``video`` can stay on the iGPU from decode to encode and come out as the CPU path would make it.
 
-    Only 8-bit 4:2:0 limited-range H.264 without a rotation tag: anything else needs a conversion the CPU
-    path's ``format=nv12`` does (full range, 10 bit) or ffmpeg's auto-rotate, which can't run on GPU frames.
+    Only 8-bit 4:2:0 H.264 tagged BT.709 limited range, without a rotation tag (what OBS records): anything
+    else needs a pixel or colour conversion, or ffmpeg's auto-rotate, and those can't run on GPU frames.
     """
     if not vaapi_ok():
         return False
@@ -95,7 +95,8 @@ def gpu_frames_ok(video: str) -> bool:
     except (OSError, subprocess.CalledProcessError, ValueError, LookupError):
         return False
     rotated = any(d.get("rotation") for d in s.get("side_data_list", [])) or s.get("tags", {}).get("rotate")
-    return (s.get("codec_name") == "h264" and s.get("pix_fmt") == "yuv420p" and s.get("color_range") != "pc"
+    return (s.get("codec_name") == "h264" and s.get("pix_fmt") == "yuv420p" and s.get("color_range") == "tv"
+            and s.get("color_space") == "bt709"
             and s.get("field_order", "progressive") in ("progressive", "unknown") and not rotated)
 
 
