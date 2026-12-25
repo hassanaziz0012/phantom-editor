@@ -1,7 +1,8 @@
 """H.264 encoding on the Intel iGPU (VAAPI), with libx264 as the fallback.
 
-The machine's i5-4460S iGPU encodes through VAAPI on /dev/dri/renderD129 (the
-GTX 660 on renderD128 runs nouveau and can't encode). Encoding there is ~2x
+The machine's i5-4460S iGPU encodes through VAAPI; the GTX 660 beside it runs nouveau
+and can't encode. Which of the two is /dev/dri/renderD128 and which is renderD129 depends
+on the boot (the kernel numbers them in probe order), so the node is looked up by vendor. Encoding there is ~2x
 faster than x264 veryfast and leaves the CPU free (heavy jobs are capped at 3 of
 the 4 cores, see broll_kit/heavy.sh).
 
@@ -18,10 +19,24 @@ scripts are copied into each project and can't import the repo).
 """
 
 import functools
+import glob
 import os
 import subprocess
 
-VAAPI_DEVICE = os.environ.get("PHANTOM_VAAPI_DEVICE", "/dev/dri/renderD129")
+
+def intel_render_node(sysfs: str = "/sys/class/drm") -> str:
+    """The Intel GPU's /dev/dri/renderD* node ("" when there is none)."""
+    for vendor in sorted(glob.glob(f"{sysfs}/renderD*/device/vendor")):
+        try:
+            with open(vendor) as f:
+                if f.read().strip() == "0x8086":
+                    return f"/dev/dri/{vendor.split('/')[-3]}"
+        except OSError:
+            continue
+    return ""
+
+
+VAAPI_DEVICE = os.environ.get("PHANTOM_VAAPI_DEVICE") or intel_render_node()
 
 # Append as the last filter of the video chain that feeds h264_vaapi.
 VAAPI_UPLOAD = "format=nv12,hwupload"

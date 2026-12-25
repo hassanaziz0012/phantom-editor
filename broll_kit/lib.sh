@@ -23,7 +23,15 @@ refresh_kit_scripts() {
 
 # vaapi_ok: true when h264_vaapi can encode on the Intel iGPU (cached per shell). BROLL_X264=1 / PHANTOM_X264=1
 # force software. Twin of shared/hwenc.py (the kit can't import the repo).
-VAAPI_DEVICE="${PHANTOM_VAAPI_DEVICE:-/dev/dri/renderD129}"
+# The Intel node is looked up by vendor: which GPU gets renderD128 and which renderD129 changes between boots.
+intel_render_node() {
+  local v
+  for v in /sys/class/drm/renderD*/device/vendor; do
+    [ "$(cat "$v" 2>/dev/null)" = 0x8086 ] || continue
+    v="${v%/device/vendor}"; echo "/dev/dri/${v##*/}"; return 0
+  done
+}
+VAAPI_DEVICE="${PHANTOM_VAAPI_DEVICE:-$(intel_render_node)}"
 vaapi_ok() {
   if [ -z "${_VAAPI_OK:-}" ]; then
     _VAAPI_OK=no
@@ -42,7 +50,7 @@ vaapi_ok() {
 # (--quality delivery); only the encoder moves. bin/ffmpeg-hf points HyperFrames' VAAPI at the right device.
 hf_render() {
   local gpu=()
-  if vaapi_ok; then gpu=(--gpu); export FFMPEG_PATH="$KIT/bin/ffmpeg-hf"; fi
+  if vaapi_ok; then gpu=(--gpu); export PHANTOM_VAAPI_DEVICE="$VAAPI_DEVICE"; export FFMPEG_PATH="$KIT/bin/ffmpeg-hf"; fi
   "$HF" render -c "$1" -o "$2" --quality delivery --crf "$3" "${gpu[@]}" --quiet -w "${RENDER_WORKERS:-auto}" > research/render.log 2>&1 \
     || { echo "RENDER FAILED, see research/render.log"; rg -i "error|fail" research/render.log | tail -5; exit 1; }
 }
