@@ -25,12 +25,7 @@ DEFAULT_TEMPLATE_PATH = TEMPLATES_DIR / "youtube_promotion.html"
 SENT_STATUSES = {"sent", "queued", "sending"}
 
 
-def load_and_render_template(
-    template_path: Path,
-    video_title: str,
-    video_description: str,
-    video_url: str,
-) -> str:
+def load_and_render_template(template_path: Path, video_title: str, video_description: str, video_url: str) -> str:
     """Load HTML template and substitute video details."""
     if not template_path.exists():
         raise FileNotFoundError(f"Template file not found at: {template_path}")
@@ -78,9 +73,7 @@ def send_broadcast(
             "refusing to guess an audience."
         )
     if not from_email:
-        raise ValueError(
-            "Missing RESEND_FROM_EMAIL environment variable (e.g., 'Hassan <newsletter@yourdomain.com>')."
-        )
+        raise ValueError("Missing RESEND_FROM_EMAIL environment variable (e.g., 'Hassan <newsletter@yourdomain.com>').")
 
     resend.api_key = api_key
 
@@ -152,58 +145,27 @@ def send_existing_broadcast(broadcast_id: str) -> None:
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="Send a YouTube video promotion broadcast via Resend."
-    )
+    parser = argparse.ArgumentParser(description="Send a YouTube video promotion broadcast via Resend.")
+    parser.add_argument("--title", "-t", required=True, help="Title of the YouTube video")
     parser.add_argument(
-        "--title",
-        "-t",
-        required=True,
-        help="Title of the YouTube video",
+        "--name", "-n", help="Optional internal name for the broadcast (defaults to title truncated to 70 chars)",
     )
+    parser.add_argument("--description", "-d", required=True, help="Description / summary of the YouTube video")
+    parser.add_argument("--url", "-u", required=True, help="URL link to watch on YouTube")
     parser.add_argument(
-        "--name",
-        "-n",
-        default=None,
-        help="Optional internal name for the broadcast (defaults to title truncated to 70 chars)",
-    )
-    parser.add_argument(
-        "--description",
-        "-d",
-        required=True,
-        help="Description / summary of the YouTube video",
-    )
-    parser.add_argument(
-        "--url",
-        "-u",
-        required=True,
-        help="URL link to watch on YouTube",
-    )
-    parser.add_argument(
-        "--template",
-        type=Path,
-        default=DEFAULT_TEMPLATE_PATH,
+        "--template", type=Path, default=DEFAULT_TEMPLATE_PATH,
         help="Path to HTML template file (default: emails/templates/youtube_promotion.html)",
     )
     parser.add_argument(
-        "--segment-id",
-        "--audience-id",
-        "-s",
-        "-a",
-        dest="segment_id",
-        type=str,
-        default=None,
+        "--segment-id", "--audience-id", "-s", "-a", dest="segment_id",
         help="Optional Resend segment ID (defaults to RESEND_GENERAL_AUDIENCE_ID env var; sending is refused if neither is set)",
     )
     parser.add_argument(
-        "--test",
-        action="store_true",
+        "--test", action="store_true",
         help="Send broadcast to tester segment (RESEND_TESTER_SEGMENT_ID) instead of main segment",
     )
     parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Render template and print details without sending email",
+        "--dry-run", action="store_true", help="Render template and print details without sending email",
     )
 
     args = parser.parse_args()

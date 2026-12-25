@@ -176,11 +176,7 @@ def _wait_for_cdp(port: int, attempts: int) -> Optional[Dict[str, Any]]:
     return None
 
 
-def ensure_chrome_cdp(
-    profile_path: Path = PROFILE_DIR,
-    port: int = CDP_PORT,
-    headless: bool = False,
-) -> str:
+def ensure_chrome_cdp(profile_path: Path = PROFILE_DIR, port: int = CDP_PORT, headless: bool = False) -> str:
     """
     Ensures Chrome is running with CDP enabled, auto-launching it if not, and returns
     its WebSocket debugger URL (which avoids Node's legacy url.parse() on http:// URLs).

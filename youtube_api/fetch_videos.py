@@ -88,10 +88,7 @@ def get_uploads_playlist_id(youtube, channel_id: str) -> str:
     if channel_id.startswith("UC"):
         return "UU" + channel_id[2:]
 
-    response = youtube.channels().list(
-        part="contentDetails",
-        id=channel_id,
-    ).execute()
+    response = youtube.channels().list(part="contentDetails", id=channel_id).execute()
 
     items = response.get("items", [])
     if not items:
@@ -170,10 +167,7 @@ def fetch_video_details(youtube, video_ids: list[str]) -> list[Video]:
     for i in range(0, len(video_ids), 50):
         batch = video_ids[i : i + 50]
 
-        response = youtube.videos().list(
-            part="snippet,statistics,contentDetails",
-            id=",".join(batch),
-        ).execute()
+        response = youtube.videos().list(part="snippet,statistics,contentDetails", id=",".join(batch)).execute()
 
         for item in response.get("items", []):
             snippet    = item.get("snippet", {})

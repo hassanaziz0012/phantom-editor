@@ -167,6 +167,18 @@ def _page_call(page: Page) -> api.Call:
     return call
 
 
+def _report_note(note_url: Optional[str]) -> Optional[str]:
+    """Prints how publishing went and returns the link."""
+    if note_url:
+        print("\n=======================================================")
+        print("Note published successfully!")
+        print(f"Direct Note URL: {note_url}")
+        print("=======================================================\n")
+    else:
+        print("\nNote published, but its link could not be verified automatically.", file=sys.stderr)
+    return note_url
+
+
 async def _publish_note_api(page: Page, text: str, resolved_images: List[Path]) -> Optional[str]:
     """
     Posts the note through Substack's JSON API (see substack/api.py) instead of clicking through the page.
@@ -189,14 +201,7 @@ async def _publish_note_api(page: Page, text: str, resolved_images: List[Path]) 
     except Exception as e:
         print(f"Warning: could not work out the note link: {e}", file=sys.stderr)
 
-    if note_url:
-        print("\n=======================================================")
-        print("Note published successfully!")
-        print(f"Direct Note URL: {note_url}")
-        print("=======================================================\n")
-    else:
-        print("\nNote published, but its link could not be verified automatically.", file=sys.stderr)
-    return note_url
+    return _report_note(note_url)
 
 
 async def _publish_note(page: Page, text: str, resolved_images: List[Path], resolved_video: Optional[Path]) -> Optional[str]:
@@ -358,14 +363,7 @@ async def _compose_and_post(page: Page, text: str, resolved_images: List[Path], 
     except Exception as e:
         print(f"Warning: could not look up the note link: {e}", file=sys.stderr)
 
-    if note_url:
-        print("\n=======================================================")
-        print("Note published successfully!")
-        print(f"Direct Note URL: {note_url}")
-        print("=======================================================\n")
-    else:
-        print("\nNote published, but its link could not be verified automatically.", file=sys.stderr)
-    return note_url
+    return _report_note(note_url)
 
 
 # ==============================================================================
@@ -406,12 +404,7 @@ Examples:
 
     try:
         asyncio.run(
-            post_substack_note(
-                text=content,
-                image_paths=args.images,
-                video_path=args.video,
-                headless=args.headless,
-            )
+            post_substack_note(text=content, image_paths=args.images, video_path=args.video, headless=args.headless)
         )
     except KeyboardInterrupt:
         print("\nOperation cancelled by user.", file=sys.stderr)

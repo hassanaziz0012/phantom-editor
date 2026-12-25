@@ -24,7 +24,7 @@ from playwright.async_api import Error as PlaywrightError
 from pydantic import BaseModel, Field
 
 from browser.cdp import CDP_PORT, PROFILE_DIR, scraper_page
-from browser.cli import run_cli
+from browser.cli import add_browser_options, run_cli
 
 # ==============================================================================
 # Pydantic Schemas for Scraped Skool Post Data
@@ -201,9 +201,7 @@ async def scrape_skool_post(
         post_meta = await get_post_meta(page)
         if not quiet:
             print(f"[*] Fetching comments up to {max_comments}...")
-        comments_data = await fetch_comments(
-            page.context, post_meta["id"], post_meta["groupId"], max_comments, sort
-        )
+        comments_data = await fetch_comments(page.context, post_meta["id"], post_meta["groupId"], max_comments, sort)
 
         post_obj = ScrapedSkoolPost(
             url=url,
@@ -270,35 +268,14 @@ def parse_args():
     )
     parser.add_argument("url", help="Skool post URL to scrape.")
     parser.add_argument(
-        "--max-comments",
-        type=int,
-        default=100,
+        "--max-comments", type=int, default=100,
         help="Maximum total comments to scrape including replies (default: 100).",
     )
     parser.add_argument(
-        "--sort",
-        choices=["oldest", "top"],
-        default="oldest",
+        "--sort", choices=["oldest", "top"], default="oldest",
         help="Comment order: thread order (oldest) or most-liked first (top). Default: oldest.",
     )
-    parser.add_argument(
-        "--json",
-        action="store_true",
-        default=False,
-        help="Suppress all logs and output raw scraped JSON to stdout.",
-    )
-    parser.add_argument(
-        "--headless",
-        action="store_true",
-        default=False,
-        help="Run Chrome in headless mode (default: False / headful).",
-    )
-    parser.add_argument(
-        "--port",
-        type=int,
-        default=CDP_PORT,
-        help=f"Chrome remote debugging CDP port (default: {CDP_PORT}).",
-    )
+    add_browser_options(parser)
     return parser.parse_args()
 
 

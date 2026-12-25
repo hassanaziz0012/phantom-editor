@@ -4,15 +4,11 @@ import re
 from typing import NamedTuple
 
 # [blackdetect @ 0x...] black_start:10.5 black_end:12.3 black_duration:1.8
-BLACK_DETECT_RE = re.compile(
-    r'black_start:([0-9.]+)\s+black_end:([0-9.]+)\s+black_duration:([0-9.]+)'
-)
+BLACK_DETECT_RE = re.compile(r'black_start:([0-9.]+)\s+black_end:([0-9.]+)\s+black_duration:([0-9.]+)')
 # [freezedetect @ 0x...] freeze_start:15.2
 FREEZE_START_RE = re.compile(r'freeze_start:\s*([0-9.]+)')
 # [freezedetect @ 0x...] freeze_end:17.5 freeze_duration:2.3
-FREEZE_END_RE = re.compile(
-    r'freeze_end:\s*([0-9.]+)\s+freeze_duration:\s*([0-9.]+)'
-)
+FREEZE_END_RE = re.compile(r'freeze_end:\s*([0-9.]+)\s+freeze_duration:\s*([0-9.]+)')
 # Newer FFmpeg releases (7+) log freeze_duration and freeze_end on separate
 # lines and prefix them with the filter metadata name (e.g.
 # "lavfi.freezedetect.freeze_end: 3"). Capture those individually as a fallback.

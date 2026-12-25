@@ -5,9 +5,7 @@ from pathlib import Path
 from typing import Optional
 
 # The one list of what counts as a video / audio file, for every command that scans folders.
-VIDEO_EXTENSIONS = frozenset({
-    ".mp4", ".webm", ".mov", ".mkv", ".avi", ".m4v", ".flv", ".wmv", ".mpg", ".mpeg", ".3gp",
-})
+VIDEO_EXTENSIONS = frozenset({".mp4", ".webm", ".mov", ".mkv", ".avi", ".m4v", ".flv", ".wmv", ".mpg", ".mpeg", ".3gp"})
 AUDIO_EXTENSIONS = frozenset({".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus"})
 
 

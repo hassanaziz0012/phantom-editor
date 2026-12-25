@@ -110,9 +110,7 @@ def main():
     )
     parser.add_argument("project", help="Project folder path, or a folder name in the YT Projects folder.")
     parser.add_argument(
-        "choice",
-        nargs="?",
-        default=None,
+        "choice", nargs="?",
         help="Rank number of a generated title, or your own title text. Omit to list the candidates.",
     )
     args = parser.parse_args()

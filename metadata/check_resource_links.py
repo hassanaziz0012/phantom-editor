@@ -18,7 +18,6 @@ again are kept too.
 from __future__ import annotations
 
 import argparse
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -120,52 +119,33 @@ def check_resource_links_for_project(
     return resources
 
 
+def run(args: argparse.Namespace) -> None:
+    resources = check_resource_links_for_project(args.target, metadata_path=args.metadata, profile=args.profile)
+
+    if not resources:
+        print("\n✅ The video doesn't promise to link anything. Saved an empty `resources` list.")
+        return
+
+    print(f"\n🔗 Found {len(resources)} resource(s) to link:")
+    for item in resources:
+        ts = f"[{item['timestamp']}] " if item.get("timestamp") else ""
+        print(f"  {ts}{item['key']}: {item['url'] or '(URL needed)'}")
+        if item.get("quote"):
+            print(f"      \"{item['quote']}\"")
+
+    missing = blank_resources(resources)
+    if missing:
+        print(f"\n✏️  Fill in the {len(missing)} blank URL(s) in the `resources` list of metadata.json before uploading.")
+    else:
+        print("\n✅ Every resource already has a URL.")
+
+
 def main():
-    parser = argparse.ArgumentParser(
-        description="Find the resources a video promises to link and save them to metadata.json's `resources` list."
+    utils.generator_cli(
+        "Find the resources a video promises to link and save them to metadata.json's `resources` list.",
+        "Path to the project folder, video file, or .srt captions file (default: current directory).",
+        run,
     )
-    parser.add_argument(
-        "target",
-        nargs="?",
-        default=None,
-        help="Path to the project folder, video file, or .srt captions file (default: current directory).",
-    )
-    parser.add_argument(
-        "--metadata", "-m",
-        default=None,
-        help="Path to metadata.json (default: metadata.json in the project folder).",
-    )
-    parser.add_argument(
-        "--profile",
-        default=None,
-        help="BrowserLLM browser profile to use (default: BrowserLLM's default).",
-    )
-
-    args = parser.parse_args()
-
-    try:
-        custom_meta = Path(args.metadata).resolve() if args.metadata else None
-        resources = check_resource_links_for_project(args.target, metadata_path=custom_meta, profile=args.profile)
-
-        if not resources:
-            print("\n✅ The video doesn't promise to link anything. Saved an empty `resources` list.")
-            return
-
-        print(f"\n🔗 Found {len(resources)} resource(s) to link:")
-        for item in resources:
-            ts = f"[{item['timestamp']}] " if item.get("timestamp") else ""
-            print(f"  {ts}{item['key']}: {item['url'] or '(URL needed)'}")
-            if item.get("quote"):
-                print(f"      \"{item['quote']}\"")
-
-        missing = blank_resources(resources)
-        if missing:
-            print(f"\n✏️  Fill in the {len(missing)} blank URL(s) in the `resources` list of metadata.json before uploading.")
-        else:
-            print("\n✅ Every resource already has a URL.")
-    except Exception as e:
-        print(f"❌ Error: {e}", file=sys.stderr)
-        sys.exit(1)
 
 
 if __name__ == "__main__":

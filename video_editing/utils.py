@@ -1,3 +1,4 @@
+import argparse
 import sys
 import subprocess
 import json
@@ -14,6 +15,14 @@ from shared import colors
 from shared.srt import parse_srt, parse_srt_to_text, parse_srt_to_timestamped_transcript  # noqa: F401
 from shared.ffmpeg_qc import Glitch, QCLogParser
 from shared.timecodes import format_srt_timestamp, parse_timestamp  # noqa: F401
+
+
+def positive_int(value: str) -> int:
+    """argparse type: a whole number above zero."""
+    ivalue = int(value)
+    if ivalue <= 0:
+        raise argparse.ArgumentTypeError(f"{value} is an invalid positive int value")
+    return ivalue
 
 
 def print_info(text: str):
@@ -219,13 +228,7 @@ def run_ffmpeg_with_progress(
     
     process = None
     try:
-        process = subprocess.Popen(
-            progress_cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            bufsize=1
-        )
+        process = subprocess.Popen(progress_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
 
         def _drain_stderr() -> None:
             try:
@@ -244,9 +247,7 @@ def run_ffmpeg_with_progress(
                 # The pipe closed under us (ffmpeg killed or cancelled); the exit code says why.
                 pass
 
-        stderr_thread = threading.Thread(
-            target=_drain_stderr, name="ffmpeg-stderr", daemon=True
-        )
+        stderr_thread = threading.Thread(target=_drain_stderr, name="ffmpeg-stderr", daemon=True)
         stderr_thread.start()
         
         # Progress bar constants

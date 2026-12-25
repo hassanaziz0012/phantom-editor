@@ -27,7 +27,7 @@ from typing import Optional
 
 
 from shared import colors
-from shared.jsonio import write_json_atomic
+from shared.jsonio import read_cache, write_cache
 from youtube_api.studio import video_analytics
 from youtube_api.fetch_videos import fetch_video_details, get_uploads_playlist_id
 from youtube_api.models import Video
@@ -89,23 +89,6 @@ def _format_hours(milliseconds: Optional[int]) -> str:
 
 # ── Baseline cache ────────────────────────────────────────────────────────────
 
-def _load_baseline_cache() -> dict:
-    try:
-        with open(BASELINE_CACHE_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
-def _save_baseline_cache(cache: dict) -> None:
-    # Cache failures shouldn't break the command; the next run just refetches.
-    try:
-        write_json_atomic(BASELINE_CACHE_FILE, _prune_baseline_cache(cache), indent=None)
-    except OSError:
-        pass
-
-
 def _prune_baseline_cache(cache: dict) -> dict:
     """The cache without channels last fetched over BASELINE_KEEP ago (they'd be refetched anyway)."""
     cutoff = datetime.now(UTC) - BASELINE_KEEP
@@ -146,7 +129,7 @@ def fetch_recent_uploads(youtube, channel_id: str) -> list[dict]:
 
 def get_channel_samples(youtube, channel_id: str, fresh: bool = False) -> tuple[list[dict], bool]:
     """Return (recent upload samples, served_from_cache) for a channel, refreshing if stale."""
-    cache = _load_baseline_cache()
+    cache = read_cache(BASELINE_CACHE_FILE)
     entry = cache.get(channel_id)
 
     if not fresh and entry:
@@ -162,7 +145,7 @@ def get_channel_samples(youtube, channel_id: str, fresh: bool = False) -> tuple[
         "fetched_at": datetime.now(UTC).isoformat(),
         "videos": samples,
     }
-    _save_baseline_cache(cache)
+    write_cache(BASELINE_CACHE_FILE, _prune_baseline_cache(cache), indent=None)
     return samples, False
 
 
@@ -363,20 +346,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Show quick details about a YouTube video: thumbnail URL, stats, and outlier score."
     )
+    parser.add_argument("video", help="YouTube video URL (watch, youtu.be, shorts, live) or 11-character video ID.")
     parser.add_argument(
-        "video",
-        help="YouTube video URL (watch, youtu.be, shorts, live) or 11-character video ID.",
+        "--fresh", action="store_true", help="Refetch the channel's baseline instead of using the 24h cache.",
     )
-    parser.add_argument(
-        "--fresh",
-        action="store_true",
-        help="Refetch the channel's baseline instead of using the 24h cache.",
-    )
-    parser.add_argument(
-        "--json",
-        action="store_true",
-        help="Output as JSON instead of human-readable text.",
-    )
+    parser.add_argument("--json", action="store_true", help="Output as JSON instead of human-readable text.")
     parser.add_argument(
         "--days",
         type=int,

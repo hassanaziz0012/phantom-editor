@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, Field
 
 from browser.cdp import CDP_PORT, PROFILE_DIR, scraper_page
-from browser.cli import run_cli
+from browser.cli import add_browser_options, run_cli
 from reddit.fetcher import HOME_URL, RedditFetcher
 from reddit.reddit_json import check_post_data, json_url, post_fields
 
@@ -139,34 +139,11 @@ def parse_arguments():
     parser = argparse.ArgumentParser(
         description="Scrape Reddit post engagement metrics and top comments using Playwright with Chrome CDP."
     )
+    parser.add_argument("url", help="Reddit post URL to scrape.")
     parser.add_argument(
-        "url",
-        help="Reddit post URL to scrape.",
+        "--max-comments", type=int, default=10, help="Maximum number of top comments to extract (default: 10).",
     )
-    parser.add_argument(
-        "--headless",
-        action="store_true",
-        default=False,
-        help="Run Playwright in headless mode if starting Chrome (default: headful mode).",
-    )
-    parser.add_argument(
-        "--max-comments",
-        type=int,
-        default=10,
-        help="Maximum number of top comments to extract (default: 10).",
-    )
-    parser.add_argument(
-        "--port",
-        type=int,
-        default=CDP_PORT,
-        help=f"Chrome DevTools Protocol port (default: {CDP_PORT}).",
-    )
-    parser.add_argument(
-        "--json",
-        action="store_true",
-        default=False,
-        help="Output the raw scraped post JSON to stdout.",
-    )
+    add_browser_options(parser)
     return parser.parse_args()
 
 

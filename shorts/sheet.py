@@ -384,7 +384,7 @@ def main() -> None:
     p.add_argument("projects", nargs="*",
                    help="Project folders or names (default: every project in the YT Projects folder with a shorts/plan.json)")
     p.add_argument("--dry-run", action="store_true", help="Show what would change without writing")
-    p.add_argument("--sheet-id", default=None, help="Google Sheets ID (default: CONTENT_CALENDAR_SHEET_ID)")
+    p.add_argument("--sheet-id", help="Google Sheets ID (default: CONTENT_CALENDAR_SHEET_ID)")
     args = p.parse_args()
 
     projects = [resolve_project(x) for x in args.projects] or sorted(

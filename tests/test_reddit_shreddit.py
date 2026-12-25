@@ -219,10 +219,7 @@ def test_cross_origin_redirect_fails_at_once_without_retrying():
 
 def test_blocked_json_falls_back_to_www_pages():
     json_url = "https://www.reddit.com/r/forhire/comments/aaa/slug_aaa/.json?raw_json=1"
-    page = FakePage({
-        json_url: (403, BLOCK_PAGE),
-        POST_URL: (200, post_page("aaa")),
-    })
+    page = FakePage({json_url: (403, BLOCK_PAGE), POST_URL: (200, post_page("aaa"))})
     fetcher = RedditFetcher(page)
     data = asyncio.run(fetcher.get_json(json_url))
     assert fetcher.json_blocked

@@ -30,7 +30,7 @@ from typing import Optional
 
 
 from shared import colors
-from shared.jsonio import write_json_atomic
+from shared.jsonio import read_cache, write_cache
 from youtube_api.studio import video_analytics
 from youtube_api.utils import format_duration_ms
 
@@ -44,23 +44,6 @@ CONTENT    = "long-form"           # Studio's Videos card: no Shorts, live strea
 
 # ── Store ─────────────────────────────────────────────────────────────────────
 
-def _load_store() -> dict:
-    try:
-        with open(CACHE_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
-def _save_store(store: dict) -> None:
-    # Cache failures shouldn't break the caller; the next fetch just writes it again.
-    try:
-        write_json_atomic(CACHE_FILE, store)
-    except OSError:
-        pass
-
-
 def record_channel_stats(channel_id: str, totals: dict) -> dict:
     """
     Save freshly fetched channel totals as the latest snapshot and as today's history
@@ -68,19 +51,19 @@ def record_channel_stats(channel_id: str, totals: dict) -> dict:
     """
     now = datetime.now().astimezone()
     snapshot = {"fetched_at": now.isoformat(), "period": PERIOD, "content": CONTENT, **totals}
-    store = _load_store()
+    store = read_cache(CACHE_FILE)
     if store.get("channel_id") not in (None, channel_id):
         store = {}
     store["channel_id"] = channel_id
     store["latest"] = snapshot
     store.setdefault("history", {})[now.date().isoformat()] = snapshot
-    _save_store(store)
+    write_cache(CACHE_FILE, store)
     return snapshot
 
 
 def get_cached_channel_stats(max_age: Optional[timedelta] = CACHE_TTL) -> Optional[dict]:
     """The latest saved snapshot if it's younger than max_age (None: any age), else None."""
-    latest = _load_store().get("latest")
+    latest = read_cache(CACHE_FILE).get("latest")
     if not latest:
         return None
     try:
@@ -108,7 +91,7 @@ def get_channel_stats(fresh: bool = False, max_age: timedelta = CACHE_TTL) -> di
 
 def get_channel_history() -> list[dict]:
     """Every saved daily snapshot, oldest first, each with its "date"."""
-    history = _load_store().get("history", {})
+    history = read_cache(CACHE_FILE).get("history", {})
     return [{"date": day, **history[day]} for day in sorted(history)]
 
 

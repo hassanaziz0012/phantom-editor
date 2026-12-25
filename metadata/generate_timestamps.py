@@ -12,7 +12,6 @@ from __future__ import annotations
 import argparse
 import re
 import subprocess
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -185,40 +184,21 @@ def generate_timestamps_for_project(
     return timestamps
 
 
+def run(args: argparse.Namespace) -> None:
+    timestamps = generate_timestamps_for_project(args.target, metadata_path=args.metadata, profile=args.profile)
+
+    print("\n✅ Generated Timestamps:")
+    for item in timestamps:
+        print(f"  {item['timestamp']:<8} {item['topic']}")
+    print(f"\n💾 Saved {len(timestamps)} timestamps to metadata.json")
+
+
 def main():
-    parser = argparse.ArgumentParser(
-        description="Generate video topics and timestamps from phrase-level .srt captions and update metadata.json."
+    utils.generator_cli(
+        "Generate video topics and timestamps from phrase-level .srt captions and update metadata.json.",
+        "Path to the .srt captions file, final video file (.mp4), or project folder (default: current directory).",
+        run,
     )
-    parser.add_argument(
-        "target",
-        nargs="?",
-        default=None,
-        help="Path to the .srt captions file, final video file (.mp4), or project folder (default: current directory).",
-    )
-    parser.add_argument(
-        "--metadata", "-m",
-        default=None,
-        help="Path to metadata.json (default: metadata.json in the project folder).",
-    )
-    parser.add_argument(
-        "--profile",
-        default=None,
-        help="BrowserLLM browser profile to use (default: BrowserLLM's default).",
-    )
-
-    args = parser.parse_args()
-
-    try:
-        custom_meta = Path(args.metadata).resolve() if args.metadata else None
-        timestamps = generate_timestamps_for_project(args.target, metadata_path=custom_meta, profile=args.profile)
-
-        print("\n✅ Generated Timestamps:")
-        for item in timestamps:
-            print(f"  {item['timestamp']:<8} {item['topic']}")
-        print(f"\n💾 Saved {len(timestamps)} timestamps to metadata.json")
-    except Exception as e:
-        print(f"❌ Error: {e}", file=sys.stderr)
-        sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -64,8 +64,7 @@ def stream_integrity(check: str, path: Path) -> Result:
                         "-f", "null", "-"], text=True, errors="replace")
         lines = [l for l in r.stderr.splitlines() if l.strip()]
         if r.returncode != 0 or lines:
-            return Result(check, FAIL, f"{len(lines)} error line(s): {'; '.join(lines[:3]) or r.returncode}",
-                          ("A3",))
+            return Result(check, FAIL, f"{len(lines)} error line(s): {'; '.join(lines[:3]) or r.returncode}", ("A3",))
         return Result(check, PASS, "all packets parse", ("A3",))
     return _guard(check, ("A3",), run)
 

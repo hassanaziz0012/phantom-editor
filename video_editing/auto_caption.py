@@ -291,11 +291,7 @@ if __name__ == "__main__":
     add_vault_keys()
     import argparse
 
-    def positive_int(value):
-        ivalue = int(value)
-        if ivalue <= 0:
-            raise argparse.ArgumentTypeError(f"{value} is an invalid positive int value")
-        return ivalue
+    from video_editing.utils import positive_int
 
     def non_negative_int(value):
         ivalue = int(value)
@@ -315,32 +311,21 @@ if __name__ == "__main__":
     )
 
     parser.add_argument(
-        "--max-words", "-w",
-        type=positive_int,
-        default=None,
-        help="Maximum words per caption segment (for short-form videos like reels/tiktoks)."
+        "--max-words", "-w", type=positive_int,
+        help="Maximum words per caption segment (for short-form videos like reels/tiktoks).",
     )
     parser.add_argument(
         "--output-video", "-v",
-        default=None,
         help="Path to the output video file with burned captions. If not specified, defaults to <input_basename>_captioned{ext}."
     )
     parser.add_argument(
-        "--captions", "-c",
-        default=None,
-        help="Path to an existing SRT captions file to use instead of generating them."
+        "--captions", "-c", help="Path to an existing SRT captions file to use instead of generating them.",
     )
     parser.add_argument(
-        "--uppercase",
-        action="store_true",
-        default=None,
-        help="Convert captions to uppercase (default: False)."
+        "--uppercase", action="store_true", default=None, help="Convert captions to uppercase (default: False).",
     )
     parser.add_argument(
-        "--no-uppercase",
-        dest="uppercase",
-        action="store_false",
-        help="Disable converting captions to uppercase."
+        "--no-uppercase", dest="uppercase", action="store_false", help="Disable converting captions to uppercase.",
     )
     parser.add_argument(
         "--vad-filter",
@@ -354,56 +339,33 @@ if __name__ == "__main__":
         action="store_false",
         help=argparse.SUPPRESS  # local Whisper only; accepted and ignored
     )
+    parser.add_argument("--font-size", "-f", type=positive_int, help="Font size for the burned captions (default: 16).")
     parser.add_argument(
-        "--font-size", "-f",
-        type=positive_int,
-        default=None,
-        help="Font size for the burned captions (default: 16)."
+        "--preview", action="store_true", help="Only process the first 5 seconds of the video for preview.",
     )
     parser.add_argument(
-        "--preview",
-        action="store_true",
-        help="Only process the first 5 seconds of the video for preview."
+        "--bottom-margin", "-b", type=non_negative_int,
+        help="Bottom margin for the burned captions in pixels (default: 10).",
     )
     parser.add_argument(
-        "--bottom-margin", "-b",
-        type=non_negative_int,
-        default=None,
-        help="Bottom margin for the burned captions in pixels (default: 10)."
+        "--width", type=positive_int, help="Maximum line width in characters for text wrapping (default: 20).",
     )
     parser.add_argument(
-        "--width",
-        type=positive_int,
-        default=None,
-        help="Maximum line width in characters for text wrapping (default: 20)."
+        "--font", "--font-name", dest="font_name", help=f"Font name to use for the captions (default: {DEFAULT_FONT}).",
     )
     parser.add_argument(
-        "--font", "--font-name",
-        dest="font_name",
-        default=None,
-        help=f"Font name to use for the captions (default: {DEFAULT_FONT})."
+        "--animated", action="store_true", default=None,
+        help="Enable bouncy popup animation for captions (default: False, but True for shorts preset).",
     )
     parser.add_argument(
-        "--animated",
-        action="store_true",
-        default=None,
-        help="Enable bouncy popup animation for captions (default: False, but True for shorts preset)."
+        "--no-animated", dest="animated", action="store_false", help="Disable bouncy popup animation for captions.",
     )
     parser.add_argument(
-        "--no-animated",
-        dest="animated",
-        action="store_false",
-        help="Disable bouncy popup animation for captions."
+        "--preset", choices=list(PRESETS.keys()),
+        help=f"Apply a predefined set of styling options (available presets: {', '.join(PRESETS.keys())}).",
     )
     parser.add_argument(
-        "--preset",
-        choices=list(PRESETS.keys()),
-        help=f"Apply a predefined set of styling options (available presets: {', '.join(PRESETS.keys())})."
-    )
-    parser.add_argument(
-        "--recursive", "-R",
-        action="store_true",
-        help="Recursively process videos if input path is a folder."
+        "--recursive", "-R", action="store_true", help="Recursively process videos if input path is a folder.",
     )
 
     args = parser.parse_args()

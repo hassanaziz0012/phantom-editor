@@ -275,36 +275,24 @@ def main() -> None:
         description="Generate gemini-embedding-2 embeddings for video summaries in my_videos.json and save to a .npy file."
     )
     parser.add_argument(
-        "--input", "-i",
-        default=str(DEFAULT_INPUT_PATH),
+        "--input", "-i", default=str(DEFAULT_INPUT_PATH),
         help=f"Path to input videos JSON (default: {DEFAULT_INPUT_PATH}).",
     )
     parser.add_argument(
-        "--output", "-o",
-        default=str(DEFAULT_OUTPUT_PATH),
+        "--output", "-o", default=str(DEFAULT_OUTPUT_PATH),
         help=f"Path to output .npy file (default: {DEFAULT_OUTPUT_PATH}).",
     )
     parser.add_argument(
-        "--batch-size", "-b",
-        type=int,
-        default=DEFAULT_BATCH_SIZE,
+        "--batch-size", "-b", type=int, default=DEFAULT_BATCH_SIZE,
         help=f"Batch size for Gemini API requests (default: {DEFAULT_BATCH_SIZE}).",
     )
     parser.add_argument(
-        "--delay", "-d",
-        type=float,
-        default=DEFAULT_DELAY_SECONDS,
+        "--delay", "-d", type=float, default=DEFAULT_DELAY_SECONDS,
         help=f"Delay in seconds between batch requests to respect rate limits (default: {DEFAULT_DELAY_SECONDS}s).",
     )
+    parser.add_argument("--api-key", "-k", help="Gemini API key (default: GEMINI_API_KEY_1 in .env).")
     parser.add_argument(
-        "--api-key", "-k",
-        default=None,
-        help="Gemini API key (default: GEMINI_API_KEY_1 in .env).",
-    )
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Preview formatted texts without calling the Gemini API.",
+        "--dry-run", action="store_true", help="Preview formatted texts without calling the Gemini API.",
     )
 
     args = parser.parse_args()

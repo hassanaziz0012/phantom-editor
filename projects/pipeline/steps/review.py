@@ -67,9 +67,7 @@ def restore_audio_review(ctx: PipelineContext) -> None:
 
 def audio_review(ctx: PipelineContext) -> None:
     print_info(f"Running audio review on '{ctx.outputs.processed_audio.name}'...")
-    audio_data = run_review_script(
-        ctx.scripts.audio_review, [str(ctx.outputs.processed_audio), "--hop-sec", "1.0"]
-    )
+    audio_data = run_review_script(ctx.scripts.audio_review, [str(ctx.outputs.processed_audio), "--hop-sec", "1.0"])
     ctx.summary.audio_flags = [AudioFlag.from_json(item) for item in audio_data or []]
     # Kept in the step's state record, so a skipped review still reports them.
     ctx.step_data["audio_review"] = {"flags": [asdict(flag) for flag in ctx.summary.audio_flags]}

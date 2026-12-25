@@ -435,7 +435,7 @@ def main() -> None:
     p.add_argument("--test", action="store_true",
                    help="Upload the first queued Short private with no schedule, set and read back its related "
                         "video, then delete it. Writes nothing.")
-    p.add_argument("--sheet-id", default=None, help="Google Sheets ID (default: CONTENT_CALENDAR_SHEET_ID)")
+    p.add_argument("--sheet-id", help="Google Sheets ID (default: CONTENT_CALENDAR_SHEET_ID)")
     args = p.parse_args()
 
     global SKIP_QC

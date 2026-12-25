@@ -31,7 +31,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from pydantic import BaseModel, Field
 
 from browser.cdp import CDP_PORT, PROFILE_DIR, scraper_page
-from browser.cli import run_cli
+from browser.cli import add_browser_options, run_cli
 from reddit.fetcher import HOME_URL, RedditFetcher
 from reddit.reddit_json import collect_feed_items, listing_data
 
@@ -213,113 +213,37 @@ def print_scraped_subreddit_data(data: ScrapedSubredditData):
 # ==============================================================================
 # CLI Argument Parser
 # ==============================================================================
+FEED_HELP = {
+    "best": "Scrape 'Best' feed (default)",
+    "top-hourly": "Scrape 'Top' feed from the past hour",
+    "top-daily": "Scrape 'Top' feed from the past 24 hours",
+    "top-weekly": "Scrape 'Top' feed from the past week",
+    "top-monthly": "Scrape 'Top' feed from the past month",
+    "top-yearly": "Scrape 'Top' feed from the past year",
+    "top-alltime": "Scrape 'Top' feed of all time",
+    "hot": "Scrape 'Hot' feed",
+    "new": "Scrape 'New' feed",
+    "rising": "Scrape 'Rising' feed",
+}
+
+
 def parse_arguments():
     parser = argparse.ArgumentParser(
         description="Scrape Reddit subreddit feeds using Playwright connected to Chrome via CDP."
     )
     parser.add_argument(
-        "subreddit",
-        help="Subreddit to scrape (e.g. 'webdev', 'r/webdev', or 'https://www.reddit.com/r/webdev').",
+        "subreddit", help="Subreddit to scrape (e.g. 'webdev', 'r/webdev', or 'https://www.reddit.com/r/webdev').",
     )
 
     # Feed sorting flag group (mutually exclusive)
     feed_group = parser.add_mutually_exclusive_group()
-    feed_group.add_argument(
-        "--best",
-        action="store_const",
-        dest="feed",
-        const="best",
-        help="Scrape 'Best' feed (default)",
-    )
-    feed_group.add_argument(
-        "--top-hourly",
-        action="store_const",
-        dest="feed",
-        const="top-hourly",
-        help="Scrape 'Top' feed from the past hour",
-    )
-    feed_group.add_argument(
-        "--top-daily",
-        action="store_const",
-        dest="feed",
-        const="top-daily",
-        help="Scrape 'Top' feed from the past 24 hours",
-    )
-    feed_group.add_argument(
-        "--top-weekly",
-        action="store_const",
-        dest="feed",
-        const="top-weekly",
-        help="Scrape 'Top' feed from the past week",
-    )
-    feed_group.add_argument(
-        "--top-monthly",
-        action="store_const",
-        dest="feed",
-        const="top-monthly",
-        help="Scrape 'Top' feed from the past month",
-    )
-    feed_group.add_argument(
-        "--top-yearly",
-        action="store_const",
-        dest="feed",
-        const="top-yearly",
-        help="Scrape 'Top' feed from the past year",
-    )
-    feed_group.add_argument(
-        "--top-alltime",
-        action="store_const",
-        dest="feed",
-        const="top-alltime",
-        help="Scrape 'Top' feed of all time",
-    )
-    feed_group.add_argument(
-        "--hot",
-        action="store_const",
-        dest="feed",
-        const="hot",
-        help="Scrape 'Hot' feed",
-    )
-    feed_group.add_argument(
-        "--new",
-        action="store_const",
-        dest="feed",
-        const="new",
-        help="Scrape 'New' feed",
-    )
-    feed_group.add_argument(
-        "--rising",
-        action="store_const",
-        dest="feed",
-        const="rising",
-        help="Scrape 'Rising' feed",
-    )
+    for feed, help_text in FEED_HELP.items():
+        feed_group.add_argument(f"--{feed}", action="store_const", dest="feed", const=feed, help=help_text)
 
     parser.add_argument(
-        "--limit",
-        type=int,
-        default=20,
-        help="Target number of posts to scrape from the feed (default: 20).",
+        "--limit", type=int, default=20, help="Target number of posts to scrape from the feed (default: 20).",
     )
-    parser.add_argument(
-        "--headless",
-        action="store_true",
-        default=False,
-        help="Run Chrome in headless mode if starting instance.",
-    )
-    parser.add_argument(
-        "--port",
-        type=int,
-        default=CDP_PORT,
-        help=f"Chrome CDP debugging port (default: {CDP_PORT}).",
-    )
-    parser.add_argument(
-        "--json",
-        action="store_true",
-        default=False,
-        help="Output raw JSON to stdout.",
-    )
-
+    add_browser_options(parser)
     return parser.parse_args()
 
 

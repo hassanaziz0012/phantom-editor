@@ -29,9 +29,7 @@ def get_youtube_client(api_key: Optional[str] = None):
     """
     key = api_key or os.getenv("YOUTUBE_API_KEY")
     if not key:
-        raise EnvironmentError(
-            "YOUTUBE_API_KEY environment variable or --api-key argument must be set."
-        )
+        raise EnvironmentError("YOUTUBE_API_KEY environment variable or --api-key argument must be set.")
     return build("youtube", "v3", developerKey=key)
 
 
@@ -82,12 +80,7 @@ def resolve_channel_id(youtube, channel_input: str) -> str:
     # 5. Custom URLs (/c/...) and bare names have no exact lookup: search (costs 100 quota units)
     # Clean up input string for query if it's a full URL
     query = channel_input.split("/")[-1] if "/" in channel_input else channel_input
-    response = youtube.search().list(
-        part="snippet",
-        q=query,
-        type="channel",
-        maxResults=1
-    ).execute()
+    response = youtube.search().list(part="snippet", q=query, type="channel", maxResults=1).execute()
 
     items = response.get("items", [])
     if items:
@@ -119,10 +112,7 @@ def parse_iso8601_duration(value: Optional[str]) -> Optional[int]:
     if not value:
         return None
 
-    match = re.fullmatch(
-        r"PT(?:(?P<hours>\d+)H)?(?:(?P<minutes>\d+)M)?(?:(?P<seconds>\d+)S)?",
-        value,
-    )
+    match = re.fullmatch(r"PT(?:(?P<hours>\d+)H)?(?:(?P<minutes>\d+)M)?(?:(?P<seconds>\d+)S)?", value)
     if not match:
         return None
 

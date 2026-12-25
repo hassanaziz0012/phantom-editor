@@ -160,10 +160,7 @@ def append_written_post(
 
     # Find the next available empty row (starting from row 2) so we preserve
     # the user's existing pre-formatted dropdown smart chips and styles.
-    res = service.spreadsheets().values().get(
-        spreadsheetId=sheet_id,
-        range=f"{sheet_name}!A2:A",
-    ).execute()
+    res = service.spreadsheets().values().get(spreadsheetId=sheet_id, range=f"{sheet_name}!A2:A").execute()
     rows = res.get("values", [])
 
     target_row = 2

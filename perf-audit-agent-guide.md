@@ -1,6 +1,6 @@
 # Performance audit: fix guide for agents
 
-This is the companion to `perf-audit.html`, the human-facing report. The issue IDs (V1, B5, P3…) are the same in both. Hassan reviews the HTML and picks issues. This file has what an agent needs to fix them. Every file:line reference was checked against commit `7bbecb6` (2026-12-09). If the code has moved since, find the quoted code by searching for it.
+This lists every issue from the December 2026 performance audit with what an agent needs to fix it. (The human-facing HTML report was deleted; it is in git history as `perf-audit.html`.) Every file:line reference was checked against commit `7bbecb6` (2026-12-09). If the code has moved since, find the quoted code by searching for it.
 
 ## Brief to paste into a new session
 

@@ -105,9 +105,7 @@ def get_authenticated_service():
                 )
 
             TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
-            flow = InstalledAppFlow.from_client_secrets_file(
-                str(CLIENT_SECRETS_FILE), SCOPES
-            )
+            flow = InstalledAppFlow.from_client_secrets_file(str(CLIENT_SECRETS_FILE), SCOPES)
             try:
                 creds = flow.run_local_server(port=0, timeout_seconds=LOGIN_TIMEOUT_SECONDS)
             except WSGITimeoutError:
@@ -457,11 +455,7 @@ def upload_video(
         resumable=True,
     )
 
-    request = youtube.videos().insert(
-        part=",".join(body.keys()),
-        body=body,
-        media_body=media,
-    )
+    request = youtube.videos().insert(part=",".join(body.keys()), body=body, media_body=media)
 
     file_size = video_path.stat().st_size
     uploaded = 0
@@ -668,12 +662,10 @@ def main():
     parser.add_argument("--skip-qc", action="store_true",
                         help="Upload even if the render QC (phantom qc check) finds a failure.")
     parser.add_argument(
-        "--playlist",
-        help="Add the video to this playlist (ID, URL, or title; a new title creates a public playlist).",
+        "--playlist", help="Add the video to this playlist (ID, URL, or title; a new title creates a public playlist).",
     )
     parser.add_argument(
-        "--set-thumbnail-for",
-        metavar="VIDEO_ID",
+        "--set-thumbnail-for", metavar="VIDEO_ID",
         help="Only set the project's thumbnail on this already-uploaded video (retry after a failed thumbnail), then exit.",
     )
     title_group = parser.add_mutually_exclusive_group()

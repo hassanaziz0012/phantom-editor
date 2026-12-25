@@ -283,10 +283,7 @@ def cmd_dump(args):
                 tasks[f"report_{name}_{period}"] = lambda name=name, period=period: analytics.report(studio, name, period=period, limit=None)
     for name in analytics.REALTIME_PERIODS:
         tasks[f"report_{name}"] = lambda name=name: analytics.report(studio, name, limit=None)
-    tasks.update({
-        "research": lambda: insights.research(studio),
-        "audience": lambda: insights.audience(studio),
-    })
+    tasks.update({"research": lambda: insights.research(studio), "audience": lambda: insights.audience(studio)})
     for period in args.periods:
         card_period = period if period in insights.CARD_PERIODS else None
         if card_period:

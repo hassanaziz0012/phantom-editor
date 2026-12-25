@@ -56,15 +56,9 @@ def get_service_account_credentials(
     key = private_key or os.getenv("GOOGLE_PRIVATE_KEY") or ""
 
     if not email:
-        raise ValueError(
-            "Google Service Account Email is missing. "
-            "Set GOOGLE_SERVICE_ACCOUNT_EMAIL in .env."
-        )
+        raise ValueError("Google Service Account Email is missing. " "Set GOOGLE_SERVICE_ACCOUNT_EMAIL in .env.")
     if not key:
-        raise ValueError(
-            "Google Service Account Private Key is missing. "
-            "Set GOOGLE_PRIVATE_KEY in .env."
-        )
+        raise ValueError("Google Service Account Private Key is missing. " "Set GOOGLE_PRIVATE_KEY in .env.")
 
     # Format key properly (handle wrapping quotes and escaped newlines)
     key = key.strip()
@@ -321,10 +315,7 @@ def sync_projects_to_sheet(
 
 
 def _sync(projects: List[Any], sheet_id: str, sheet_name: str, service) -> Dict[str, int]:
-    result = service.spreadsheets().values().get(
-        spreadsheetId=sheet_id,
-        range=f"{sheet_name}!{SYNC_RANGE}"
-    ).execute()
+    result = service.spreadsheets().values().get(spreadsheetId=sheet_id, range=f"{sheet_name}!{SYNC_RANGE}").execute()
     values = result.get("values", [])
 
     has_headers = bool(values and values[0] and any(str(c).strip() for c in values[0]))

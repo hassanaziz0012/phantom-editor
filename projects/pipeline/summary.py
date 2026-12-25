@@ -135,9 +135,7 @@ def _review_lines(summary: RunSummary) -> list[str]:
         conf = f"conf {flag.confidence:.2f}"
         if flag.confidence < BORDERLINE_CONFIDENCE:
             conf += ", borderline"
-        lines.append(
-            f"- Audio: {flag.label} @ {format_timestamp(flag.start)}-{format_timestamp(flag.end)} ({conf})"
-        )
+        lines.append(f"- Audio: {flag.label} @ {format_timestamp(flag.start)}-{format_timestamp(flag.end)} ({conf})")
     for flag in summary.video_flags:
         at_end = ""
         if summary.final_duration > 0 and flag.end >= summary.final_duration - END_OF_VIDEO_MARGIN:
@@ -164,9 +162,7 @@ def _repetition_lines(summary: RunSummary) -> list[str]:
     return lines
 
 
-def write_summary(
-    summary: RunSummary, review_step_index: int, repetition_step_index: int, output_dir: Path
-) -> Path:
+def write_summary(summary: RunSummary, review_step_index: int, repetition_step_index: int, output_dir: Path) -> Path:
     """Write summary.md for the run and return its path."""
     fps = summary.fps
     fps_str = f"{int(fps)}" if fps.is_integer() else f"{fps:g}"

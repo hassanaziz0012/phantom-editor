@@ -24,7 +24,7 @@ from playwright.async_api import Page, TimeoutError as PlaywrightTimeoutError
 from pydantic import BaseModel, Field
 
 from browser.cdp import CDP_PORT, PROFILE_DIR, scraper_page
-from browser.cli import run_cli
+from browser.cli import add_browser_options, run_cli
 
 # ==============================================================================
 # Configuration & Constants
@@ -307,40 +307,11 @@ def parse_args():
         description="Scrape post titles and URLs from a Skool community page using Playwright via CDP."
     )
     parser.add_argument(
-        "url",
-        help="Skool community URL or slug (e.g. 'https://www.skool.com/maker-zero' or 'maker-zero').",
+        "url", help="Skool community URL or slug (e.g. 'https://www.skool.com/maker-zero' or 'maker-zero').",
     )
-    parser.add_argument(
-        "--limit",
-        type=int,
-        default=25,
-        help="Maximum total posts to scrape (default: 25).",
-    )
-    parser.add_argument(
-        "--output",
-        "-o",
-        type=str,
-        default=None,
-        help="Optional path to save scraped posts as a JSON file.",
-    )
-    parser.add_argument(
-        "--json",
-        action="store_true",
-        default=False,
-        help="Suppress all logs and output raw scraped JSON to stdout.",
-    )
-    parser.add_argument(
-        "--headless",
-        action="store_true",
-        default=False,
-        help="Run Chrome in headless mode (default: False / headful).",
-    )
-    parser.add_argument(
-        "--port",
-        type=int,
-        default=CDP_PORT,
-        help=f"Chrome remote debugging CDP port (default: {CDP_PORT}).",
-    )
+    parser.add_argument("--limit", type=int, default=25, help="Maximum total posts to scrape (default: 25).")
+    parser.add_argument("--output", "-o", help="Optional path to save scraped posts as a JSON file.")
+    add_browser_options(parser)
     return parser.parse_args()
 
 

@@ -138,8 +138,7 @@ def build_windows(cues: list[Cue], target_sec: float = WINDOW_TARGET_SEC) -> lis
 
 
 def _window(wid: int, group: list[Cue]) -> Window:
-    return Window(wid, group[0].id, group[-1].id, group[0].start, group[-1].end,
-                  " ".join(c.text for c in group))
+    return Window(wid, group[0].id, group[-1].id, group[0].start, group[-1].end, " ".join(c.text for c in group))
 
 
 def words_of(text: str) -> list[str]:
@@ -158,9 +157,7 @@ def find_signposts(cues: list[Cue]) -> list[dict]:
     return hits
 
 
-NUMBER_RE = re.compile(
-    r"(?<![\w.])(\$?\d[\d,]*(?:\.\d+)?\s?(?:%|percent\b|k\b|x\b)?)", re.IGNORECASE
-)
+NUMBER_RE = re.compile(r"(?<![\w.])(\$?\d[\d,]*(?:\.\d+)?\s?(?:%|percent\b|k\b|x\b)?)", re.IGNORECASE)
 
 
 def _normalize_number(raw: str) -> str:
@@ -293,12 +290,9 @@ def numbered_transcript(cues: list[Cue]) -> str:
 def judge(cues: list[Cue], cands: Candidates) -> list[dict]:
     from agentic.ask_browserllm import ask_browserllm, load_prompt, parse_json_response
 
-    candidates_json = json.dumps(
-        {k: v for k, v in asdict(cands).items() if k != "embedding_error"}, indent=1
-    )
+    candidates_json = json.dumps({k: v for k, v in asdict(cands).items() if k != "embedding_error"}, indent=1)
     # transcript goes last so braces inside it are never mistaken for other placeholders
-    prompt = load_prompt("review_repetition.md", candidates=candidates_json,
-                         transcript=numbered_transcript(cues))
+    prompt = load_prompt("review_repetition.md", candidates=candidates_json, transcript=numbered_transcript(cues))
     raw = ask_browserllm(prompt, provider="claude", model="sonnet", effort="high",
                          output_json=True, timeout=LLM_TIMEOUT_SEC)
     parsed = parse_json_response(raw)

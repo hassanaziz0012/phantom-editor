@@ -11,7 +11,6 @@ extract the video's key facts and generate scored title candidates, then saves:
 from __future__ import annotations
 
 import argparse
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -107,66 +106,46 @@ def generate_titles_for_project(
     return titles
 
 
-def main():
-    parser = argparse.ArgumentParser(
-        description="Generate scored video title ideas from trimmed.srt captions using Claude and update metadata.json."
-    )
+def add_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
-        "target",
-        nargs="?",
-        default=None,
-        help="Path to the project folder, .srt captions file, or video file (default: current directory).",
-    )
-    parser.add_argument(
-        "--metadata", "-m",
-        default=None,
-        help="Path to metadata.json (default: metadata.json in the project folder).",
-    )
-    parser.add_argument(
-        "--traffic",
-        choices=TRAFFIC_GOALS,
-        default="both",
+        "--traffic", choices=TRAFFIC_GOALS, default="both",
         help="Traffic goal: search keywords, browse/home-feed emotion, or both (default: both).",
     )
     parser.add_argument(
-        "--channel-size",
-        choices=CHANNEL_SIZES,
-        default="small",
+        "--channel-size", choices=CHANNEL_SIZES, default="small",
         help="Channel size; smaller channels get more concrete titles (default: small).",
     )
     parser.add_argument(
-        "--thumbnail",
-        default="none yet",
+        "--thumbnail", default="none yet",
         help="Thumbnail concept/text so titles don't repeat it (default: 'none yet').",
     )
-    parser.add_argument(
-        "--profile",
-        default=None,
-        help="BrowserLLM browser profile to use (default: BrowserLLM's default).",
+
+
+def run(args: argparse.Namespace) -> None:
+    titles = generate_titles_for_project(
+        args.target,
+        metadata_path=args.metadata,
+        traffic_goal=args.traffic,
+        channel_size=args.channel_size,
+        thumbnail_concept=args.thumbnail,
+        profile=args.profile,
     )
 
-    args = parser.parse_args()
+    print("\n✅ Generated Titles:")
+    for item in titles:
+        print(f"  {item['rank']}. [{item['total']}/16] {item['title']}  ({item['archetype']})")
+        if item.get("thumbnail_text"):
+            print(f"       thumbnail: {item['thumbnail_text']}")
+    print(f"\n💾 Saved {len(titles)} titles to metadata.json (full response in titles.json)")
 
-    try:
-        custom_meta = Path(args.metadata).resolve() if args.metadata else None
-        titles = generate_titles_for_project(
-            args.target,
-            metadata_path=custom_meta,
-            traffic_goal=args.traffic,
-            channel_size=args.channel_size,
-            thumbnail_concept=args.thumbnail,
-            profile=args.profile,
-        )
 
-        print("\n✅ Generated Titles:")
-        for item in titles:
-            print(f"  {item['rank']}. [{item['total']}/16] {item['title']}  ({item['archetype']})")
-            if item.get("thumbnail_text"):
-                print(f"       thumbnail: {item['thumbnail_text']}")
-        print(f"\n💾 Saved {len(titles)} titles to metadata.json (full response in titles.json)")
-    except Exception as e:
-        print(f"❌ Error: {e}", file=sys.stderr)
-        sys.exit(1)
+def main():
+    utils.generator_cli(
+        "Generate scored video title ideas from trimmed.srt captions using Claude and update metadata.json.",
+        "Path to the project folder, .srt captions file, or video file (default: current directory).",
+        run,
+        add_options,
+    )
 
 
 if __name__ == "__main__":

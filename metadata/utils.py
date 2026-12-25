@@ -5,11 +5,13 @@ Shared utilities for metadata generation and BrowserLLM/Claude interactions.
 
 from __future__ import annotations
 
+import argparse
 import json
+import sys
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 # Import BrowserLLM query and prompt utilities from the centralized agentic package.
 # ask_browserllm is re-exported so older callers keep working; it handles profile rotation itself.
@@ -36,6 +38,8 @@ __all__ = [
     "find_captions_file",
     "highlight_json",
     "load_project_inputs",
+    "generator_cli",
+    "text_reply",
 ]
 
 
@@ -136,6 +140,44 @@ def ask_claude_json(prompt_name: str, profile: str | None = None, feedback: str 
         prompt += f"\n\n---\n\n{feedback}"
     raw_response = ask_browserllm(prompt, model="sonnet", effort="high", output_json=True, profile=profile)
     return parse_json_response(raw_response)
+
+
+def text_reply(parsed: Any, *keys: str, what: str) -> str:
+    """The text in Claude's parsed reply: a plain string, or the first non-empty of ``keys`` in an object."""
+    if isinstance(parsed, dict):
+        text = str(next((parsed[k] for k in keys if parsed.get(k)), "")).strip()
+    elif isinstance(parsed, str):
+        text = parsed.strip()
+    else:
+        raise ValueError(f"Unexpected response format from Claude: {type(parsed)}")
+    if not text:
+        raise ValueError(f"Could not extract {what} from Claude response:\n{parsed}")
+    return text
+
+
+def generator_cli(
+    description: str,
+    target_help: str,
+    run: Callable[[argparse.Namespace], None],
+    add_options: Callable[[argparse.ArgumentParser], None] | None = None,
+) -> None:
+    """The command line every `phantom meta` generator shares: target, --metadata, --profile and error handling.
+
+    ``run`` gets the parsed arguments, with ``args.metadata`` as a resolved Path or None.
+    """
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument("target", nargs="?", help=target_help)
+    parser.add_argument("--metadata", "-m", help="Path to metadata.json (default: metadata.json in the project folder).")
+    if add_options:
+        add_options(parser)
+    parser.add_argument("--profile", help="BrowserLLM browser profile to use (default: BrowserLLM's default).")
+    args = parser.parse_args()
+    args.metadata = Path(args.metadata).resolve() if args.metadata else None
+    try:
+        run(args)
+    except Exception as e:
+        print(f"❌ Error: {e}", file=sys.stderr)
+        sys.exit(1)
 
 
 def find_captions_file(project_dir: Path) -> Path | None:

@@ -148,11 +148,7 @@ def prepare_audio_chunks(input_path, base_audio, scratch_dir, cut_points=None):
             chunk_duration = choose_cut(silences, start_time, total_duration, max_duration) - start_time
 
         if os.path.exists(chunk_file) and os.path.getsize(chunk_file) > 0:
-            audio_chunks.append({
-                "index": chunk_index,
-                "path": chunk_file,
-                "offset": start_time
-            })
+            audio_chunks.append({"index": chunk_index, "path": chunk_file, "offset": start_time})
             chunk_index += 1
 
         start_time += chunk_duration
@@ -443,9 +439,7 @@ def transcribe_video_cloud(input_path=None, model_name="whisper-large-v3", outpu
         )
 
         # 4. Format and save SRT files
-        write_srt_subtitles(
-            output_srt_path, merged_segments, merged_words, max_words=max_words, uppercase=uppercase
-        )
+        write_srt_subtitles(output_srt_path, merged_segments, merged_words, max_words=max_words, uppercase=uppercase)
 
     finally:
         shutil.rmtree(scratch_dir, ignore_errors=True)
@@ -454,61 +448,37 @@ if __name__ == "__main__":
     add_vault_keys()
     import argparse
 
-    def positive_int(value):
-        ivalue = int(value)
-        if ivalue <= 0:
-            raise argparse.ArgumentTypeError(f"{value} is an invalid positive int value")
-        return ivalue
+    from video_editing.utils import positive_int
 
     parser = argparse.ArgumentParser(
         description="Transcribe a video or audio file using Groq Cloud Whisper API and generate subtitles SRT file."
     )
     parser.add_argument("input_path", help="Path to the input video or audio file (e.g. mp4, mp3, wav, flac).")
     parser.add_argument(
-        "--model", "-m",
-        choices=["whisper-large-v3", "whisper-large-v3-turbo"],
-        default="whisper-large-v3",
-        help="Whisper model to use on Groq Cloud: whisper-large-v3 or whisper-large-v3-turbo (default: whisper-large-v3)."
+        "--model", "-m", choices=["whisper-large-v3", "whisper-large-v3-turbo"], default="whisper-large-v3",
+        help="Whisper model to use on Groq Cloud: whisper-large-v3 or whisper-large-v3-turbo (default: whisper-large-v3).",
     )
     parser.add_argument(
-        "--max-words", "-w",
-        type=positive_int,
-        default=None,
-        help="Maximum words per caption segment (for short-form videos like reels/tiktoks)."
+        "--max-words", "-w", type=positive_int,
+        help="Maximum words per caption segment (for short-form videos like reels/tiktoks).",
     )
+    parser.add_argument("--uppercase", action="store_true", help="Convert captions to uppercase (default: False).")
     parser.add_argument(
-        "--uppercase",
-        action="store_true",
-        default=False,
-        help="Convert captions to uppercase (default: False)."
+        "--no-uppercase", dest="uppercase", action="store_false", help="Disable converting captions to uppercase.",
     )
-    parser.add_argument(
-        "--no-uppercase",
-        dest="uppercase",
-        action="store_false",
-        help="Disable converting captions to uppercase."
-    )
-    parser.add_argument(
-        "--preview",
-        action="store_true",
-        help="Only process the first 5 seconds for preview."
-    )
+    parser.add_argument("--preview", action="store_true", help="Only process the first 5 seconds for preview.")
     parser.add_argument(
         "--output", "-o",
-        default=None,
         help="Path to save the generated subtitles SRT file (default: same name as input file with .srt extension in the same directory)."
     )
     parser.add_argument(
         "--cut-points",
-        default=None,
         help="JSON file with a list of known pause times (seconds) to split long audio at, instead of "
              "running silencedetect (the pipeline passes the joins of its silence cut).",
     )
     parser.add_argument(
-        "--threads", "-t",
-        type=positive_int,
-        default=4,
-        help="Number of threads for sending parallel transcription requests to Groq (default: 4)."
+        "--threads", "-t", type=positive_int, default=4,
+        help="Number of threads for sending parallel transcription requests to Groq (default: 4).",
     )
 
     args = parser.parse_args()

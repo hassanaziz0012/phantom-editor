@@ -30,10 +30,7 @@ from metadata.recommendations.embed_my_videos import (
     DEFAULT_OUTPUT_PATH as DEFAULT_EMBEDDINGS_NPY,
     generate_video_embeddings,
 )
-from metadata.recommendations.summarize_my_channel import (
-    load_existing_videos,
-    summarize_channel,
-)
+from metadata.recommendations.summarize_my_channel import (load_existing_videos, summarize_channel)
 
 
 logger = logging.getLogger("phantom.metadata.prepare_recommendations")
@@ -232,58 +229,35 @@ def main() -> None:
         description="Prepare recommendation data by running channel summarization followed by video embeddings generation."
     )
     parser.add_argument(
-        "channel",
-        nargs="?",
-        default=None,
+        "channel", nargs="?",
         help="YouTube channel ID, handle (@channel), or custom URL (default: YOUTUBE_CHANNEL_ID in .env).",
     )
     parser.add_argument(
-        "--output-json", "-o",
-        default=str(DEFAULT_VIDEOS_JSON),
+        "--output-json", "-o", default=str(DEFAULT_VIDEOS_JSON),
         help=f"Path to save/read videos JSON (default: {DEFAULT_VIDEOS_JSON}).",
     )
     parser.add_argument(
-        "--output-embeddings", "-e",
-        default=str(DEFAULT_EMBEDDINGS_NPY),
+        "--output-embeddings", "-e", default=str(DEFAULT_EMBEDDINGS_NPY),
         help=f"Path to save embeddings .npy file (default: {DEFAULT_EMBEDDINGS_NPY}).",
     )
+    parser.add_argument("--limit", "-l", type=int, help="Maximum number of videos to summarize.")
     parser.add_argument(
-        "--limit", "-l",
-        type=int,
-        default=None,
-        help="Maximum number of videos to summarize.",
+        "--force", "-f", action="store_true", help="Force re-summarization of videos that already have an ai_summary.",
     )
     parser.add_argument(
-        "--force", "-f",
-        action="store_true",
-        help="Force re-summarization of videos that already have an ai_summary.",
+        "--fresh", action="store_true", help="Force fresh video list fetch from YouTube API, bypassing local cache.",
     )
+    parser.add_argument("--reverse", action="store_true", help="Process oldest videos first when summarizing.")
     parser.add_argument(
-        "--fresh",
-        action="store_true",
-        help="Force fresh video list fetch from YouTube API, bypassing local cache.",
-    )
-    parser.add_argument(
-        "--reverse",
-        action="store_true",
-        help="Process oldest videos first when summarizing.",
-    )
-    parser.add_argument(
-        "--batch-size", "-b",
-        type=int,
-        default=DEFAULT_BATCH_SIZE,
+        "--batch-size", "-b", type=int, default=DEFAULT_BATCH_SIZE,
         help=f"Batch size for Gemini embedding requests (default: {DEFAULT_BATCH_SIZE}).",
     )
     parser.add_argument(
-        "--delay", "-d",
-        type=float,
-        default=DEFAULT_DELAY_SECONDS,
+        "--delay", "-d", type=float, default=DEFAULT_DELAY_SECONDS,
         help=f"Delay in seconds between embedding batch requests (default: {DEFAULT_DELAY_SECONDS}s).",
     )
     parser.add_argument(
-        "--json",
-        action="store_true",
-        help="Suppress logs and output summary report exclusively as JSON.",
+        "--json", action="store_true", help="Suppress logs and output summary report exclusively as JSON.",
     )
 
     args = parser.parse_args()

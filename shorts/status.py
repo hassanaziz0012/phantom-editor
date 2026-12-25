@@ -46,7 +46,7 @@ def main() -> None:
     p.add_argument("--reject", help="Clip IDs (comma-separated) to mark Rejected")
     p.add_argument("--dry-run", action="store_true", help="Show the changes without writing")
     p.add_argument("--skip-qc", action="store_true", help="Approve even if a Short fails the render QC")
-    p.add_argument("--sheet-id", default=None, help="Google Sheets ID (default: CONTENT_CALENDAR_SHEET_ID)")
+    p.add_argument("--sheet-id", help="Google Sheets ID (default: CONTENT_CALENDAR_SHEET_ID)")
     args = p.parse_args()
 
     project = sheet.resolve_project(args.project)
