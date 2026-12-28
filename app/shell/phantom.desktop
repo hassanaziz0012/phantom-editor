@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Phantom
+Comment=Videos, Shorts, ideas and channel numbers
+Exec=/usr/bin/python3 "@REPO@/app/shell/phantom_shell.py"
+Icon=phantom
+Terminal=false
+Categories=AudioVideo;Video;
+StartupWMClass=phantom
