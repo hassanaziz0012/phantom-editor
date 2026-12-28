@@ -43,3 +43,7 @@ metadata/recommendations/my_videos_embeddings_video_ids.json
 /temp_*
 reddit/example_analysis_output.txt
 .herenow
+
+# The desktop app
+/app/native/bin/
+/app/native/target/

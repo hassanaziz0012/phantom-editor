@@ -2,7 +2,7 @@
 Type=Application
 Name=Phantom
 Comment=Videos, Shorts, ideas and channel numbers
-Exec=/usr/bin/python3 "@REPO@/app/shell/phantom_shell.py"
+Exec="@REPO@/app/native/bin/phantom-app"
 Icon=phantom
 Terminal=false
 Categories=AudioVideo;Video;

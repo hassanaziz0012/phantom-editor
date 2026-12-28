@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parent.parent
-BINARY = Path(os.environ.get("PHANTOM_APP_BINARY") or REPO / "app/native/target/release/phantom-app")
+BINARY = Path(os.environ.get("PHANTOM_APP_BINARY") or REPO / "app/native/bin/phantom-app")
 needs_engine = pytest.mark.skipif(not BINARY.exists(), reason="phantom-app isn't built (phantom app install)")
 CONFLICT = re.compile(r"\.conflict-[A-Za-z0-9-]+-\d{8}-\d{6}(-\d+)?$")
 OLD = 3600  # seconds: well past the time a file has to be still

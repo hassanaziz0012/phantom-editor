@@ -8,7 +8,8 @@ A desktop app on top of the `phantom` commands. It shows what needs Hassan now, 
 |---|---|
 | Machines | Used on both. Heavy work (renders, processing) runs only on the PC (`arch`) unless he says otherwise for that job. |
 | Files | Small files (outline, metadata, thumbnails, cuts...) sync both ways. The laptop gets small previews of finished videos and Shorts. Raw recordings go to the PC and stay there. |
-| App type | Small desktop window using the system's web engine, with tray icon and launcher entry. Closing the window frees its memory. |
+| App type | Small desktop window with tray icon and launcher entry. Closing the window frees its memory. The first version used the system's web engine; at about 1 GB with a video open that was too much, so it was rewritten as a native program the same day. |
+| Memory | 100 MB at most, with everything open. |
 | First draft | Video pipeline, Shorts review, Ideas inbox, Channel stats. |
 | Claude jobs | The app runs Claude Code headless, on the plan login (never an API key), shows progress, and lets him answer questions. |
 | Google Sheets | Stay the shared store for ideas and Shorts (the phone app reads them). The app keeps a fast local copy. |
@@ -20,8 +21,10 @@ A desktop app on top of the `phantom` commands. It shows what needs Hassan now, 
 
 ## Shape
 
+One program, `phantom-app` (Rust, in `app/native`), that runs as two processes:
+
 ```
-desktop window + tray (app/shell)  ->  engine (app/, http://127.0.0.1:8765, systemd user service)
+window + tray + player (Slint)  ->  engine (`phantom-app serve`, http://127.0.0.1:8765, systemd user service)
                                             |- reads project folders, watches for changes
                                             |- job queue: runs `phantom ...` and `claude -p`
                                             |- caches: sheets, channel numbers
@@ -30,26 +33,29 @@ laptop engine  --ssh tunnel-->  PC engine   |- autopilot + notifications (PC dec
 
 Rules that keep it light:
 
-1. The engine is Python standard library plus this repo's light modules. It never imports google, playwright, torch, cv2 or numpy. Anything needing those runs as a short-lived subprocess that prints JSON, so its memory is given back.
-2. No polling from the page. One event stream (`/api/events`) says what changed; the page refetches that part.
-3. No build step. The page is plain ES modules with Preact + htm vendored in `app/web/vendor/`.
-4. Targets: engine under 60 MB, idle CPU about 0%, any screen on screen in under 100 ms from local data.
+1. Nothing heavy stays loaded. Work that needs Google, YouTube Studio or a browser runs as a short Python process that prints JSON (`app/sheets_worker.py`, `app/channel_worker.py`), so its memory is given back. The same goes for ffmpeg.
+2. No polling from the window. One event stream (`/api/events`) says what changed; the window fetches that part again.
+3. The window is drawn by the processor, with no graphics driver in memory. Pictures are decoded at the size they're shown.
+4. The player keeps at most 30 MB of pictures waiting. A file that needs more (4K, or 1080p with many reference pictures) shows its keyframes only while the engine makes a **light copy** (1080p, one at a time, at idle priority, in `~/.cache/phantom-app/light/`, thrown away after a month unused). Project files are never changed.
+5. The rules for a video's stage are in `projects/current_pipeline.py` and once more in `project.rs`. `tests/test_app_engine.py` checks that both agree: change them together.
 
 ## Files
 
 | Path | What |
 |---|---|
-| `app/server.py`, `api.py` | HTTP server (ThreadingHTTPServer), static files, media with Range, event stream, routes |
-| `app/config.py` | Settings (`~/.config/phantom/app.json`), data dir (`~/.local/share/phantom-app/`), cache dir (`~/.cache/phantom-app/`); env overrides `PHANTOM_APP_CONFIG_DIR`, `_DATA_DIR`, `_CACHE_DIR`, `_PORT` |
-| `app/library.py` | Projects from `projects.current_pipeline`, project details, edits |
-| `app/jobs.py` | Job queue (also Claude jobs in `app/claude_jobs.py`) |
-| `app/sheets.py`, `sheets_worker.py` | Local copy of the Ideas / Short Videos tabs, write queue; the worker is the subprocess that talks to Google |
-| `app/channel.py`, `channel_worker.py` | Channel numbers, same pattern |
-| `app/attention.py`, `autopilot.py`, `notify.py` | Today list, scheduled work, desktop notifications |
+| `app/native/ui/` | The screens (Slint). `theme.slint` holds the colors, `pieces.slint` the shared pieces |
+| `app/native/src/ui/` | What the screens do, one file per screen, plus the window and tray (`mod.rs`), pictures and the player |
+| `app/native/player/` | Playback: `player.c` on a small FFmpeg that `build-ffmpeg.sh` makes |
+| `app/native/src/engine/server.rs`, `api.rs` | HTTP server, files with Range, thumbnails, event stream, routes |
+| `engine/mod.rs` | Settings (`~/.config/phantom/app.json`), data dir (`~/.local/share/phantom-app/`), cache dir (`~/.cache/phantom-app/`); env overrides `PHANTOM_APP_CONFIG_DIR`, `_DATA_DIR`, `_CACHE_DIR`, `_PORT` |
+| `engine/project.rs`, `library.rs` | Projects, their stages, details, edits |
+| `engine/jobs.rs`, `claude.rs` | Job queue, also Claude jobs |
+| `engine/sheets.rs`, `channel.rs` | Local copy of the Ideas / Short Videos tabs with a write queue; channel numbers |
+| `engine/attention.rs`, `autopilot.rs`, `notify.rs` | Today list, scheduled work and publishing, desktop notifications |
+| `engine/peer.rs`, `sync.rs`, `previews.rs` | Laptop <-> PC: tunnel, gateway, file sync, small previews and light copies |
 | `app/demo.py` | Demo mode: fake projects, sheets, numbers and jobs; touches nothing real |
-| `app/peer.py`, `app/sync.py`, `app/previews.py` | Laptop <-> PC: tunnel, gateway, file sync, small previews |
-| `app/shell/` | Window + tray, icon, launcher entry, systemd unit, `install-app.sh` |
-| `app/web/` | The page |
+| `app/shell/` | Icon, launcher entry, systemd unit, `install-app.sh` |
+| `tests/test_app_engine.py`, `test_app_link.py` | The engine, and two of them with a line that gets cut. `cargo test` in `app/native` runs the small ones |
 
 ## Commands
 
@@ -91,6 +97,7 @@ Project `id` = folder name (URL-encoded in paths). Times are ISO 8601 with offse
 `GET /api/settings` -> Settings.
 `GET /api/recordings` -> `{"recordings": [{"file","recorded_at","size","has_mistakes","writing"}], "candidates": [project ids without raw]}` (OBS files in ~/Videos, as in the organize-recordings skill).
 `GET /media/<id>/<path inside project>` file with Range. `GET /thumb/<id>/<path>?w=480` cached resized image.
+`POST /api/light` `{url}` (a `/media/` address) -> `{"ready": true}` or `{"making": true}`; the copy is then at `/light/<id>/<path>`, and `event: light` says when it's done.
 `GET /api/events` server-sent events: `event: change`, `data: {"what": ["projects","shorts","ideas","channel","jobs","today","settings","peer"], "id": optional}`; `event: job` with `{"id","progress","progress_text","status"}` (at most 2 per second per job); `event: toast` with `{"title","body","route","level"}`.
 
 ### Writes
@@ -128,7 +135,7 @@ Project `id` = folder name (URL-encoded in paths). Times are ISO 8601 with offse
 
 **Refresh** (PC only, gentle): project files every 60 s by mtime and only while something listens or autopilot needs it; sheets every 10 min; channel every 3 h; `projects status` (48 h check + sheet sync) every 3 h. Nothing runs while a machine is on battery below 30%.
 
-**Two machines.** The laptop engine opens `ssh -N -L <port>:127.0.0.1:8765 <host>` and keeps it up. While the PC is reachable, the laptop page shows the PC's state and sends its actions there. While it isn't: last known state, edits go to the laptop's own copies of the small files and to the sheet, heavy jobs wait as `waiting_pc`. The laptop never runs `projects status` with sheet sync: without the videos its folders look unfinished and would write wrong stages to the sheet.
+**Two machines.** The laptop engine opens `ssh -N -L <port>:127.0.0.1:8765 <host>` and keeps it up. While the PC is reachable, the laptop window shows the PC's state and sends its actions there. While it isn't: last known state, edits go to the laptop's own copies of the small files and to the sheet, heavy jobs wait as `waiting_pc`. The laptop never runs `projects status` with sheet sync: without the videos its folders look unfinished and would write wrong stages to the sheet.
 
 **File sync.** Three-way, by content hash against the last synced version. Changed on one side: copied. Changed on both: newer wins, the other is kept next to it as `<name>.conflict-<machine>-<time>`. Deleted on one side: never brought back, never deleted on the other; listed for him. Files being written (mtime under 10 s old) wait. All writes are temp file + rename. Synced: files up to 20 MB, not video/audio, not `node_modules`, not hidden, not `broll/` builds. A `raw.mp4` that exists only on the laptop is sent to the PC.
 

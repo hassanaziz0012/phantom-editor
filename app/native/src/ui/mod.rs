@@ -92,7 +92,6 @@ pub fn run(action: &Value, item: &Value) {
     }
 }
 pub fn open_on(id: &str, what: &str) { tell("POST", format!("{}/open", project_path(id)), json!({ "what": what }), |_| {}) }
-pub fn copy(text: &str) { shell::clipboard(text) }
 
 // ── What the window remembers ──────────────────────────────────────────────
 fn choices() -> std::path::PathBuf { std::env::var_os("PHANTOM_APP_CONFIG_DIR").map_or_else(|| std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/phantom"), Into::into).join("window.json") }
@@ -116,7 +115,7 @@ fn over(on: bool) { if let Some(a) = app() { a.global::<Video>().set_over(on && 
 pub fn open(route: &str) {
     let new = route == "/new"; if !route.is_empty() && !new { shell::go(route) }
     if let Some(a) = app() { a.window().set_minimized(false); let _ = a.show(); use slint::winit_030::WinitWindowAccessor; a.window().with_winit_window(|w| w.focus_window()); if new { shell::new_video(None) } return refresh() }
-    let a = App::new().expect("window"); pics::hook(&a); shell::hook(&a); player::hook(&a); today::hook(&a); videos::hook(&a); video::hook(&a); shorts::hook(&a); ideas::hook(&a); channel::hook(&a); jobs::hook(&a); commands::hook(&a); setup::hook(&a);
+    let a = App::new().unwrap_or_else(|x| { eprintln!("The window can't open here: {x}"); std::process::exit(1) }); pics::hook(&a); shell::hook(&a); player::hook(&a); today::hook(&a); videos::hook(&a); video::hook(&a); shorts::hook(&a); ideas::hook(&a); channel::hook(&a); jobs::hook(&a); commands::hook(&a); setup::hook(&a);
     { use slint::winit_030::{WinitWindowAccessor, EventResult, winit::event::WindowEvent}; a.window().on_winit_window_event(|_, e| { match e { WindowEvent::HoveredFile(_) => over(true), WindowEvent::HoveredFileCancelled => over(false), WindowEvent::DroppedFile(f) => { over(false); video::add_files(vec![f.clone()]) } _ => {} } EventResult::Propagate }); }
     let r = remembered(); let (w, h) = arg("--size").and_then(|s| { let (w, h) = s.split_once('x')?; Some((w.parse().ok()?, h.parse().ok()?)) }).unwrap_or((r.f("width").unwrap_or(1280.) as f32, r.f("height").unwrap_or(820.) as f32)); a.window().set_size(slint::LogicalSize::new(w.max(640.), h.max(480.))); if r.b("maximized") { a.window().set_maximized(true) }
     // Closing the window drops everything it holds; the tray stays
@@ -129,7 +128,7 @@ pub fn close() {
     let Some(a) = app() else { return }; let (max, s) = (a.window().is_maximized(), a.window().size().to_logical(a.window().scale_factor())); if arg("--size").is_none() { remember(|r| { if !max { r["width"] = s.width.round().into(); r["height"] = s.height.round().into() } r["maximized"] = max.into() }) }
     if matches!(shell::part(0).as_str(), "video") { video::leave() }
     player::close(); let _ = a.hide(); drop(a); APP.with_borrow_mut(|a| a.take()); shell::closed();
-    ROWS.with_borrow_mut(|r| r.clear()); store::forget(); pics::forget(); shell::give_back(); later(1500, shell::give_back)
+    ROWS.with_borrow_mut(|r| r.clear()); store::forget(); pics::forget(); shell::give_back(); later(1500, || { shell::give_back(); if app().is_none() { shell::give_back_code() } })
 }
 pub fn quit() { close(); let _ = slint::quit_event_loop(); }
 fn arg(name: &str) -> Option<String> { std::env::args().skip_while(|a| a != name).nth(1) }

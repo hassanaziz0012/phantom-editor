@@ -144,22 +144,26 @@ run() {
     "$BASE_DIR/$script" "$@"
 }
 
-# The desktop window needs the system's Python (GTK / WebKit bindings live there, not in the venv).
+# The desktop app is one program (app/native): the window, the tray and the engine behind them.
+APP="$BASE_DIR/app/native/bin/phantom-app"
+app_run() {
+    if [ ! -x "$APP" ]; then
+        echo "The app isn't built on this computer yet. Run: phantom app install" >&2
+        return 1
+    fi
+    exec "$APP" "$@"
+}
+
 app_open() {
-    exec /usr/bin/python3 "$BASE_DIR/app/shell/phantom_shell.py" "$@"
+    app_run "$@"
 }
 
 app_status() {
-    /usr/bin/python3 "$BASE_DIR/app/shell/phantom_shell.py" --status "$@"
+    app_run --status
 }
 
-# The engine runs all day, so it skips `uv run`, which would stay in memory as its parent.
 app_serve() {
-    local python="$BASE_DIR/.venv/bin/python"
-    if [ -x "$python" ]; then
-        exec "$python" -P -m shared.launch app serve "$@"
-    fi
-    py app serve "$@"
+    app_run serve "$@"
 }
 
 docs_open() {

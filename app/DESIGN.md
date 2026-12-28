@@ -3,7 +3,7 @@
 The target look for the Phantom window: **Material 3 Expressive, dark, blue**. Picked over
 Linear and macOS styles on 28 December 2026. The first version was warm yellow; blue replaced it the same day.
 
-**Status: built.** All five steps of the redesign order are done, on every screen.
+**Status: built.** It is on every screen.
 This file replaces the older look ("calm dark studio" in `docs/app-plan.md`).
 
 Before designing, load the `m3-desktop` skill (it loads `m3-expressive`). They hold the general rules.
@@ -23,7 +23,7 @@ Blue means "do this next". It is never decoration.
 
 ## Colors
 
-Dark only. Copy this block into `app/web/app.css` as the only place raw colors live.
+Dark only. `app/native/ui/theme.slint` holds these as the only place raw colors live.
 
 ```css
 :root {
@@ -59,7 +59,7 @@ Dark only. Copy this block into `app/web/app.css` as the only place raw colors l
 
 ## Type
 
-**Roboto Flex** for everything, bundled in `app/web/vendor/` (no web fonts at runtime).
+**Roboto Flex** for everything, built into the program (`app/native/fonts/`).
 Tabular figures everywhere. Logs, paths and commands use the system monospace at 12.5.
 
 | Use | Size / line | Weight |
@@ -164,14 +164,7 @@ Keep every shortcut the app has: `Ctrl+K`, `/`, `?`, `G` then a letter, and each
 the palette. Focus ring: 2px `--on-surface`, 2px away from the control. Inside the hero it is `--on-hero`,
 because a light ring can't be seen there.
 
-## Redesign order
+## Trying it
 
-1. Tokens, font, icons and the shared pieces in `app/web/js/ui.js`.
-2. Rail and Today. **Stop for approval.**
-3. Videos, one video, Review and upload.
-4. Shorts and Ideas.
-5. Channel, Jobs, All commands, Settings.
-
-Looks only: same features, routes, words and shortcuts. Try it with
-`phantom app serve --demo --port 8799`, and check the final result in the real window, which is
-WebKitGTK and not Chrome.
+Same features, routes, words and shortcuts on every change of look. Start `phantom app serve --demo --port 8799`,
+then open the window on it with `PHANTOM_APP_PORT=8799 phantom app`.

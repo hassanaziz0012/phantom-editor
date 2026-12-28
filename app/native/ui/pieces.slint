@@ -191,7 +191,7 @@ export component Area inherits Rectangle { // many lines; `stick` keeps the end 
     area := TouchArea { mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
     TextMenu { width: 100%; height: 100%; read-only: root.read-only; picked: input.has-selection; cut => { input.cut(); } copy => { input.copy(); } paste => { input.paste(); } all => { input.select-all(); }
         Rectangle { x: 2px; y: 2px; width: parent.width - 4px; height: parent.height - 4px; border-radius: root.r - 2px; clip: true;
-            sc := Scroll { content: input.height + 2 * root.pad-y - 4px; property <bool> at-end: true; property <length> long: self.content; changed long => { if (root.stick && self.at-end) { self.to(self.content); } } property <length> y0: self.at; changed y0 => { self.at-end = self.content + self.at - self.height < 40px; } init => { if (root.stick) { self.to(self.content); } }
+            sc := Scroll { content: input.height + 2 * root.pad-y - 4px; property <bool> at-end: true; property <length> long: self.content; changed long => { if (root.stick && self.at-end) { self.to(self.content); } } property <length> y0: self.at; changed y0 => { if (self.height > 40px) { self.at-end = self.content + self.at - self.height < 40px; } } changed height => { if (root.stick && self.at-end) { self.to(self.content); } } init => { if (root.stick) { self.to(self.content); } }
                 if input.text == "" && input.preedit-text == "": Para { x: root.pad-x - 2px; y: root.pad-y - 2px; width: sc.width - 2 * self.x; text: root.hint; color: C.dim; font-family: input.font-family; font-size: input.font-size; line-height-factor: input.line-height-factor; }
                 input := TextInput { accessible-role: none;
                     x: root.pad-x - 2px; y: root.pad-y - 2px; width: sc.width - 2 * self.x; height: max(self.preferred-height, sc.height - 2 * self.y); single-line: false; wrap: word-wrap; read-only: root.read-only; text-cursor-width: 1.5px;
@@ -200,7 +200,7 @@ export component Area inherits Rectangle { // many lines; `stick` keeps the end 
                     changed has-focus => { if (!self.has-focus) { root.left(); } }
                     changed cursor-position-byte-offset => { root.cursor(self.cursor-position-byte-offset); }
                     key-pressed(e) => { return root.key(e); }
-                    cursor-position-changed(p) => { if (p.y + sc.at < 0px) { sc.at = min(0px, -p.y); } else if (p.y + 26px + self.y + sc.at > sc.height) { sc.at = sc.height - p.y - 26px - self.y; } }
+                    cursor-position-changed(p) => { if (!self.has-focus) { return; } if (p.y + sc.at < 0px) { sc.at = min(0px, -p.y); } else if (p.y + 26px + self.y + sc.at > sc.height) { sc.at = sc.height - p.y - 26px - self.y; } }
                 }
             }
         }

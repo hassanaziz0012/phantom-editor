@@ -36,6 +36,11 @@ pub fn closed() { S.with_borrow_mut(|s| { s.toasts.clear(); s.answer = None; s.i
 pub fn enter_now() { enter(page_of(&route())) }
 fn enter(page: &str) { match page { "videos" => videos::enter(), "video" | "upload" => video::enter(), "shorts" => shorts::enter(), "ideas" => ideas::enter(), "channel" => channel::enter(), "jobs" => jobs::enter(), "commands" => commands::enter(), _ => {} } }
 pub fn give_back() { unsafe { libc::malloc_trim(0); } }
+/// With the window closed most of the program isn't used: let go of the pages of its code. What the tray needs is read again.
+pub fn give_back_code() {
+    let (Ok(exe), Ok(maps)) = (std::env::current_exe(), std::fs::read_to_string("/proc/self/maps")) else { return }; let exe = exe.to_string_lossy();
+    for l in maps.lines().filter(|l| l.contains(" r-xp ") && l.ends_with(&*exe)) { if let Some((a, b)) = l.split(' ').next().and_then(|r| r.split_once('-')).and_then(|(a, b)| Some((usize::from_str_radix(a, 16).ok()?, usize::from_str_radix(b, 16).ok()?))) { unsafe { libc::madvise(a as *mut _, b - a, libc::MADV_DONTNEED); } } }
+}
 
 // ── What the engine says ───────────────────────────────────────────────────
 pub fn fill(a: &App) {
@@ -71,7 +76,6 @@ fn take(id: i32) -> Option<Say> { let t = S.with_borrow_mut(|s| s.toasts.iter().
 fn toasts() { if let Some(a) = app() { let list = S.with_borrow(|s| s.toasts.iter().map(|t| Toast { id: t.id, title: (&t.say.title).into(), body: (&t.say.body).into(), error: t.say.error, undo: t.say.undo.is_some(), route: (&t.say.route).into() }).collect()); a.global::<Shell>().set_toasts(rows("toasts", list)) } }
 pub fn note(title: &str, body: &str) { toast(Say { title: title.into(), body: body.into(), ..Default::default() }) }
 pub fn toast_to(title: &str, body: &str, route: &str) { toast(Say { title: title.into(), body: body.into(), route: route.into(), ..Default::default() }) }
-pub fn toast_undo(title: &str, body: &str, undo: impl FnOnce() + 'static) { toast(Say { title: title.into(), body: body.into(), undo: Some(Box::new(undo)), ..Default::default() }) }
 pub fn bad(title: &str) { toast(Say { title: title.into(), error: true, ..Default::default() }) }
 pub fn oops(e: &Fail) { bad(&e.text) }
 pub fn confirm(q: Ask, done: impl FnOnce(bool) + 'static) {
@@ -139,7 +143,6 @@ fn key(a: &App, text: &str, ctrl: bool, alt: bool) -> bool {
     if k == "q" { super::quit(); return true } if k == "w" { super::close(); return true }
     false
 }
-pub fn clipboard(t: &str) { if let Some(a) = app() { a.invoke_copy(t.into()); a.invoke_refocus() } }
 pub fn open_url(u: &str) { if u.starts_with("https://") || u.starts_with("http://") { let _ = std::process::Command::new("xdg-open").arg(u).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().map(|mut c| std::thread::Builder::new().stack_size(64 << 10).spawn(move || c.wait())); } }
 
 pub fn wave(w: f32) -> String { let mut d = String::new(); let mut x = 2f32; while x <= w { d += &format!("{}{x} {:.1} ", if d.is_empty() { 'M' } else { 'L' }, 8. - 5. * ((x - 2.) / 4.8).sin()); x += 2. } d }

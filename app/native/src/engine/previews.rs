@@ -18,11 +18,12 @@ fn chip() -> Option<&'static str> {
         super::jobs::output(Command::new("ffmpeg").args(["-v", "error", "-vaapi_device", &node, "-f", "lavfi", "-i", "testsrc=size=320x240:rate=30", "-frames:v", "5", "-vf", "format=nv12,hwupload", "-c:v", "h264_vaapi", "-f", "null", "-"]), 30).map(|_| node)
     }).as_deref()
 }
-/// `size` is the short side of the copy, `q` how much is left out.
+/// `size` is the short side of the copy, `q` how much is left out. Few threads and no looking ahead: with ffmpeg's usual
+/// settings a 4K file takes over 500 MB while this runs, this way about 250.
 fn encode(from: &Path, to: &Path, size: u32, q: &str) -> io::Result<Child> {
     let mut a: Vec<String> = vec![]; for (p, w) in [("setpriv", vec!["--pdeathsig", "TERM"]), ("nice", vec!["-n", "19"]), ("ionice", vec!["-c", "3"])] { if std::env::var("PATH").unwrap_or_default().split(':').any(|d| Path::new(d).join(p).is_file()) { a.push(p.into()); a.extend(w.into_iter().map(Into::into)) } }
     let scale = format!("scale=w='if(gt(iw,ih),-2,min({size},iw))':h='if(gt(iw,ih),min({size},ih),-2)'"); let mut add = |w: &[&str]| a.extend(w.iter().map(|x| x.to_string())); add(&["ffmpeg", "-v", "error", "-nostdin", "-y"]); let chip = chip(); if let Some(c) = chip { add(&["-vaapi_device", c]) }
-    add(&["-i", &from.to_string_lossy(), "-map", "0:v:0", "-map", "0:a:0?"]); if chip.is_some() { add(&["-vf", &format!("{scale},format=nv12,hwupload"), "-c:v", "h264_vaapi", "-qp", q, "-g", "60", "-keyint_min", "60", "-bf", "0", "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]) } else { add(&["-vf", &scale, "-c:v", "libx264", "-preset", "veryfast", "-crf", q, "-g", "60", "-refs", "1", "-pix_fmt", "yuv420p"]) }
+    add(&["-threads", "2", "-filter_threads", "1", "-i", &from.to_string_lossy(), "-map", "0:v:0", "-map", "0:a:0?"]); if chip.is_some() { add(&["-vf", &format!("{scale},format=nv12,hwupload"), "-c:v", "h264_vaapi", "-qp", q, "-g", "60", "-keyint_min", "60", "-bf", "0", "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]) } else { add(&["-vf", &scale, "-c:v", "libx264", "-preset", "veryfast", "-crf", q, "-g", "60", "-refs", "1", "-pix_fmt", "yuv420p", "-threads", "4", "-x264-params", "rc-lookahead=0:sync-lookahead=0:bframes=0:sliced-threads=1"]) }
     add(&["-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "-f", "mp4", &to.to_string_lossy()]); Command::new(&a[0]).args(&a[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
 }
 
@@ -76,7 +77,7 @@ fn light_copy(rel: &str, f: &Path) -> Option<PathBuf> { let d = &e().previews.li
 pub fn want(url: &str) -> Res<Value> {
     let p: Vec<String> = url.split(['?', '#']).next().unwrap_or("").strip_prefix("/media/").and_then(|p| p.split_once('/')).map_or(vec![], |(a, b)| vec![unquote(a), unquote(b)]); if p.len() < 2 { return Err(Fail::Gone) } let f = library::file(&p[0], &p[1])?; let rel = format!("{}/{}", p[0], p[1]); let v = &e().previews;
     if light_copy(&rel, &f).is_some() { return Ok(json!({"ready": true})) } let m = fs::metadata(&f)?; let n = note(&v.light, &rel); if n.b("failed") && n["source"] == source(&m) { return clash("A lighter copy of this video couldn't be made.") } if free(&v.light) < m.len() / 2 + (2 << 30) { return clash("There isn't enough disk space for a lighter copy.") }
-    let mut now = lock(&v.making); if now.is_none() { *now = Some(rel.clone()); go("light", move || { tidy(&v.light); v.build(&v.light, &rel, &f, 1080, "22", false); *lock(&v.making) = None; e().publish("light", json!({"rel": rel})) }) } Ok(json!({"making": true}))
+    let mut now = lock(&v.making); if now.is_none() { *now = Some(rel.clone()); go("light", move || { tidy(&v.light); v.build(&v.light, &rel, &f, 1080, "23", false); *lock(&v.making) = None; e().publish("light", json!({"rel": rel})) }) } Ok(json!({"making": true}))
 }
 /// Copies not opened for a month, or whose video is gone, make room.
 fn tidy(dir: &Path) { for f in listed(dir) { if name(&f).ends_with(".json") { let n = read_cache(&f); let copy = f.with_extension("mp4"); let old = fs::metadata(&copy).is_ok_and(|m| unix() - m.atime().max(m.mtime()) as f64 > 30. * 86400.); if old || !e().projects.join(n.s("rel")).is_file() { let _ = fs::remove_file(copy); let _ = fs::remove_file(f); } } else if name(&f).ends_with(".part") { let _ = fs::remove_file(f); } } }

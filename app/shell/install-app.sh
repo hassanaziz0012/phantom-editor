@@ -1,8 +1,10 @@
 #!/bin/bash
-# Sets up the Phantom app for this user: engine service, launcher entry, icon and tray autostart.
-# Safe to run again. --uninstall removes what it added (settings and data stay).
+# Builds the Phantom app and sets it up for this user: engine service, launcher entry, icon and tray autostart.
+# Safe to run again (do so after a git pull). --uninstall removes what it added (settings and data stay).
 #
-#   install-app.sh [--role pc|laptop] [--peer <ssh host of the other computer>] [--uninstall]
+#   install-app.sh [--role pc|laptop] [--peer <ssh host of the other computer>] [--binary <phantom-app>] [--uninstall]
+#
+# The first build takes several minutes. --binary uses one that was built on the other computer instead.
 set -euo pipefail
 
 SHELL_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -15,15 +17,16 @@ UNIT="$CONFIG_HOME/systemd/user/phantom-app.service"
 LAUNCHER="$DATA_HOME/applications/phantom.desktop"
 AUTOSTART="$CONFIG_HOME/autostart/phantom-tray.desktop"
 ICON="$DATA_HOME/icons/hicolor/scalable/apps/phantom.svg"
-SHELL_PY="$SHELL_DIR/phantom_shell.py"
+APP="$REPO/app/native/bin/phantom-app"
 
-ROLE="" PEER="" UNINSTALL=""
+ROLE="" PEER="" UNINSTALL="" BINARY=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --role) ROLE="${2:-}"; shift 2 || shift ;;
         --peer) PEER="${2:-}"; shift 2 || shift ;;
+        --binary) BINARY="${2:-}"; shift 2 || shift ;;
         --uninstall) UNINSTALL=1; shift ;;
-        -h | --help) sed -n '2,5p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h | --help) sed -n '2,7p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 2 ;;
     esac
 done
@@ -36,30 +39,45 @@ if [ -n "$PEER" ] && ! [[ "$PEER" =~ ^[A-Za-z0-9_][A-Za-z0-9_.@-]*$ ]]; then
     exit 2
 fi
 
+# Closes the window and tray, also those of the app before it was rebuilt (phantom_shell.py)
+quit_app() {
+    [ ! -x "$APP" ] || "$APP" --quit >/dev/null 2>&1 || true
+    pkill -u "$(id -u)" -f "^/usr/bin/python3 $REPO/app/shell/phantom_shell.py" || true
+}
+
 if [ -n "$UNINSTALL" ]; then
-    /usr/bin/python3 "$SHELL_PY" --quit >/dev/null 2>&1 || true
+    quit_app
     systemctl --user disable --now phantom-app.service >/dev/null 2>&1 || true
-    rm -f "$UNIT" "$LAUNCHER" "$AUTOSTART" "$ICON"
+    rm -f "$UNIT" "$LAUNCHER" "$AUTOSTART" "$ICON" "$APP"
     systemctl --user daemon-reload >/dev/null 2>&1 || true
     echo "Removed. Settings ($APP_CONFIG/app.json) and data (~/.local/share/phantom-app) were kept."
     exit 0
 fi
 
 # --- packages ----------------------------------------------------------------------------------
-PACKAGES=(python-gobject webkit2gtk-4.1 libayatana-appindicator gst-libav gst-plugins-good gst-plugin-va libnotify)
+# To run it, and (without --binary) to build it
+PACKAGES=(fontconfig libpulse libxkbcommon libxkbcommon-x11 wayland libnotify ffmpeg)
+[ -n "$BINARY" ] || PACKAGES+=(rust nasm gcc make pkgconf curl)
 if command -v pacman >/dev/null; then
     missing="$(pacman -T "${PACKAGES[@]}" || true)"
     if [ -n "$missing" ]; then
-        echo "Missing packages. Install them with:"
+        echo "Missing packages. Install them, then run this again:"
         echo "  sudo pacman -S --needed $(echo $missing)"
-        if echo "$missing" | grep -qxE 'python-gobject|webkit2gtk-4.1'; then
-            echo "The window can't run without them. Nothing was changed."
-            exit 1
-        fi
-        echo "Going on: the app works, but the tray, video playback or popups may be missing until then."
+        echo "Nothing was changed."
+        exit 1
     fi
 else
     echo "pacman not found, so packages were not checked."
+fi
+
+# --- the program ---------------------------------------------------------------------------------
+if [ -n "$BINARY" ]; then
+    [ -x "$BINARY" ] || { echo "There is no program at $BINARY." >&2; exit 2; }
+    mkdir -p "$(dirname "$APP")"
+    cp "$BINARY" "$APP.new"
+    mv "$APP.new" "$APP"
+else
+    "$REPO/app/native/build.sh"
 fi
 
 # --- which computer is this --------------------------------------------------------------------
@@ -110,6 +128,7 @@ place() {
     sed -e "s|@REPO@|$escaped|g" -e "s|@PATH@|$path|g" "$1" >"$2.tmp"
     mv "$2.tmp" "$2"
 }
+quit_app
 place "$SHELL_DIR/phantom-app.service" "$UNIT"
 place "$SHELL_DIR/phantom.desktop" "$LAUNCHER"
 place "$SHELL_DIR/phantom-tray.desktop" "$AUTOSTART"
@@ -120,7 +139,6 @@ systemctl --user daemon-reload
 systemctl --user enable phantom-app.service
 systemctl --user restart phantom-app.service
 if [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
-    /usr/bin/python3 "$SHELL_PY" --quit >/dev/null 2>&1 || true
-    setsid -f /usr/bin/python3 "$SHELL_PY" --tray >/dev/null 2>&1 </dev/null || true
+    setsid -f "$APP" --tray >/dev/null 2>&1 </dev/null || true
 fi
 echo "Installed. Open Phantom from the launcher or run: phantom app"

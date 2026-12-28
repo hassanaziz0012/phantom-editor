@@ -78,11 +78,19 @@ static int next_frame(Reader *r, AVFrame *f) { // 1 = a frame, 0 = the end
         av_packet_unref(r->p);
     }
 }
-// Keep only whole pictures: no waiting pictures in memory, but the video moves in steps
+// For files that are too heavy: whole pictures only, one at a time, and nothing kept in between. The video moves in steps.
 static void keyframes_only(Reader *r) {
     AVStream *st = r->file->f->streams[r->file->stream[0]]; avcodec_free_context(&r->d);
-    r->d = avcodec_alloc_context3(avcodec_find_decoder(st->codecpar->codec_id)); avcodec_parameters_to_context(r->d, st->codecpar); r->d->thread_count = 1; r->d->pkt_timebase = st->time_base;
-    r->d->skip_frame = AVDISCARD_NONKEY; r->d->flags |= AV_CODEC_FLAG_LOW_DELAY; avcodec_open2(r->d, NULL, NULL);
+    r->d = avcodec_alloc_context3(avcodec_find_decoder(st->codecpar->codec_id)); avcodec_parameters_to_context(r->d, st->codecpar); r->d->thread_count = 1; r->d->pkt_timebase = st->time_base; avcodec_open2(r->d, NULL, NULL);
+}
+static int next_keyframe(Reader *r, AVFrame *f) {
+    av_frame_unref(f);
+    while (next_packet(r)) {
+        if (!(r->p->flags & AV_PKT_FLAG_KEY)) continue;
+        avcodec_flush_buffers(r->d); int sent = avcodec_send_packet(r->d, r->p); av_packet_unref(r->p); avcodec_send_packet(r->d, NULL);
+        if (sent >= 0 && avcodec_receive_frame(r->d, f) >= 0) return 1;
+    }
+    return 0;
 }
 static double when(Reader *r, AVFrame *f) { return f->best_effort_timestamp == AV_NOPTS_VALUE ? 0 : f->best_effort_timestamp * r->base - r->start; }
 
@@ -107,7 +115,7 @@ static void *video_main(void *arg) {
     pthread_mutex_lock(&p->m); p->file = x; if (x && x->f->duration > 0) p->length = x->f->duration / 1e6; pthread_mutex_unlock(&p->m);
     int fine = reader_open(&r, x, 0);
     // A first look: how much memory do this file's pictures need? Shown one by one when that's too much.
-    if (fine && !p->target) {
+    if (fine) {
         AVCodecParameters *c = x->f->streams[x->stream[0]]->codecpar; double one = c->width * (double)c->height * 1.5;
         if (one * 5 > p->budget) p->heavy = 1; else if (next_frame(&r, f)) { have = 1; if (one * (r.d->refs + r.d->has_b_frames + 3) > p->budget) p->heavy = 1; }
         if (p->heavy) { av_frame_unref(f); keyframes_only(&r); have = 0; reader_seek(&r, 0, 0); pthread_mutex_lock(&x->m); line_clear(x); av_seek_frame(x->f, x->stream[0], 0, AVSEEK_FLAG_BACKWARD); pthread_mutex_unlock(&x->m); }
@@ -117,15 +125,15 @@ static void *video_main(void *arg) {
     while (!p->quit) {
         double target = p->target;
         if (gen != p->gen) { // start, or he picked another place: show that picture at once
-            int first = gen < 0; gen = p->gen; pthread_mutex_unlock(&p->m);
+            int first = gen < 0 && !p->gen; gen = p->gen; pthread_mutex_unlock(&p->m);
             if (!first) reader_seek(&r, target, gen);
-            if (!first || !have) while ((have = next_frame(&r, f)) && !p->quit && !p->heavy && when(&r, f) < target - 0.001) {}
+            if (!first || !have) while ((have = p->heavy ? next_keyframe(&r, f) : next_frame(&r, f)) && !p->quit && !p->heavy && when(&r, f) < target - 0.001) {}
             pthread_mutex_lock(&p->m); if (gen != p->gen) continue;
             p->redraw = 1;
         }
         if (p->redraw && have) { p->redraw = 0; int w = p->w, h = p->h; pthread_mutex_unlock(&p->m); draw(p, &sws, f, w, h); pthread_mutex_lock(&p->m); continue; }
         if (!p->playing || !have) { if (p->playing && !have && (!p->heavy || clock_now(p) >= p->length)) { p->at = p->length; p->playing = 0; } else if (p->playing) { nap(p, 0.2); continue; } pthread_cond_wait(&p->c, &p->m); continue; }
-        pthread_mutex_unlock(&p->m); have = next_frame(&r, f); pthread_mutex_lock(&p->m);
+        pthread_mutex_unlock(&p->m); have = p->heavy ? next_keyframe(&r, f) : next_frame(&r, f); pthread_mutex_lock(&p->m);
         if (!have) continue;
         double t = when(&r, f), wait;
         while (!p->quit && gen == p->gen && p->playing && !p->redraw && (wait = (t - clock_now(p)) / p->rate) > 0.001) nap(p, FFMIN(wait, 0.5));

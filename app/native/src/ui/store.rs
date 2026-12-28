@@ -1,7 +1,7 @@
 //! What the engine answered last, one entry per address, shared by every screen.
 use super::{api, refresh, shell};
 use crate::{json::J, net::Fail};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{cell::RefCell, collections::{BTreeMap, BTreeSet, HashSet}, rc::Rc};
 
 #[derive(Default)]
@@ -70,4 +70,3 @@ pub fn event(name: &str, d: Value) {
         _ => {}
     }
 }
-pub fn sheet_refresh(what: &str) -> Value { json!({ "what": what }) }

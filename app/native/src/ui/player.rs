@@ -5,7 +5,7 @@ use std::{ffi::{CString, c_char, c_double, c_int, c_long, c_void}, sync::{Arc, M
 
 type Pixels = SharedPixelBuffer<Rgb8Pixel>;
 /// Pictures waiting inside a video take room; past this much it's shown in steps while a lighter copy is made.
-const BUDGET: c_long = 40 << 20;
+const BUDGET: c_long = 30 << 20;
 static NOW: AtomicU64 = AtomicU64::new(0);   // the video on show; pictures of an older one are dropped
 struct Shown { id: u64, making: Option<Pixels>, ready: Arc<Mutex<Option<Pixels>>>, queued: Arc<AtomicBool> }
 unsafe extern "C" {

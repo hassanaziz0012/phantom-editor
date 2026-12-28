@@ -7,3 +7,5 @@ This project is (and probably always will be) a work-in-progress. As my content 
 ## Author
 
 Built by [Hassan Aziz](https://hassandev.me).
+
+The [desktop app](docs/app.md)'s window is made with [Slint](https://slint.dev).
