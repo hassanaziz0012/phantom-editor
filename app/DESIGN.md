@@ -3,7 +3,7 @@
 The target look for the Phantom window: **Material 3 Expressive, dark, blue**. Picked over
 Linear and macOS styles on 28 December 2026. The first version was warm yellow; blue replaced it the same day.
 
-**Status: being built.** Steps 1 to 4 of the redesign order are done: everything but Channel, Jobs, All commands and Settings.
+**Status: built.** All five steps of the redesign order are done, on every screen.
 This file replaces the older look ("calm dark studio" in `docs/app-plan.md`).
 
 Before designing, load the `m3-desktop` skill (it loads `m3-expressive`). They hold the general rules.
@@ -164,7 +164,7 @@ Keep every shortcut the app has: `Ctrl+K`, `/`, `?`, `G` then a letter, and each
 the palette. Focus ring: 2px `--on-surface`, 2px away from the control. Inside the hero it is `--on-hero`,
 because a light ring can't be seen there.
 
-## Redesign order, when it starts
+## Redesign order
 
 1. Tokens, font, icons and the shared pieces in `app/web/js/ui.js`.
 2. Rail and Today. **Stop for approval.**

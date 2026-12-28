@@ -11,7 +11,7 @@ export function Verdict({ next }) {
     <p class="dim">${now ? `The last video has gone quiet.${slot ? ` Best slot: ${when(slot)}.` : ''}` : next.verdict === 'wait' ? 'The last video is still getting pushed.' : 'The channel numbers are behind.'}</p>`;
 }
 /** How a number moved, always with a sign. `worse`: it clearly fell, by 5% or more. */
-function change(now, was, points) {
+export function change(now, was, points) {
   if (now == null || was == null || (!points && !was)) return null;
   const d = points ? now - was : ((now - was) / Math.abs(was)) * 100;
   if (Math.abs(d) < 0.05) return { text: 'same', dir: '' };
