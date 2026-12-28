@@ -10,7 +10,7 @@ static NOW: AtomicU64 = AtomicU64::new(0);   // the video on show; pictures of a
 struct Shown { id: u64, making: Option<Pixels>, ready: Arc<Mutex<Option<Pixels>>>, queued: Arc<AtomicBool> }
 unsafe extern "C" {
     fn pl_open(path: *const c_char, w: c_int, h: c_int, budget: c_long, give: extern "C" fn(*mut c_void, c_int, c_int) -> *mut u8, done: extern "C" fn(*mut c_void), user: *mut c_void) -> *mut c_void;
-    fn pl_play(p: *mut c_void, on: c_int); fn pl_seek(p: *mut c_void, t: c_double); fn pl_resize(p: *mut c_void, w: c_int, h: c_int); fn pl_rate(p: *mut c_void, r: c_double); fn pl_mute(p: *mut c_void, on: c_int);
+    fn pl_play(p: *mut c_void, on: c_int); fn pl_seek(p: *mut c_void, t: c_double); fn pl_resize(p: *mut c_void, w: c_int, h: c_int); fn pl_rate(p: *mut c_void, r: c_double); fn pl_mute(p: *mut c_void, on: c_int); fn pl_cover(p: *mut c_void, on: c_int);
     fn pl_times(p: *mut c_void, at: *mut c_double, length: *mut c_double, playing: *mut c_int) -> c_int; fn pl_close(p: *mut c_void);
 }
 extern "C" fn give(user: *mut c_void, w: c_int, h: c_int) -> *mut u8 { let s = unsafe { &mut *(user as *mut Shown) }; s.making.insert(Pixels::new(w as u32, h as u32)).make_mut_bytes().as_mut_ptr() }
@@ -26,32 +26,32 @@ unsafe impl Send for Raw {}
 impl Drop for Raw { fn drop(&mut self) { unsafe { pl_close(self.p); drop(Box::from_raw(self.shown)) } } }
 
 /// What to play and what's drawn on its line.
-#[derive(Clone, Default, PartialEq)] pub struct Film { pub url: String, pub length: f64, pub marks: Vec<Mark>, pub cuts: Vec<Cut>, pub pending: Option<f64>, pub skip_cuts: bool }
-#[derive(Default)] struct State { raw: Option<Raw>, film: Film, size: (i32, i32), playing: bool, muted: bool, rate: f64, tick: Option<Timer>, start: f64, light: bool, failed: Option<Box<dyn Fn()>> }
+#[derive(Clone, Default, PartialEq)] pub struct Film { pub url: String, pub length: f64, pub marks: Vec<Mark>, pub cuts: Vec<Cut>, pub pending: Option<f64>, pub skip_cuts: bool, pub parts: Vec<(f64, f64)>, pub cover: bool, pub play: bool } // parts: only these seconds, one after the other
+#[derive(Default)] struct State { raw: Option<Raw>, film: Film, size: (i32, i32), playing: bool, muted: bool, rate: f64, part: usize, tick: Option<Timer>, start: f64, light: bool, failed: Option<Box<dyn Fn()>> }
 thread_local! { static S: RefCell<State> = RefCell::default(); }
 
 /// Show this film. The same one again only updates the marks; None closes the player.
 pub fn show(film: Option<Film>) {
     let Some(a) = app() else { return }; let p = a.global::<Play>();
     let Some(film) = film else { return close() };
-    let same = S.with_borrow_mut(|s| { let same = s.film.url == film.url && (s.raw.is_some() || s.size.0 < 16); s.film = film.clone(); same });
+    let same = S.with_borrow_mut(|s| { let same = s.film.url == film.url && (s.raw.is_some() || s.size.0 < 16); if same && s.film.cover != film.cover && let Some(r) = &s.raw { unsafe { pl_cover(r.p, film.cover as c_int) } } s.film = film.clone(); same });
     p.set_marks(rows("play/marks", film.marks)); p.set_cuts(rows("play/cuts", film.cuts)); p.set_pending(film.pending.map_or(-1., |x| x as f32));
     if same && p.get_open() { return }
     p.set_open(true); p.set_length(film.length as f32); p.set_total(format::clock(Some(film.length), false).into()); start()
 }
 fn start() {
-    let Some(a) = app() else { return }; let p = a.global::<Play>(); drop_raw(); S.with_borrow_mut(|s| { s.light = false; s.playing = false; if s.rate == 0. { s.rate = 1. } });
+    let Some(a) = app() else { return }; let p = a.global::<Play>(); drop_raw(); S.with_borrow_mut(|s| { s.light = false; s.part = 0; s.start = s.film.parts.first().map_or(0., |p| p.0); s.playing = s.film.play; if s.rate == 0. { s.rate = 1. } });
     p.set_playing(false); p.set_bad(false); p.set_heavy(false); p.set_at(0.); p.set_clock("0:00".into()); p.set_frame(Image::default()); open_url()
 }
 fn open_url() {
     let id = next_id(); NOW.store(id, Ordering::Relaxed);
     S.with_borrow_mut(|s| {
         if s.size.0 < 16 || s.film.url.is_empty() { return }
-        let url = if s.light { s.film.url.replacen("/media/", "/light/", 1) } else { s.film.url.clone() }; let Ok(path) = CString::new(if url.starts_with('/') { net::address(&url) } else { url }) else { return };
+        let url = if s.light { s.film.url.replacen("/media/", "/light/", 1) } else { s.film.url.clone() }; let url = url.split('#').next().unwrap_or("").to_string(); let Ok(path) = CString::new(if url.starts_with('/') { net::address(&url) } else { url }) else { return };
         let shown = Box::into_raw(Box::new(Shown { id, making: None, ready: Default::default(), queued: Default::default() }));
         let raw = Raw { p: unsafe { pl_open(path.as_ptr(), s.size.0, s.size.1, BUDGET, give, done, shown as *mut c_void) }, shown };
-        unsafe { pl_rate(raw.p, s.rate); pl_mute(raw.p, s.muted as c_int); if s.start > 0. { pl_seek(raw.p, s.start) } if s.playing { pl_play(raw.p, 1) } }
-        s.start = 0.; s.raw = Some(raw); s.tick.get_or_insert_default().start(TimerMode::Repeated, Duration::from_millis(100), tick);
+        unsafe { pl_rate(raw.p, s.rate); pl_mute(raw.p, s.muted as c_int); pl_cover(raw.p, s.film.cover as c_int); if s.start > 0. { pl_seek(raw.p, s.start) } if s.playing { pl_play(raw.p, 1) } }
+        s.start = 0.; s.raw = Some(raw); s.tick.get_or_insert_default().start(TimerMode::Repeated, Duration::from_millis(if s.film.parts.is_empty() { 100 } else { 30 }), tick);
     })
 }
 /// Closing may wait for a slow read, so it happens beside the window.
@@ -70,10 +70,15 @@ pub fn play_from(t: f64) { seek(t); set_playing(true) }
 pub fn toggle() { let on = S.with_borrow(|s| s.playing); set_playing(!on) }
 /// Ten times a second is enough for the clock and the line, and only while it plays.
 fn tick() {
+    // From the end of one part to the start of the next, as the finished Short will play
+    if let Some((t, _, on, _)) = times() {
+        let jump = S.with_borrow_mut(|s| { let e = s.film.parts.get(s.part)?.1; if !on || t < e - 0.03 { return None } let last = s.part + 1 >= s.film.parts.len(); s.part = if last { 0 } else { s.part + 1 }; if last { s.playing = false } if let Some(r) = &s.raw { unsafe { if last { pl_play(r.p, 0) } pl_seek(r.p, s.film.parts[s.part].0) } } Some(()) }); let _ = jump;
+    }
     let (Some(a), Some((at, len, on, state))) = (app(), times()) else { return }; let p = a.global::<Play>();
     let skip = S.with_borrow_mut(|s| { s.playing = on; if on && s.film.skip_cuts { s.film.cuts.iter().find(|c| at >= c.start as f64 && at < c.end as f64 - 0.05).map(|c| c.end as f64) } else { None } });
     if let Some(t) = skip { S.with_borrow(|s| if let Some(r) = &s.raw { unsafe { pl_seek(r.p, t) } }) }
-    if len > 0. { p.set_length(len as f32); p.set_total(format::clock(Some(len), false).into()) } p.set_at(at as f32); p.set_playing(on); p.set_clock(format::clock(Some(at), !on).into());
+    let parts = S.with_borrow(|s| (!s.film.parts.is_empty()).then(|| { let before: f64 = s.film.parts[..s.part].iter().map(|x| x.1 - x.0).sum(); (before + (at - s.film.parts[s.part].0).max(0.), s.film.parts.iter().map(|x| x.1 - x.0).sum::<f64>()) })); let (at, len) = parts.map_or((at, len), |(a, l)| (a.min(l), l)); let whole = parts.is_some();
+    if len > 0. { p.set_length(len as f32); p.set_total(format::clock(Some(len), false).into()) } p.set_at(at as f32); p.set_playing(on); p.set_clock(format::clock(Some(at), !on && !whole).into());
     let (light, bad) = (S.with_borrow(|s| s.light), state & 2 != 0);
     if (state & 4 != 0 || bad) && !light && p.get_open() { want_light(bad) } else if bad { p.set_bad(true) }
     if !on && state & 1 != 0 { S.with_borrow(|s| if let Some(t) = &s.tick { t.stop() }) } else { S.with_borrow(|s| if let Some(t) = &s.tick && !t.running() { t.restart() }) }
@@ -82,7 +87,7 @@ fn tick() {
 fn want_light(bad: bool) {
     let Some(a) = app() else { return }; let p = a.global::<Play>(); if p.get_heavy() || p.get_bad() { return } p.set_heavy(true);
     fn look(id: u64, bad: bool) {
-        if NOW.load(Ordering::Relaxed) != id { return } let url = S.with_borrow(|s| s.film.url.clone());
+        if NOW.load(Ordering::Relaxed) != id { return } let url = S.with_borrow(|s| s.film.url.split('#').next().unwrap_or("").to_string());
         api("POST", "/api/light", Some(json!({ "url": url })), move |r| {
             if NOW.load(Ordering::Relaxed) != id { return } let Some(a) = app() else { return }; let p = a.global::<Play>();
             match r {
@@ -94,6 +99,12 @@ fn want_light(bad: bool) {
     }
     look(NOW.load(Ordering::Relaxed), bad)
 }
+/// Move inside a Short: `t` counts only the parts that play.
+pub fn seek_part(t: f64) {
+    let to = S.with_borrow_mut(|s| { let all: f64 = s.film.parts.iter().map(|x| x.1 - x.0).sum(); let mut t = t.clamp(0., (all - 0.1).max(0.)); let mut n = 0; while n + 1 < s.film.parts.len() && t > s.film.parts[n].1 - s.film.parts[n].0 { t -= s.film.parts[n].1 - s.film.parts[n].0; n += 1 } s.part = n; s.film.parts.get(n).map(|p| p.0 + t) });
+    match to { Some(t) => S.with_borrow(|s| if let Some(r) = &s.raw { unsafe { pl_seek(r.p, t) } }), None => seek(t) } tick()
+}
+pub fn at_part() -> f64 { app().map_or(0., |a| a.global::<Play>().get_at() as f64) }
 fn hop(d: i32) { let mut m: Vec<f64> = S.with_borrow(|s| s.film.marks.iter().map(|m| m.at as f64).collect()); m.sort_by(f64::total_cmp); let t = at(); if let Some(x) = if d > 0 { m.into_iter().find(|x| *x > t + 0.3) } else { m.into_iter().rev().find(|x| *x < t - 1.2) } { seek(x) } }
 fn mute() { let on = S.with_borrow_mut(|s| { s.muted = !s.muted; if let Some(r) = &s.raw { unsafe { pl_mute(r.p, s.muted as c_int) } } s.muted }); if let Some(a) = app() { a.global::<Play>().set_muted(on) } }
 fn full() { if let Some(a) = app() { let p = a.global::<Play>(); let on = !p.get_full(); p.set_full(on); a.window().set_fullscreen(on) } }

@@ -1,0 +1,84 @@
+// The Shorts desk: pick candidates, then approve what was rendered.
+import { C, Win, T, Body, Para, Strong, Title, Label, LabelBold, Section, Work } from "theme.slint";
+import { Ic, Layer, Ring, Press, Btn, Do, Bar, Tabs, TabItem, Area, Check, Empty, Problem, Scroll, LinkText, Head } from "pieces.slint";
+import { Shell, Sheet } from "shell.slint";
+import { Play, Screen } from "player.slint";
+
+export struct ClipRow { head: string, id: string, title: string, score: string, dur: string, said: string, yes: bool }
+export struct ScoreRow { name: string, v: float, text: string }
+export struct BatchClip { title: string, dur: string }
+export struct BatchPart { name: string, clips: [BatchClip] }
+
+export global Shorts {
+    in property <string> trouble; callback retry; in property <string> problem; in property <bool> ready; in property <string> mode: "pick"; in property <[TabItem]> tabs; callback set-mode(string); in property <string> saving; in property <string> batch; in property <bool> batch-go; callback open-batch;
+    in property <[ClipRow]> queue; in property <int> at: -1; callback pick(int); callback decide(bool); callback undo; in property <string> left; in property <bool> some-left; in property <string> state;
+    in property <string> no-media; in property <bool> own; in property <bool> wide; callback set-wide(bool); in property <[float]> joins; callback seek(float); callback toggle;
+    in property <string> title; in property <bool> edit; in-out property <string> draft; in property <int> draft-length; callback set-edit(bool); callback save-title; callback typed;
+    in property <string> hook; in property <string> clip-problem; in property <string> score; in property <string> verdict; in property <[ScoreRow]> scores; in property <string> reason; in property <string> idea; in property <string> said; in property <string> from; in property <string> from-times;
+    in property <string> batch-title; in property <string> batch-say; in property <[BatchPart]> batch-parts; in property <bool> batch-post; in property <bool> broll; callback set-broll(bool); in property <string> batch-yes; callback start;
+}
+export component Desk inherits Rectangle { // a page that fills the window: a heading row, and the rest below it
+    in property <string> title; property <length> most: Win.w >= 1900px ? 1900px : 1680px; out property <length> w: min(most, root.width) - 52px; out property <length> h: root.height - (Win.lower ? 16px : 28px) - 64px;
+    property <length> x0: (root.width - min(most, root.width)) / 2 + 28px; clip: true;
+    in property <length> extra;
+    Work { x: root.x0; y: Win.lower ? 16px : 28px; height: 52px; text: root.title; }
+    out property <length> title-w: tm.preferred-width; tm := Work { visible: false; text: root.title; }
+    Rectangle { x: root.x0; y: (Win.lower ? 16px : 28px) + 64px; width: root.w; height: root.h; @children }
+}
+component QueueItem inherits Rectangle {
+    in property <ClipRow> c; in property <bool> on; callback clicked; border-radius: 16px; background: on ? C.second : transparent; property <color> ink: on ? C.on-second : C.text;
+    VerticalLayout { padding: 10px; padding-left: 16px; padding-right: 16px; spacing: 2px;
+        if root.c.said == "" || root.on: Strong { text: root.c.title; color: root.ink; wrap: word-wrap; max-lines: 2; overflow: elide; min-width: 0px; } if root.c.said != "" && !root.on: Body { text: root.c.title; color: C.dim; wrap: word-wrap; max-lines: 2; overflow: elide; min-width: 0px; }
+        if root.c.said != "": Label { text: root.c.said; color: root.on ? root.ink : root.c.yes ? C.tertiary : C.dim; } if root.c.said == "": HorizontalLayout { spacing: 6px; alignment: start; LabelBold { text: root.c.score; color: root.on ? root.ink : C.dim; } Label { text: root.c.dur; color: root.on ? root.ink : C.dim; } } }
+    Layer { width: 100%; height: 100%; border-radius: 16px; ink: root.ink; hover: p.hover; press: p.down || p.focused; } Ring { on: p.focused; r: 12px; } p := Press { width: 100%; height: 100%; name: root.c.title; clicked => { root.clicked(); } }
+}
+component Phone inherits Rectangle {
+    in property <length> most-w; in property <length> h; property <length> pw: min(h * 9 / 16, most-w); height: h; width: pw;
+    if Shorts.no-media != "": Rectangle { border-radius: 28px; background: C.container; VerticalLayout { padding: 24px; alignment: center; Para { text: Shorts.no-media; color: C.dim; horizontal-alignment: center; } } }
+    if Shorts.no-media == "": Rectangle { border-radius: 28px; clip: true; background: C.screen; Screen { width: 100%; height: 100%; } ta := TouchArea { mouse-cursor: pointer; clicked => { Shorts.toggle(); } }
+        if !Play.playing && !Play.bad: Rectangle { width: 72px; height: 72px; border-radius: ta.has-hover ? 20px : 36px; animate border-radius { duration: 350ms; easing: cubic-bezier(0.42, 1.67, 0.21, 0.90); } background: C.surface.with-alpha(0.8); Ic { n: "play"; s: 36px; fill: true; } } }
+}
+component Why inherits Rectangle {
+    in property <length> most-h; background: C.container; border-radius: 28px; height: min(most-h, l.preferred-height); clip: true; property <length> pad: Win.narrow ? 20px : 24px; property <length> in: root.width - 2 * pad;
+    Scroll { content: l.preferred-height; l := VerticalLayout { y: 0px; width: root.width; height: self.preferred-height; padding: root.pad; alignment: start;
+        if !Shorts.edit: ht := TouchArea { mouse-cursor: pointer; clicked => { Shorts.set-edit(true); } VerticalLayout { Section { text: Shorts.title; wrap: word-wrap; min-width: 0px; color: ht.has-hover ? C.primary : C.text; } } }
+        if Shorts.edit: VerticalLayout { spacing: 6px; Area { height: 78px; big: true; focus-now: true; name: "Title"; text <=> Shorts.draft; edited => { Shorts.typed(); } left => { Shorts.save-title(); } key(e) => { if (e.text == Key.Return) { Shorts.save-title(); return accept; } if (e.text == Key.Escape) { Shorts.set-edit(false); return accept; } return reject; } } Body { text: Shorts.draft-length + "/100, Enter saves"; color: Shorts.draft-length > 100 ? C.error : C.dim; } }
+        if Shorts.hook != "": Rectangle { height: 8px; } if Shorts.hook != "": Para { text: Shorts.hook; color: C.dim; }
+        if Shorts.clip-problem != "": Rectangle { height: 12px; } if Shorts.clip-problem != "": Problem { text: Shorts.clip-problem; }
+        Rectangle { height: 20px; }
+        HorizontalLayout { height: 46px; spacing: 12px; alignment: start; VerticalLayout { padding-top: 21px; Body { text: "Score"; color: C.dim; height: 20px; } } T { text: Shorts.score; font-family: "Phantom 750"; font-size: 38px; letter-spacing: -0.76px; line: 1.033; } VerticalLayout { padding-top: 21px; Body { text: Shorts.verdict; color: C.dim; height: 20px; } } }
+        for s in Shorts.scores: HorizontalLayout { padding-top: 8px; spacing: 12px; Body { width: 96px; text: s.name; color: C.dim; } VerticalLayout { horizontal-stretch: 1; alignment: center; Rectangle { height: 4px; border-radius: 2px; background: C.highest; Rectangle { x: 0; width: parent.width * s.v; border-radius: 2px; background: C.dim; } } } Body { width: 26px; text: s.text; horizontal-alignment: right; } }
+        if Shorts.reason != "": VerticalLayout { padding-top: 24px; spacing: 8px; Head { text: "Why it could work"; } Para { text: Shorts.reason; } }
+        if Shorts.idea != "": VerticalLayout { padding-top: 24px; spacing: 8px; Head { text: "What it's about"; } Para { text: Shorts.idea; } }
+        if Shorts.said != "": VerticalLayout { padding-top: 24px; spacing: 8px; Head { text: "What you say"; } Para { text: Shorts.said; color: C.dim; } }
+        Rectangle { height: 24px; }
+        HorizontalLayout { spacing: 4px; alignment: start; Label { text: "From"; } LinkText { small: true; line-always: true; ink: C.dim; text: Shorts.from; clicked => { Do.go("/video/" + Shorts.from); } } }
+        if Shorts.from-times != "": Label { text: Shorts.from-times; wrap: word-wrap; min-width: 0px; } } }
+}
+export component ShortsPage inherits Desk {
+    title: "Shorts"; property <length> gap: Win.narrow ? 16px : 24px; property <length> qw: Win.narrow ? 200px : 280px; property <length> ww: Win.narrow ? 272px : 412px; property <length> mid: root.w - qw - ww - 2 * gap; property <length> mw: min(380px, mid);
+    HorizontalLayout { x: root.title-w + 12px; y: -58px; width: root.w - self.x; height: 40px; spacing: 8px; Tabs { items: Shorts.tabs; value: Shorts.mode; picked(k) => { Shorts.set-mode(k); } } Rectangle { horizontal-stretch: 1; } if Shorts.saving != "": Label { text: Shorts.saving; } if Shorts.batch != "": Btn { kind: Shorts.batch-go ? "go" : ""; label: Shorts.batch; clicked => { Shorts.open-batch(); } } }
+    if Shorts.trouble != "": Problem { y: 0px; width: 100%; height: self.preferred-height; text: Shorts.trouble; button: "Try again"; clicked => { Shorts.retry(); } }
+    property <length> top: Shorts.problem != "" ? 56px : 0px; if Shorts.problem != "": Problem { y: 0px; width: 100%; height: 40px; text: Shorts.problem; }
+    if Shorts.ready && Shorts.queue.length == 0: Empty { x: 24px; y: root.top; width: parent.width - 24px; height: self.preferred-height; icon: "shorts"; title: Shorts.mode == "pick" ? "Nothing to pick" : "Nothing to approve"; text: Shorts.mode == "pick" ? "New candidates show up here after a video is planned for Shorts." : "Rendered Shorts land here to watch before they go out."; button: Shorts.mode == "pick" ? "See rendered Shorts" : "Pick more Shorts"; clicked => { Shorts.set-mode(Shorts.mode == "pick" ? "approve" : "pick"); } }
+    if Shorts.ready && Shorts.queue.length > 0: Rectangle { y: root.top; height: root.h - root.top;
+        qs := Scroll { x: -12px; width: root.qw + 12px; bar: false; content: ql.preferred-height; ql := VerticalLayout { y: 0px; width: parent.width; height: self.preferred-height; padding-bottom: 24px; alignment: start;
+            for c[i] in Shorts.queue: VerticalLayout { if c.head != "": HorizontalLayout { padding: 6px; padding-top: i == 0 ? 4px : 16px; padding-left: 16px; padding-right: 16px; Label { text: c.head; overflow: elide; min-width: 0px; } }
+                it := QueueItem { property <bool> here: i == Shorts.at; on: here; c: c; clicked => { Shorts.pick(i); } changed here => { if (self.here) { self.show(); } } init => { if (self.here) { tm.start(); } } tm := Timer { interval: 30ms; running: false; triggered => { self.stop(); it.show(); } }
+                    function show() { let y = it.absolute-position.y - qs.absolute-position.y; if (y < 28px) { qs.to(-qs.at + y - 28px); } else if (y + it.height > qs.height - 12px) { qs.to(-qs.at + y + it.height - qs.height + 12px); } } } } } }
+        stage := Rectangle { x: root.qw + root.gap; width: root.mid; property <length> ph: parent.height - 160px;
+            Phone { y: 0px; h: stage.ph; most-w: stage.width; }
+            Rectangle { y: stage.ph + 4px; width: root.mw; height: 20px; visible: Shorts.no-media == ""; Rectangle { y: 8px; height: 4px; border-radius: 2px; background: C.highest; } Rectangle { x: 0; y: 8px; height: 4px; border-radius: 2px; background: C.text; width: Play.length > 0 ? parent.width * min(1, Play.at / Play.length) : 0px; } for j in Shorts.joins: Rectangle { x: parent.width * j; y: 6px; width: 2px; height: 8px; background: C.surface; } rt := TouchArea { mouse-cursor: pointer; pointer-event(e) => { if (e.kind == PointerEventKind.down) { Shorts.seek(self.mouse-x / self.width); } } moved => { if (self.pressed) { Shorts.seek(max(0, min(1, self.mouse-x / self.width))); } } } }
+            HorizontalLayout { y: stage.ph + 24px; width: root.mw; height: 20px; visible: Shorts.no-media == ""; spacing: 3px; LabelBold { text: Play.clock; vertical-alignment: TextVerticalAlignment.top; } Label { text: "/ " + Play.total; vertical-alignment: TextVerticalAlignment.top; horizontal-stretch: 1; } if !Shorts.own: LinkText { small: true; ink: C.primary; text: Shorts.wide ? "Crop to 9:16" : "Show full frame"; clicked => { Shorts.set-wide(!Shorts.wide); } } }
+            HorizontalLayout { y: stage.ph + 52px; width: root.mw; height: 56px; spacing: 8px; property <length> h: Win.lower ? 48px : 56px;
+                Btn { width: (root.mw - 8px) / 2; h: parent.h; large-type: true; label: Shorts.mode == "pick" ? "Discard" : "Reject"; cap: "D"; was: Shorts.state == "no"; clicked => { Shorts.decide(false); } } Btn { width: (root.mw - 8px) / 2; h: parent.h; large-type: true; kind: Shorts.some-left ? "go" : ""; label: Shorts.mode == "pick" ? "Select" : "Approve"; cap: "S"; was: Shorts.state == "yes"; clicked => { Shorts.decide(true); } } }
+            HorizontalLayout { y: stage.ph + 112px; width: root.mw; height: 32px; padding-left: -12px; Btn { h: 32px; kind: "plain"; icon: "undo"; label: "Undo"; clicked => { Shorts.undo(); } } Rectangle { horizontal-stretch: 1; } Label { text: Shorts.left; } } }
+        Why { x: root.w - root.ww; y: 0px; width: root.ww; most-h: parent.height - 24px; } }
+}
+export component Batch inherits Sheet {
+    title: Shorts.batch-title; body-h: bl.preferred-height; close => { Shell.closed(); }
+    bl := VerticalLayout { width: 100%; height: 100%; alignment: start; Para { text: Shorts.batch-say; color: C.dim; } Rectangle { height: 16px; }
+        Rectangle { height: min(Win.h * 0.44, wl.preferred-height); Scroll { content: wl.preferred-height; wl := VerticalLayout { y: 0px; width: parent.width; height: self.preferred-height; alignment: start; for p[n] in Shorts.batch-parts: VerticalLayout { padding-top: n == 0 ? 0px : 24px; spacing: 8px; Head { text: p.name; } VerticalLayout { spacing: 3px; for c[i] in p.clips: Rectangle { background: C.highest; border-top-left-radius: i == 0 ? 16px : 6px; border-top-right-radius: i == 0 ? 16px : 6px; border-bottom-left-radius: i == p.clips.length - 1 ? 16px : 6px; border-bottom-right-radius: self.border-bottom-left-radius; HorizontalLayout { padding: 10px; padding-left: 14px; padding-right: 14px; spacing: 16px; Para { horizontal-stretch: 1; text: c.title; } Label { text: c.dur; } } } } } } } }
+        Rectangle { height: 16px; } if !Shorts.batch-post: Check { label: "Let Claude add B-roll (takes longer)"; on: Shorts.broll; flip(v) => { Shorts.set-broll(v); } } Rectangle { height: 24px; }
+        HorizontalLayout { alignment: end; spacing: 8px; Btn { label: "Cancel"; clicked => { Shell.closed(); } } Btn { kind: "go"; label: Shorts.batch-yes; clicked => { Shorts.start(); } init => { self.grab(); } } } }
+}

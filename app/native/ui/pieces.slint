@@ -13,6 +13,7 @@ export struct Step { label: string, done: bool, now: bool }
 // Things any part of the page may ask for. Rust does them.
 export global Do {
     callback go(string);             // a route
+    callback blur;                   // give the keys back to the page
     callback act(string);            // an action button, by id
     callback open-url(string); callback key(string, bool, bool, bool) -> bool;     // text, ctrl, alt, shift
     in-out property <bool> modal;            // a dialog is open: Tab stays inside it
@@ -178,7 +179,7 @@ export component Field inherits Rectangle { // one line; `value` puts new text i
     }
 }
 export component Area inherits Rectangle { // many lines
-    in-out property <string> text <=> input.text; in property <string> hint; in property <bool> mono; in property <bool> large; in property <color> back: C.high; in property <length> r: 12px; in property <bool> edge: true; in property <bool> read-only; in property <string> name; in property <bool> focus-now;
+    in-out property <string> text <=> input.text; in property <string> hint; in property <bool> mono; in property <bool> large; in property <bool> big; in property <color> back: C.high; in property <length> r: 12px; in property <bool> edge: true; in property <bool> read-only; in property <string> name; in property <bool> focus-now;
     in property <length> pad-x: 12px; in property <length> pad-y: 10px; in property <color> ink: C.text;
     out property <bool> has-focus: input.has-focus; out property <length> text-height: input.preferred-height + 2 * pad-y;
     callback edited(string); callback left; callback key(KeyEvent) -> EventResult; callback cursor(int);
@@ -193,7 +194,7 @@ export component Area inherits Rectangle { // many lines
                 if input.text == "" && input.preedit-text == "": Para { x: root.pad-x - 2px; y: root.pad-y - 2px; width: sc.width - 2 * self.x; text: root.hint; color: C.dim; font-family: input.font-family; font-size: input.font-size; line-height-factor: input.line-height-factor; }
                 input := TextInput { accessible-role: none;
                     x: root.pad-x - 2px; y: root.pad-y - 2px; width: sc.width - 2 * self.x; height: max(self.preferred-height, sc.height - 2 * self.y); single-line: false; wrap: word-wrap; read-only: root.read-only; text-cursor-width: 1.5px;
-                    color: root.ink; font-family: root.mono ? Win.mono : "Phantom 400"; font-size: root.mono ? 12.5px : root.large ? 16px : 14px; line-height-factor: root.mono ? 1.3745 : root.large ? 1.3867 : 1.219; selection-background-color: C.attention; selection-foreground-color: C.on-attention; page-height: sc.height;
+                    color: root.ink; font-family: root.mono ? Win.mono : root.big ? "Phantom 650" : "Phantom 400"; font-size: root.mono ? 12.5px : root.big ? 22px : root.large ? 16px : 14px; line-height-factor: root.mono ? 1.3745 : root.big ? 1.086 : root.large ? 1.3866 : 1.219; selection-background-color: C.attention; selection-foreground-color: C.on-attention; page-height: sc.height;
                     edited => { root.edited(self.text); root.cursor(self.cursor-position-byte-offset); }
                     changed has-focus => { if (!self.has-focus) { root.left(); } }
                     changed cursor-position-byte-offset => { root.cursor(self.cursor-position-byte-offset); }
@@ -356,7 +357,7 @@ export component LinkText inherits TouchArea { // underlined while the mouse is 
     in property <string> text; in property <bool> strong; in property <color> ink: C.text; in property <bool> out; in property <bool> small; in property <bool> line-always;
     mouse-cursor: pointer; horizontal-stretch: 0; vertical-stretch: 0;
     HorizontalLayout { spacing: 4px;
-        Rectangle { min-width: 0px; VerticalLayout { t := T { text: root.text; color: root.ink; font-family: root.strong ? "Phantom 650" : root.small ? "Phantom 500" : "Phantom 400"; font-size: root.small ? 12px : 14px; line: root.small ? 1.138 : 1.219; overflow: elide; min-width: 0px; } }
+        Rectangle { min-width: 0px; VerticalLayout { t := T { text: root.text; color: root.ink; font-family: root.strong ? "Phantom 650" : root.small ? "Phantom 500" : "Phantom 400"; font-size: root.small ? 12px : 14px; line: root.small ? 1.1377 : 1.219; overflow: elide; min-width: 0px; } }
             if root.has-hover || root.line-always: Rectangle { y: parent.height - 2px; height: 1px; width: min(parent.width, t.preferred-width); x: 0px; background: root.ink; } }
         if root.out: VerticalLayout { alignment: center; Ic { n: "out"; s: 16px; ink: root.ink; } } }
 }

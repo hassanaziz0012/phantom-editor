@@ -21,7 +21,7 @@ component VideoRow inherits Rectangle {
     HorizontalLayout { padding-left: 12px; padding-right: 12px; spacing: 16px;
         VerticalLayout { alignment: center; Rectangle { width: 72px; height: 40px; Thumb { width: 100%; height: 100%; url: root.v.thumb; r: 8px; } TouchArea { mouse-cursor: pointer; clicked => { Do.go("/video/" + root.v.id); } } } }
         VerticalLayout { alignment: center; horizontal-stretch: 1; min-width: 0px;
-            HorizontalLayout { alignment: start; ta := TouchArea { mouse-cursor: pointer; clicked => { Do.go("/video/" + root.v.id); } VerticalLayout { tt := Title { text: root.v.title; line: 1.0667; overflow: elide; min-width: 0px; } } if ta.has-hover: Rectangle { y: 18px; height: 1px; background: C.text; } } }
+            HorizontalLayout { alignment: start; ta := TouchArea { mouse-cursor: pointer; clicked => { Do.go("/video/" + root.v.id); } VerticalLayout { tt := Title { text: root.v.title; line: 1.0666; overflow: elide; min-width: 0px; } } if ta.has-hover: Rectangle { y: 18px; height: 1px; background: C.text; } } }
             if !root.v.working: Body { text: root.v.note; color: C.dim; overflow: elide; min-width: 0px; }
             if root.v.working: HorizontalLayout { spacing: 12px; height: 20px; VerticalLayout { alignment: center; width: 140px; Bar { v: root.v.progress; } } Label { text: root.v.note; overflow: elide; min-width: 0px; } } }
         Body { width: 40px; text: root.v.dur; color: C.dim; horizontal-alignment: right; }

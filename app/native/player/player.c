@@ -3,6 +3,7 @@
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/imgutils.h>
+#include <libavutil/pixdesc.h>
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
 #include <pthread.h>
@@ -17,7 +18,7 @@ struct File;
 typedef struct Player {
     char *path; struct File *file; Give give; Done done; void *user;
     pthread_mutex_t m; pthread_cond_t c; pthread_t video, sound; int has_sound;
-    int quit, playing, w, h, redraw, gen, drawn, late, hold, opened, bad, heavy, mute; double target, length, rate; long budget;
+    int quit, playing, w, h, redraw, gen, drawn, late, hold, opened, bad, heavy, mute, cover; double target, length, rate; long budget;
     double at, since;                                   // the clock: this second of the video, at this moment
 } Player;
 typedef struct File { AVFormatContext *f; pthread_mutex_t m; PacketList *line[2]; int stream[2], gen, ended; } File;
@@ -87,15 +88,17 @@ static double when(Reader *r, AVFrame *f) { return f->best_effort_timestamp == A
 
 static void draw(Player *p, struct SwsContext **sws, AVFrame *f, int w, int h) {
     if (!f->width || w < 16 || h < 16) return;
-    double sar = f->sample_aspect_ratio.num ? av_q2d(f->sample_aspect_ratio) : 1, k = FFMIN(w / (f->width * sar), (double)h / f->height);
-    int iw = FFMIN(w, (int)(f->width * sar * k + .5)), ih = FFMIN(h, (int)(f->height * k + .5));
-    *sws = sws_getCachedContext(*sws, f->width, f->height, f->format, iw, ih, AV_PIX_FMT_RGB24, SWS_BILINEAR, NULL, NULL, NULL);
+    double sar = f->sample_aspect_ratio.num ? av_q2d(f->sample_aspect_ratio) : 1, kw = w / (f->width * sar), kh = (double)h / f->height, k = p->cover ? FFMAX(kw, kh) : FFMIN(kw, kh);
+    int iw = FFMIN(w, (int)(f->width * sar * k + .5)), ih = FFMIN(h, (int)(f->height * k + .5)), sw = FFMIN(f->width, (int)(iw / k / sar + 1) & ~1), sh = FFMIN(f->height, (int)(ih / k + 1) & ~1), sx = (f->width - sw) / 2 & ~1, sy = (f->height - sh) / 2 & ~1;
+    const uint8_t *src[4] = { 0 }; const AVPixFmtDescriptor *pix = av_pix_fmt_desc_get(f->format);   // the part of the picture that's shown
+    for (int i = 0; i < 4 && f->data[i]; i++) { int part = i == 1 || i == 2, step = 1; for (int c = 0; c < pix->nb_components; c++) if (pix->comp[c].plane == i) step = FFMAX(step, pix->comp[c].step); src[i] = f->data[i] + (sy >> (part ? pix->log2_chroma_h : 0)) * f->linesize[i] + (sx >> (part ? pix->log2_chroma_w : 0)) * step; }
+    *sws = sws_getCachedContext(*sws, sw, sh, f->format, iw, ih, AV_PIX_FMT_RGB24, SWS_BILINEAR, NULL, NULL, NULL);
     if (!*sws) return;
     const int *cs = sws_getCoefficients(f->colorspace == AVCOL_SPC_UNSPECIFIED ? (f->height >= 720 ? SWS_CS_ITU709 : SWS_CS_DEFAULT) : (int)f->colorspace);
     sws_setColorspaceDetails(*sws, cs, f->color_range == AVCOL_RANGE_JPEG, cs, 1, 0, 1 << 16, 1 << 16);
     uint8_t *out = p->give(p->user, w, h); if (!out) return;
     uint8_t *dst[4] = { out + ((h - ih) / 2) * w * 3 + ((w - iw) / 2) * 3 }; int line[4] = { w * 3 };
-    sws_scale(*sws, (const uint8_t *const *)f->data, f->linesize, 0, f->height, dst, line);
+    sws_scale(*sws, src, f->linesize, 0, sh, dst, line);
     p->done(p->user);
 }
 static void *video_main(void *arg) {
@@ -187,6 +190,7 @@ void pl_play(Player *p, int on) { pthread_mutex_lock(&p->m); if (on != p->playin
 void pl_seek(Player *p, double t) { pthread_mutex_lock(&p->m); p->target = t < 0 ? 0 : t; p->gen++; p->hold = p->playing && p->has_sound; clock_set(p, p->target); pthread_cond_broadcast(&p->c); pthread_mutex_unlock(&p->m); }
 void pl_resize(Player *p, int w, int h) { pthread_mutex_lock(&p->m); if (w != p->w || h != p->h) { p->w = w; p->h = h; p->redraw = 1; pthread_cond_broadcast(&p->c); } pthread_mutex_unlock(&p->m); }
 void pl_rate(Player *p, double r) { pthread_mutex_lock(&p->m); double t = clock_now(p); p->rate = r; clock_set(p, t); pthread_cond_broadcast(&p->c); pthread_mutex_unlock(&p->m); }
+void pl_cover(Player *p, int on) { pthread_mutex_lock(&p->m); p->cover = on; p->redraw = 1; pthread_cond_broadcast(&p->c); pthread_mutex_unlock(&p->m); }
 void pl_mute(Player *p, int on) { pthread_mutex_lock(&p->m); p->mute = on; pthread_mutex_unlock(&p->m); }
 // state: 1 opened, 2 can't be played, 4 too heavy to play smoothly
 int pl_times(Player *p, double *at, double *length, int *playing) { pthread_mutex_lock(&p->m); *at = clock_now(p); *length = p->length; *playing = p->playing; int s = (p->opened ? 1 : 0) | (p->bad ? 2 : 0) | (p->heavy ? 4 : 0); pthread_mutex_unlock(&p->m); return s; }

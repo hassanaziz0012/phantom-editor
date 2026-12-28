@@ -100,7 +100,7 @@ pub fn fill(a: &App, st: &Value) {
             let total: f64 = good.iter().map(|g| g.1 - g.0).sum(); v.set_cuts_total(if total > 0. { format!("{} removed", format::clock(Some(total), false)) } else { String::new() }.into()); v.set_cuts_go(!good.is_empty()); v.set_cuts_bad(read.iter().any(|r| r.is_err())); v.set_cuts_dirty(dirty);
             v.set_cuts_hint(if dirty { "Not saved yet." } else if p.b("cuts_draft") { "Saved. Processing waits until you start it." } else { "" }.into()); v.set_mistakes(rows("video/mistakes", mistake_rows()));
             let (from, skip, note) = S.with_borrow(|s| (s.from, s.skip, s.note.clone())); v.set_cut_open(from.is_some()); v.set_cuts_note(note.into()); v.set_skip(skip);
-            player::show(Some(Film { url: media.s("raw").into(), length: p.f("raw_duration").unwrap_or(0.), marks: marked(), cuts: good.iter().map(|g| Cut { start: g.0 as f32, end: g.1 as f32 }).collect(), pending: from, skip_cuts: skip }))
+            player::show(Some(Film { url: media.s("raw").into(), length: p.f("raw_duration").unwrap_or(0.), marks: marked(), cuts: good.iter().map(|g| Cut { start: g.0 as f32, end: g.1 as f32 }).collect(), pending: from, skip_cuts: skip, ..Default::default() }))
         }
         "package" => {
             player::close(); let now = or(m.s("title"), p.s("title")); v.set_now(now.into()); v.set_unsure(unsure && !now.is_empty()); let own = v.get_own(); let own = own.trim(); v.set_own_length(own.chars().count() as i32);

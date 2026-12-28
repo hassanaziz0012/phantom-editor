@@ -1,5 +1,5 @@
 //! The window and the tray icon. They show what the engine knows and hold nothing of their own but what's being typed.
-pub mod format; pub mod store; pub mod pics; pub mod player; pub mod shell; pub mod today; pub mod videos; pub mod video; mod portal;
+pub mod format; pub mod store; pub mod pics; pub mod player; pub mod shell; pub mod today; pub mod videos; pub mod video; pub mod shorts; pub mod ideas; mod portal;
 use crate::json::J;
 use crate::net::{self, Fail};
 use serde_json::{Value, json};
@@ -111,7 +111,7 @@ fn paste() {
 // ── Opening and closing ────────────────────────────────────────────────────
 pub fn open() {
     if let Some(a) = app() { let _ = a.show(); a.window().set_minimized(false); return refresh() }
-    let a = App::new().expect("window"); pics::hook(&a); shell::hook(&a); player::hook(&a); today::hook(&a); videos::hook(&a); video::hook(&a);
+    let a = App::new().expect("window"); pics::hook(&a); shell::hook(&a); player::hook(&a); today::hook(&a); videos::hook(&a); video::hook(&a); shorts::hook(&a); ideas::hook(&a);
     #[allow(deprecated)] { use slint::winit_030::{WinitWindowAccessor, EventResult, winit::event::WindowEvent}; a.window().on_winit_window_event(|_, e| { match e { WindowEvent::HoveredFile(_) => over(true), WindowEvent::HoveredFileCancelled => over(false), WindowEvent::DroppedFile(f) => { over(false); video::add_files(vec![f.clone()]) } _ => {} } EventResult::Propagate }); }
     // Closing the window drops everything it holds; the tray stays
     a.window().on_close_requested(|| { later(0, close); slint::CloseRequestResponse::HideWindow });

@@ -47,7 +47,7 @@ component Hero inherits Rectangle {
     hb := VerticalLayout { x: 20px + root.pw + root.gap; y: (parent.height - self.preferred-height) / 2; width: root.w - self.x - 20px - (root.tight ? 8px : 20px); height: self.preferred-height; alignment: start;
         T { text: root.a.title; color: C.on-hero; font-family: "Phantom 750"; font-size: 36px; letter-spacing: -0.36px; line: 0.948; wrap: word-wrap; min-width: 0px; }
         Rectangle { height: 8px; }
-        T { text: root.a.detail; color: C.on-hero; font-size: 16px; line: 1.28; wrap: word-wrap; min-width: 0px; }
+        T { text: root.a.detail; color: C.on-hero; font-size: 16px; line: 1.2799; wrap: word-wrap; min-width: 0px; }
         Rectangle { height: 20px; }
         if root.a.first != "": Split { kind: "hero"; big: true; label: root.a.first; icon: root.a.icon; other: root.a.second; clicked => { Today.act(-1, false); } other-clicked => { Today.act(-1, true); } } }
 }
@@ -58,7 +58,7 @@ component Row inherits Rectangle {
     HorizontalLayout { padding-left: 12px; padding-right: 16px; padding-top: root.tight ? 8px : 10px; padding-bottom: self.padding-top; spacing: 16px;
         VerticalLayout { alignment: center; PicOf { width: 104px; height: 60px; a: root.a; r: 16px; } }
         VerticalLayout { alignment: center; horizontal-stretch: 1;
-            if root.two-lines: Title { text: root.a.title; wrap: word-wrap; max-lines: 2; overflow: elide; line: 1.0667; min-width: 0px; }
+            if root.two-lines: Title { text: root.a.title; wrap: word-wrap; max-lines: 2; overflow: elide; line: 1.0666; min-width: 0px; }
             if !root.two-lines: Title { text: root.a.title; overflow: elide; min-width: 0px; }
             if root.a.detail != "": Body { text: root.a.detail; color: C.dim; wrap: word-wrap; max-lines: 2; overflow: elide; min-width: 0px; } }
         if !root.tight: HorizontalLayout { spacing: 8px; horizontal-stretch: 0;

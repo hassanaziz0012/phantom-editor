@@ -32,7 +32,7 @@ fn turn(r: Vec<String>) {
 /// Free what a screen held once it's gone.
 fn leave(page: &str) { player::close(); if matches!(page, "video" | "upload") { video::leave() } drop_rows(&format!("{page}/")) }
 pub fn enter_now() { enter(page_of(&route())) }
-fn enter(page: &str) { match page { "videos" => videos::enter(), "video" | "upload" => video::enter(), _ => {} } }
+fn enter(page: &str) { match page { "videos" => videos::enter(), "video" | "upload" => video::enter(), "shorts" => shorts::enter(), "ideas" => ideas::enter(), _ => {} } }
 pub fn give_back() { unsafe { libc::malloc_trim(0); } }
 
 // ── What the engine says ───────────────────────────────────────────────────
@@ -52,7 +52,7 @@ pub fn fill(a: &App) {
     let title = match page { "video" | "upload" => r.get(1).cloned().unwrap_or_default(), p => NAV.iter().find(|n| n.0 == p).map_or("Phantom", |n| n.1).to_string() };
     a.set_heading(if page == "today" && count("today") > 0 { format!("{title} ({})", count("today")) } else { title }.into());
     sh.set_lost(!S.with_borrow(|s| s.link));
-    match page { "today" => today::fill(a, st), "videos" => videos::fill(a, st), "video" | "upload" => video::fill(a, st), _ => {} }
+    match page { "today" => today::fill(a, st), "videos" => videos::fill(a, st), "video" | "upload" => video::fill(a, st), "shorts" => shorts::fill(a), "ideas" => ideas::fill(a), _ => {} }
     sh.set_page(page.into());
     if sh.get_over() == "palette" { search(a) }
 }
@@ -125,14 +125,15 @@ fn key(a: &App, text: &str, ctrl: bool, alt: bool) -> bool {
     if alt { if k == "ArrowLeft" { back(); return true } return false }
     if !ctrl {
         if S.with_borrow_mut(|s| s.g.take()).is_some_and(|g| g.elapsed() < Duration::from_secs(1)) && let Some(n) = NAV.iter().find(|n| n.2 == k) { go(&format!("/{}", n.0)); return true }
-        if player::key(&k) { return true }
-        let done = match page_of(&route()) { "videos" => videos::key(&k), "video" | "upload" => video::key(&k), _ => false }; if done { return true }
+        if page_of(&route()) == "shorts" { if shorts::key(&k) { return true } } else if player::key(&k) { return true }
+        let done = match page_of(&route()) { "videos" => videos::key(&k), "video" | "upload" => video::key(&k), "ideas" => ideas::key(&k), _ => false }; if done { return true }
         let scroll = match k.as_str() { "PageDown" | " " => 1, "PageUp" => -1, "End" => 2, "Home" => -2, "ArrowDown" => 3, "ArrowUp" => -3, _ => 0 };
         if scroll != 0 { let d = a.global::<Do>(); d.set_scroll_key(scroll); d.set_scroll_tick(d.get_scroll_tick().wrapping_add(1)); return true }
         match k.as_str() { "?" => over("keys"), "g" => S.with_borrow_mut(|s| s.g = Some(Instant::now())), "/" => { let d = a.global::<Do>(); d.set_find_tick(d.get_find_tick().wrapping_add(1)) } _ => return false }
         return true
     }
     if k == "v" && video::takes_pictures() { super::paste(); return true }
+    if k == "z" { match page_of(&route()) { "shorts" => { shorts::back(); return true } "ideas" => { ideas::back(); return true } _ => {} } }
     if k == "q" { super::quit(); return true } if k == "w" { super::close(); return true }
     false
 }
@@ -150,7 +151,7 @@ fn sheet() -> ModelRc<SheetPart> {
 pub fn hook(a: &App) {
     // Which font "monospace" is on this computer; the toolkit doesn't ask
     aside(|| std::process::Command::new("fc-match").args(["-f", "%{family[0]}", "monospace"]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default(), |f| if let Some(a) = app() && !f.is_empty() { a.global::<Win>().set_mono(f.into()) });
-    let d = a.global::<Do>(); d.on_go(|r| go(&r)); d.on_open_url(|u| open_url(&u)); let g = a.global::<Draw>(); g.on_wave(|w| wave(w).into()); let half = |v: &str, n: usize| SharedString::from(v.split('T').nth(n).unwrap_or(""));
+    let d = a.global::<Do>(); d.on_go(|r| go(&r)); d.on_open_url(|u| open_url(&u)); d.on_blur(|| if let Some(a) = app() { a.invoke_refocus() }); let g = a.global::<Draw>(); g.on_wave(|w| wave(w).into()); let half = |v: &str, n: usize| SharedString::from(v.split('T').nth(n).unwrap_or(""));
     g.on_day_of(move |v| half(&v, 0)); g.on_time_of(move |v| half(&v, 1)); g.on_time(|t| format::hhmm(&t).unwrap_or_default().into()); g.on_long(|t| t.chars().count() > 3); g.on_day_name(|v| { let d = v.split('T').next().unwrap_or("").to_string(); format::days(&d).into_iter().find(|x| x.0 == d).map_or("".into(), |x| x.1.into()) });
     g.on_days(|v, empty| { let d = v.split('T').next().unwrap_or("").to_string(); let first = (!empty.is_empty()).then(|| (String::new(), empty.to_string())); options("days", first.into_iter().chain(format::days(&d))) });
     let w = a.as_weak(); d.on_key(move |t, c, alt, _| w.upgrade().is_some_and(|a| key(&a, &t, c, alt)));
