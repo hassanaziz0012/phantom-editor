@@ -87,7 +87,8 @@ impl Peer {
     }
 
     // ── Events from the PC ────────────────────────────────────────────────
-    fn event_loop(&self) { while !self.stopping.rung() { if let Some(r) = self.online().filter(|_| self.laptop()) && let Ok(a) = r.call("GET", "/api/events", None, &[], 90) && a.status == 200 { self.relay(a) } self.stopping.wait(2.); } }
+    // What changed there before the stream opened was never told, so the copies count as old
+    fn event_loop(&self) { while !self.stopping.rung() { if let Some(r) = self.online().filter(|_| self.laptop()) && let Ok(a) = r.call("GET", "/api/events", None, &[], 90) && a.status == 200 { lock(&self.s).outdated = true; self.relay(a) } self.stopping.wait(2.); } }
     fn relay(&self, a: Answer) { let mut r = a.from; let (mut l, mut name, mut data) = (String::new(), String::from("message"), String::new()); while !self.stopping.rung() { l.clear(); if r.read_line(&mut l).unwrap_or(0) == 0 { return } let t = l.trim_end_matches(['\r', '\n']); if let Some(n) = t.strip_prefix("event:") { name = n.trim().into() } else if let Some(d) = t.strip_prefix("data:") { data += d.trim() } else if t.is_empty() && !data.is_empty() { if let Ok(v) = serde_json::from_str::<Value>(&data) { self.on_event(&name, v) } name = "message".into(); data.clear() } } }
     fn on_event(&self, name: &str, d: Value) {
         if !matches!(name, "change" | "job" | "toast" | "light") || !d.is_object() { return } if name == "change" { lock(&self.s).outdated = true; if d.a("what").contains(&json!("projects")) { self.request_sync(sync::SETTLE + 1.) } }

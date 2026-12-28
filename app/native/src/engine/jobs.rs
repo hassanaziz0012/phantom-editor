@@ -193,7 +193,7 @@ pub fn worker(module: &str, args: &[&Path], input: Option<&[u8]>, secs: u64, qui
 #[cfg(test)] mod tests {
     use super::*;
     #[test] fn progress() {
-        let mut p = Progress::default(); for l in ["--- [Step 1/4] Speech ---", "[DONE] Step 1 (Speech)", "[SKIP] Step 3", "\x1b[32m60%\x1b[0m"] { p.feed(l) } assert_eq!((p.at, p.text.as_str()), (Some(0.5), "Speech")); let mut p = Progress::default(); p.feed("Uploading 45.5 %"); assert_eq!(p.at, Some(0.45)); p.feed("v1.200%"); assert_eq!(p.at, Some(0.45));
+        let mut p = Progress::default(); for l in ["--- [Step 1/4] Speech ---", "[DONE] Step 1 (Speech)", "[SKIP] Step 3", "\x1b[32m60%\x1b[0m"] { p.feed(l) } assert_eq!((p.at, p.text.as_str()), (Some(0.5), "Speech")); let mut p = Progress::default(); p.feed("Uploading 45.5 %"); assert_eq!(p.at, Some(0.45)); p.feed("v1.200%"); assert_eq!(p.at, Some(0.01)); p.feed("x.200%"); assert_eq!(p.at, Some(0.01));
         assert_eq!(last_error("ok\n❌ Error: no disk\nbye"), "no disk"); assert_eq!(last_error("ValueError: x\n"), "ValueError: x"); assert_eq!(last_error("just this"), "just this");
     }
 }

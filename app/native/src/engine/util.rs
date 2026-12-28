@@ -91,4 +91,4 @@ pub fn full(v: &Value) -> bool { match v { Value::Array(a) => !a.is_empty(), Val
 pub fn text(v: &Value) -> String { match v { Value::Null => String::new(), Value::String(s) => s.clone(), Value::Bool(b) => if *b { "True" } else { "False" }.into(), v => v.to_string() } }
 /// The first of these that holds something, as text.
 pub fn first(v: &Value, keys: &[&str]) -> String { keys.iter().map(|k| &v[*k]).find(|x| full(x)).map_or(String::new(), |x| text(x).trim().to_string()) }
-pub fn host() -> &'static str { static H: OnceLock<String> = OnceLock::new(); H.get_or_init(|| fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default().trim().split('.').next().unwrap_or("").into()) }
+pub fn host() -> &'static str { static H: OnceLock<String> = OnceLock::new(); H.get_or_init(|| std::env::var("PHANTOM_APP_NAME").ok().unwrap_or_else(|| fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default().trim().split('.').next().unwrap_or("").into())) }

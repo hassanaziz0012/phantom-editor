@@ -7,7 +7,9 @@ use crate::json::J;
 use serde_json::{Map, Value, json};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}, sync::{Condvar, Mutex}, time::{Duration, Instant}};
 
-const MINUTE: u64 = 60; const HOUR: u64 = 3600; const SETTLED: f64 = 60.; // a recording must be unchanged this long before its edit starts
+const HOUR: u64 = 3600;
+/// How often it looks, and how long a recording must be unchanged before its edit starts. The tests can't wait that long.
+fn minute() -> u64 { static M: std::sync::OnceLock<u64> = std::sync::OnceLock::new(); *M.get_or_init(|| std::env::var("PHANTOM_APP_TEST_MINUTE").ok().and_then(|m| m.parse().ok()).unwrap_or(60)) }
 pub const CHANNELS: [(&str, &str); 3] = [("x", "X"), ("substack", "Substack"), ("email", "email")];
 pub fn label(c: &str) -> &'static str { CHANNELS.iter().find(|x| x.0 == c).map_or("", |x| x.1) }
 
@@ -22,7 +24,7 @@ impl Autopilot {
     pub fn new(file: PathBuf) -> Self { let disk = read_cache(&file); Autopilot { file, s: Mutex::new(State { disk, seen: Default::default(), today: None }), stop: Default::default(), bell: Condvar::new() } }
     /// One thread, asleep until the next task is due.
     pub fn start(&'static self) {
-        type Work = (u64, u64, fn(&'static Autopilot)); let tasks: [Work; 6] = [(2, MINUTE, Self::files), (1, 10 * MINUTE, Self::sheets), (5, HOUR / 4, Self::channel), (20, HOUR / 4, Self::status), (5 * MINUTE, HOUR, Self::extras), (10, MINUTE, Self::today)];
+        type Work = (u64, u64, fn(&'static Autopilot)); let tasks: [Work; 6] = [(2, minute(), Self::files), (1, 10 * minute(), Self::sheets), (5, HOUR / 4, Self::channel), (20, HOUR / 4, Self::status), (5 * minute(), HOUR, Self::extras), (10, minute(), Self::today)];
         go("scheduler", move || { let t0 = Instant::now(); let mut due: Vec<Instant> = tasks.iter().map(|t| t0 + Duration::from_secs(t.0)).collect(); loop {
             let i = (0..due.len()).min_by_key(|i| due[*i]).unwrap(); let mut stop = lock(&self.stop); while !*stop && due[i] > Instant::now() { stop = self.bell.wait_timeout(stop, due[i].saturating_duration_since(Instant::now())).unwrap().0 } if *stop { return } drop(stop);
             due[i] = Instant::now() + Duration::from_secs(tasks[i].1); if std::panic::catch_unwind(|| tasks[i].2(self)).is_err() { println!("scheduled task {i} failed") } } })
@@ -59,8 +61,8 @@ impl Autopilot {
         let raw = p.path.join("raw.mp4"); let Ok(m) = fs::metadata(&raw) else { lock(&self.s).seen.remove(&p.name); return Some("no recording") }; if p.yt.is_some() { return Some("already on YouTube") } if p.last.as_ref().and_then(|f| fs::metadata(f).ok()).is_some_and(|f| stamp(&f) >= stamp(&m)) { return Some("already edited") }
         if p.path.join("mistakes.txt").exists() && !p.path.join("cuts.txt").exists() { return Some("waiting for cuts") } if library::is_draft(&p.path) { return Some("cuts not approved") }
         let look = json!([m.len(), stamp(&m)]); if lock(&self.s).disk["tried"][&p.name] == look { return Some("already tried") } if !e().jobs.active_for(&p.name).is_empty() { return Some("busy") }
-        { let mut s = lock(&self.s); match s.seen.get(&p.name) { Some(x) if x.0 == look => if x.1.elapsed().as_secs_f64() < SETTLED * 0.9 { return Some("still changing") }, _ => { s.seen.insert(p.name.clone(), (look, Instant::now())); return Some("just appeared") } } }
-        if unix() - mtime(&m) < SETTLED || raw.canonicalize().is_ok_and(|r| library::open_for_writing().contains(&r)) { return Some("still changing") } None
+        { let mut s = lock(&self.s); match s.seen.get(&p.name) { Some(x) if x.0 == look => if x.1.elapsed().as_secs_f64() < minute() as f64 * 0.9 { return Some("still changing") }, _ => { s.seen.insert(p.name.clone(), (look, Instant::now())); return Some("just appeared") } } }
+        if unix() - mtime(&m) < minute() as f64 || raw.canonicalize().is_ok_and(|r| library::open_for_writing().contains(&r)) { return Some("still changing") } None
     }
     /// An edit of this recording was started, by hand or not: if it fails, only he starts it again.
     pub fn tried(&self, project: &str) { if let Ok(m) = fs::metadata(e().projects.join(project).join("raw.mp4")) { self.note(|d| { if !d["tried"].is_object() { d["tried"] = json!({}) } d["tried"][project] = json!([m.len(), stamp(&m)]) }) } }

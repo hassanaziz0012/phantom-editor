@@ -1,0 +1,507 @@
+"""
+The engine (app/native/src/engine/) as the window sees it: a real one, with stand-ins for the sheet, the phantom commands and
+Claude. What matters most is here: nothing is published twice, no edit is lost, and no job is forgotten.
+"""
+
+import json
+import os
+import re
+import signal
+import subprocess
+import time
+from datetime import datetime, timedelta
+from urllib.parse import quote
+
+import pytest
+
+from tests.app_support import REPO, Machine, needs_engine, wait, write
+
+pytestmark = needs_engine
+NAME = "My video"
+HERE = "/api/projects/My%20video"
+URL = "https://youtu.be/abcdefghijk"
+METADATA = {"title": "A good title", "titles": ["A good title"], "titleReviewed": True, "description": "What it's about.", "tags": ["a"],
+            "tweetTemplate": "New: {title} {url}", "timestamps": [{"timestamp": "00:00", "topic": "Intro"}, {"timestamp": "00:20", "topic": "One"}, {"timestamp": "00:40", "topic": "Two"}],
+            "recommendations": [{"rank": 1, "title": "Other", "url": "https://youtu.be/bbbbbbbbbbb"}], "resources": []}
+ALL = {"keep_checks": True, "announce": {"x": True, "substack": True, "email": True}, "publish_at": None}
+LIGHT = {"type": "command", "argv": ["projects", "status"]}
+
+
+@pytest.fixture
+def app(tmp_path):
+    machine = Machine(tmp_path)
+    yield machine
+    machine.stop()
+
+
+def script(app, command: str, text: str):
+    """What the stand-in for `phantom <group> <command>` does."""
+    (app.fake / f"{command}.sh").write_text(text)
+
+
+def project(app, name=NAME, **files):
+    folder = app.projects / name
+    write(folder / "outline.md", "# Hook\n\nHello\n\n# Outline\n\n- One\n\n[LIKE / SUBSCRIBE]\n")
+    for file, data in files.items():
+        write(folder / {"raw": "raw.mp4", "final": "final.mp4", "mistakes": "mistakes.txt", "cuts": "cuts.txt", "metadata": "metadata.json", "thumb": "thumbnail.png"}[file],
+              json.dumps(data) if isinstance(data, dict) else data)
+    wait(lambda: any(p["id"] == name for p in app.get("/api/projects")["projects"]))
+    return folder
+
+
+def ready(app, **metadata):
+    return project(app, raw=b"r", final=b"f", thumb=b"t", metadata={**METADATA, **metadata})
+
+
+def ended(app, job, seconds=20):
+    return wait(lambda: next((j for j in app.get("/api/jobs")["jobs"] if j["id"] == job["id"] and j["status"] not in ("queued", "running")), None), seconds)
+
+
+def ok(reply):
+    assert reply[0] == 200, reply
+    return reply[1]
+
+
+def refused(reply, why):
+    assert reply[0] >= 400 and re.search(why, reply[1]["error"]), reply
+
+
+# ── Publishing ───────────────────────────────────────────────────────────────
+
+def uploads(app, save=True, code=0, wait=0):
+    note = f"""python3 - "$PWD/metadata.json" <<'P'
+import json, sys
+d = json.load(open(sys.argv[1])); d["url"] = "{URL}"; json.dump(d, open(sys.argv[1], "w"))
+P
+""" if save else ""
+    script(app, "publish-yt", f"sleep {wait}\n{note}echo '🔗 Share URL: {URL}'\nexit {code}\n")
+
+
+def states(app):
+    return {a["channel"]: a["state"] for a in app.get(HERE)["announcements"]}
+
+
+def sent(app):
+    return [line.split("|")[1] for line in app.ran() if "|publish" in line and "|publish yt" not in line]
+
+
+def act(app, channel, action, **more):
+    return app.ask("POST", f"/api/announcements/My%20video/{channel}", {"action": action, **more})
+
+
+def in_two_days():
+    return (datetime.now().astimezone() + timedelta(days=2)).isoformat(timespec="minutes")
+
+
+def restart(app, change=None, how="terminate"):
+    app.stop(how)
+    if change:
+        file = app.home / "data" / "announcements.json"
+        records = json.loads(file.read_text())
+        change(records[NAME])
+        file.write_text(json.dumps(records))
+    app.start()
+
+
+def make_public(record):
+    record["publish_at"] = (datetime.now().astimezone() - timedelta(minutes=1)).isoformat()
+
+
+def test_public_now_sends_everything_once(app):
+    folder = ready(app)
+    uploads(app)
+    ok(app.ask("POST", HERE + "/upload", {**ALL, "playlist": "AI stuff"}))
+    refused(app.ask("POST", HERE + "/upload", ALL), "already")
+    wait(lambda: set(states(app).values()) == {"sent"})
+    assert app.ran()[0] == f"{folder}|publish yt {folder / 'final.mp4'} --keep-title --skip-socials --skip-email --playlist=AI stuff"
+    text = f"New: A good title {URL}"
+    assert sorted(sent(app)) == [f"publish email --title=A good title --description=What it's about. --url={URL}", f"publish substack --text={text}", f"publish x -- {text}"]
+    for channel in ("x", "email"):
+        refused(act(app, channel, "send", checked=True), "already sent")
+    refused(app.ask("POST", HERE + "/upload", ALL), "already on YouTube")
+    restart(app)
+    time.sleep(1)
+    assert len(sent(app)) == 3
+
+
+def test_a_scheduled_video_waits_for_him(app):
+    folder = ready(app)
+    uploads(app)
+    when = in_two_days()
+    ended(app, ok(app.ask("POST", HERE + "/upload", {**ALL, "keep_checks": False, "publish_at": when})))
+    assert json.loads((folder / "metadata.json").read_text())["publishDate"] == when and "--skip-qc" in app.ran()[0]
+    assert set(states(app).values()) == {"pending"}
+    refused(act(app, "x", "send"), "isn't public yet")
+    restart(app, make_public)
+    time.sleep(2.5)
+    assert not sent(app)
+    [item] = [i for i in app.get("/api/state")["today"] if i["kind"] == "announce"]
+    assert item["action"]["path"].endswith("/all") and "X, Substack and email" in item["detail"]
+    ok(act(app, "email", "dismiss"))
+    ok(act(app, "all", "send"))
+    wait(lambda: states(app) == {"x": "sent", "substack": "sent", "email": "dismissed"})
+    assert len(sent(app)) == 2
+
+
+def test_a_failed_upload_sends_nothing_and_can_run_again(app):
+    ready(app)
+    script(app, "publish-yt", "echo '❌ Error: quota'; exit 1")
+    job = ended(app, ok(app.ask("POST", HERE + "/upload", ALL)))
+    assert (job["status"], job["error"]) == ("failed", "quota") and states(app) == {} and not sent(app)
+    uploads(app, save=False, code=1)   # now it's up, but the command failed after that and noted nothing
+    ok(app.ask("POST", f"/api/jobs/{job['id']}/retry"))
+    wait(lambda: states(app) and set(states(app).values()) == {"sent"})
+    assert app.get(HERE)["yt_url"] == URL, "found in the output, or it would be uploaded twice"
+    job = next(j for j in app.get("/api/jobs")["jobs"] if j["status"] == "failed")
+    refused(app.ask("POST", f"/api/jobs/{job['id']}/retry"), "already on YouTube")
+
+
+def test_a_failed_post_asks_to_check_first(app):
+    ready(app)
+    uploads(app)
+    script(app, "publish-x", "echo 'Error: timed out'; exit 1")
+    ok(app.ask("POST", HERE + "/upload", ALL))
+    wait(lambda: states(app) == {"x": "failed", "substack": "sent", "email": "sent"})
+    today = app.get("/api/state")["today"]
+    [item] = [i for i in today if i["kind"] == "announce"]
+    assert item["action"]["body"] == {"action": "send", "checked": True} and not [i for i in today if i["kind"] == "job_failed"]
+    refused(act(app, "x", "send"), "may already have gone out")
+    job = next(j for j in app.get("/api/jobs")["jobs"] if j["title"] == "Send to X")
+    refused(app.ask("POST", f"/api/jobs/{job['id']}/retry"), "may already have gone out")
+    script(app, "publish-x", "")
+    ok(act(app, "x", "send", checked=True))
+    wait(lambda: states(app)["x"] == "sent")
+    assert len(sent(app)) == 4
+    script(app, "publish-x", "exit 1")
+    job = ended(app, ok(app.ask("POST", "/api/jobs", {"type": "command", "argv": ["publish", "x", "hello"]})))
+    refused(app.ask("POST", f"/api/jobs/{job['id']}/retry"), "may already have gone out")
+
+
+@pytest.mark.parametrize("how", ["terminate", "kill"])
+def test_restarted_while_uploading(app, how):
+    ready(app)
+    uploads(app, wait=1.5)
+    ok(app.ask("POST", HERE + "/upload", ALL))
+    wait(app.ran)
+    restart(app, how=how)
+    wait(lambda: states(app) and set(states(app).values()) == {"sent"})
+    restart(app)
+    time.sleep(1)
+    assert len(sent(app)) == 3 and len(app.ran()) == 4
+
+
+def test_killed_between_marking_a_post_and_starting_it(app):
+    ready(app)
+    uploads(app)
+    ended(app, ok(app.ask("POST", HERE + "/upload", {**ALL, "publish_at": in_two_days()})))
+    restart(app, lambda r: (make_public(r), r["channels"]["x"].update(state="sending")))   # the worst moment: marked, but no job
+    time.sleep(1)
+    assert states(app) == {"x": "failed", "substack": "pending", "email": "pending"} and not sent(app)
+
+
+def test_what_stops_an_upload(app):
+    folder = ready(app)
+    problems = lambda: " ".join(app.get(HERE)["upload"]["problems"])
+    for change, why in [({"title": ""}, "Pick a title"), ({"description": " "}, "description"), ({"timestamps": []}, "chapters"), ({"recommendations": []}, "watch next"),
+                        ({"resources": [{"key": "Repo", "url": ""}]}, "link for: Repo"), ({"title": "x" * 101}, "101 characters"), ({"title": "a <b>"}, "< and >"),
+                        ({"description": "é" * 2500}, "too long"), ({"url": URL}, "already on YouTube")]:
+        write(folder / "metadata.json", json.dumps({**METADATA, **change}))
+        wait(lambda: re.search(why, problems()))
+        assert app.ask("POST", HERE + "/upload", ALL)[0] >= 400
+    write(folder / "metadata.json", json.dumps(METADATA))
+    (folder / "thumbnail.png").unlink()
+    wait(lambda: "Add a thumbnail." in problems())
+    write(folder / "thumbnail-a.png", b"a"), write(folder / "thumbnail-b.png", b"b")
+    wait(lambda: "several thumbnails" in problems())
+    write(folder / "thumbnail.jpg", b"c")
+    wait(lambda: not problems())
+    for body, why in [({"keep_checks": True}, "each post"), ({**ALL, "announce": {"x": "yes"}}, "each post"), ({**ALL, "publish_at": "2020-01-01"}, "passed"),
+                      ({**ALL, "publish_at": "soon"}, "can't be read")]:
+        refused(app.ask("POST", HERE + "/upload", body), why)
+    write(folder / "metadata.json", json.dumps({**METADATA, "tweetTemplate": "x" * 270 + " {url}"}))
+    wait(lambda: app.ask("POST", HERE + "/upload", {**ALL, "publish_at": "soon"}) and app.get(HERE)["metadata"]["tweetTemplate"].startswith("xxx"))
+    refused(app.ask("POST", HERE + "/upload", ALL), "280")
+    ok(app.ask("PATCH", "/api/settings", {"peer": {"role": "laptop"}}))
+    refused(app.ask("POST", HERE + "/upload", {**ALL, "announce": {}}), "offline")
+    assert not app.ran()
+
+
+# ── Jobs ─────────────────────────────────────────────────────────────────────
+
+def alive(pid):
+    try:
+        return "Z" not in open(f"/proc/{pid}/stat").read().split(")")[1][:3]
+    except OSError:
+        return False
+
+
+def test_lanes_and_stopping(app):
+    script(app, "projects-process", "sleep 30"), script(app, "projects-status", "trap '' TERM; sleep 60 & echo $!; wait; sleep 60")
+    edit = {"type": "command", "argv": ["projects", "process", "--raw", "raw.mp4", "-y"]}
+    for name in "ab":
+        project(app, name, raw=b"r")
+        ok(app.ask("POST", "/api/jobs", {**edit, "project": name}))
+    jobs = [ok(app.ask("POST", "/api/jobs", LIGHT)) for _ in range(4)]
+    by = lambda lane: sorted(j["status"] for j in app.get("/api/jobs")["jobs"] if j["lane"] == lane)
+    wait(lambda: by("heavy") == ["queued", "running"] and by("light") == ["queued", "running", "running", "running"])
+    refused(app.ask("POST", "/api/jobs", {**edit, "project": "a"}), "already being edited")
+    log = f"/api/jobs/{jobs[0]['id']}"
+    pid = int(wait(lambda: app.get(log + "/log")["text"].strip()))
+    ok(app.ask("POST", log + "/cancel"))
+    wait(lambda: not alive(pid) and by("light").count("cancelled") == 1, 15)   # it ignored the polite request
+    assert app.ask("POST", log + "/cancel")[0] == 400
+    for job in app.get("/api/jobs")["jobs"]:
+        app.ask("POST", f"/api/jobs/{job['id']}/cancel")
+    wait(lambda: not {"running", "queued"} & set(by("light") + by("heavy")), 15)
+
+
+@pytest.mark.parametrize("how", ["terminate", "kill"])
+def test_jobs_outlive_the_engine(app, how):
+    script(app, "projects-status", "read x; echo \"[$x]\"; sleep 2; echo 'the end'")
+    script(app, "qc-check", "sleep 0.7; echo 'late result'")
+    long, short = (ok(app.ask("POST", "/api/jobs", {"type": "command", "argv": a})) for a in (["projects", "status"], ["qc", "check"]))
+    wait(lambda: len(app.ran()) == 2)
+    app.stop(how)
+    time.sleep(1)
+    app.start()
+    assert next(j for j in app.get("/api/jobs")["jobs"] if j["id"] == long["id"])["status"] == "running"
+    assert ended(app, short)["result"] == "late result" and ended(app, long)["result"] == "the end"
+    assert len(app.ran()) == 2
+
+
+def test_a_job_that_was_cut_off(app):
+    app.stop()
+    job = {"id": "x", "kind": "command", "title": "t", "project": None, "status": "running", "lane": "light", "command": "", "created": "2026", "started": "2026",
+           "finished": None, "progress": None, "progress_text": "", "result": "", "question": None, "error": None, "machine": "", "_spec": LIGHT, "_meta": {},
+           "_hidden": False, "_quiet": False, "_needs_pc": False, "_cancelled": False, "_pid": os.getpid(), "_started_ticks": 1}   # our pid, but not our start time
+    write(app.home / "data/jobs/x/job.json", json.dumps(job))
+    app.start()
+    assert "cut off" in ended(app, job)["error"]
+
+
+def test_commands_that_are_refused(app):
+    for argv, why in [(["rm", "-rf", "/"], "no such"), (["projects"], "no such"), (["app", "serve"], "no such"), ("projects status", "list"), ([], "list"),
+                      (["studio", "login"], "terminal"), (["publish", "yt", "x.mp4"], "own page"), (["yt", "titles", "a\0b"], "list")]:
+        refused(app.ask("POST", "/api/jobs", {"type": "command", "argv": argv}), why)
+    name = "a; rm -rf ~"
+    folder = project(app, name)
+    ended(app, ok(app.ask("POST", "/api/jobs", {"type": "command", "argv": ["yt", "info", "$(whoami)"], "project": name})))
+    assert app.ran() == [f"{folder}|yt info $(whoami)"], "no shell reads it"
+
+
+CLAUDE = '''#!/usr/bin/env python3
+import json, os, sys
+args, prompt = sys.argv[1:], sys.stdin.read()
+open(os.environ["FAKE"] + "/claude.jsonl", "a").write(json.dumps({"args": args, "prompt": prompt, "key": os.environ.get("ANTHROPIC_API_KEY"), "cwd": os.getcwd()}) + "\\n")
+def say(**e): print(json.dumps({"session_id": "s-1", **e}), flush=True)
+say(type="system", subtype="init")
+say(type="assistant", message={"content": [{"type": "text", "text": "Looking now."}]})
+say(type="assistant", parent_tool_use_id="t1", message={"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "helper"}}]})
+say(type="assistant", message={"content": [{"type": "tool_use", "name": "Read", "input": {"file_path": "/a/outline.md"}}]})
+if "broken" in prompt: say(type="result", is_error=True, result="Usage limit reached"); sys.exit(1)
+say(type="result", result="Moved it.\\n\\nPHANTOM: DONE" if "--resume" in args else "Which video is it for?\\n1. A\\n2. B\\n\\nPHANTOM: QUESTION")
+'''
+
+
+def test_claude_asks_and_goes_on_in_the_same_session(app):
+    app.stop()
+    write(app.home / "bin/claude", CLAUDE).chmod(0o755)
+    app.env["ANTHROPIC_API_KEY"] = "sk-secret"
+    app.start()
+    job = ended(app, ok(app.ask("POST", "/api/jobs", {"type": "claude", "task": "organize"})))
+    assert (job["status"], job["question"], job["finished"]) == ("needs_answer", "Which video is it for?\n1. A\n2. B", None)
+    assert app.ask("POST", f"/api/jobs/{job['id']}/answer", {"text": "  "})[0] == 400
+    ok(app.ask("POST", f"/api/jobs/{job['id']}/answer", {"text": "Number 2"}))
+    job = wait(lambda: next((j for j in app.get("/api/jobs")["jobs"] if j["status"] == "done"), None))
+    assert (job["result"], job["question"]) == ("Moved it.", None)
+    first, second = map(json.loads, (app.fake / "claude.jsonl").read_text().splitlines())
+    assert first["key"] is None and os.path.exists(first["cwd"] + "/phantom")
+    assert first["args"] == ["-p", "--output-format", "stream-json", "--verbose", "--add-dir", str(app.projects.parent), "--permission-mode", "auto"]
+    assert "organize-recordings" in first["prompt"] and "Publish nothing" in first["prompt"]
+    assert second["args"][4:6] == ["--resume", "s-1"] and second["prompt"].startswith("Number 2")
+    text = app.get(f"/api/jobs/{job['id']}/log")["text"]
+    assert "> Reading outline.md" in text and "{" not in text
+    job = ended(app, ok(app.ask("POST", "/api/jobs", {"type": "claude", "task": "custom", "prompt": "broken"})))
+    assert (job["status"], job["error"]) == ("failed", "Usage limit reached")
+
+
+# ── The sheet ────────────────────────────────────────────────────────────────
+
+def clip(n, **more):
+    return {"project": NAME, "clip id": f"b{n}", "rank": str(n), "decision": "", "status": "Candidate", "title": f"Clip {n}", "verdict": "keep", **more}
+
+
+@pytest.fixture
+def sheet(app):
+    project(app)
+    (app.fake / "sheet.json").write_text(json.dumps({
+        "shorts": [clip(1), *(clip(n, status="Rendered") for n in (2, 3, 4))],
+        "ideas": [{"idea": "One", "source": "a https://x.com/1", "decision": "", "reason": ""}, {"idea": "Two", "source": "", "decision": "", "reason": ""}]}))
+    ok(app.ask("POST", "/api/refresh", {"what": "sheets"}))
+    wait(lambda: len(app.get("/api/shorts")["clips"]) == 4)
+    return app
+
+
+def tabs(app):
+    return json.loads((app.fake / "sheet.json").read_text())
+
+
+def short(app, n):
+    return next(c for c in app.get("/api/shorts")["clips"] if c["id"] == f"b{n}")
+
+
+def test_edits_show_at_once_and_survive(sheet):
+    (sheet.fake / "sheet-down").touch()
+    edit = lambda n, body: sheet.ask("PATCH", f"/api/shorts/My%20video/b{n}", body)
+    ok(edit(1, {"decision": "Selected"}))
+    assert ok(edit(1, {"decision": "Discarded", "title": "Better"}))["decision"] == "Discarded"
+    idea = sheet.get("/api/ideas")["ideas"][0]
+    assert idea["source_url"] == "https://x.com/1" and ok(sheet.ask("PATCH", f"/api/ideas/{idea['id']}", {"decision": "Yes"}))["decision"] == "Yes"
+    for body in ({"status": "Posted"}, {"decision": "Maybe"}, {"rank": "1"}, {}, {"title": 5}, {"status": "Approved"}):
+        assert edit(1, body)[0] == 400
+    assert edit(9, {"decision": ""})[0] == 404
+    wait(lambda: sheet.get("/api/shorts")["error"], 30)
+    sheet.stop("kill")
+    sheet.start()
+    assert short(sheet, 1)["decision"] == "Discarded" and sheet.get("/api/shorts")["pending_writes"] == 3
+    (sheet.fake / "sheet-down").unlink()
+    ok(sheet.ask("POST", "/api/refresh", {"what": "sheets"}))
+    wait(lambda: sheet.get("/api/shorts")["pending_writes"] == 0)
+    assert (tabs(sheet)["shorts"][0]["decision"], tabs(sheet)["shorts"][0]["title"], tabs(sheet)["ideas"][0]["decision"]) == ("Discarded", "Better", "Yes")
+
+
+def test_approving_goes_through_the_command(sheet):
+    script(sheet, "shorts-status", r"""python3 - <<'P'
+import json, os
+f = os.environ["FAKE"] + "/sheet.json"; d = json.load(open(f)); d["shorts"][1]["status"] = "Approved"; d["shorts"][3]["status"] = "Rejected"; json.dump(d, open(f, "w"))
+P
+echo '❌ b3              not approved: the render QC fails (re-render it, or --skip-qc):'
+echo '     black: 1.2 s of black at 00:14 [B3]'
+echo 'b2 Rendered -> Approved'
+""")
+    for n, status in ((2, "Approved"), (3, "Approved"), (4, "Rejected")):
+        assert ok(sheet.ask("PATCH", f"/api/shorts/My%20video/b{n}", {"status": status}))["status"] == status
+    wait(lambda: sheet.get("/api/shorts")["pending_writes"] == 0, 30)
+    assert [short(sheet, n)["status"] for n in (2, 3, 4)] == ["Approved", "Rendered", "Rejected"]
+    assert short(sheet, 3)["problem"] == "black: 1.2 s of black at 00:14"
+    asked = [json.loads(line) for line in (sheet.fake / "asked.jsonl").read_text().splitlines()]
+    assert not [e for a in asked for e in a["edits"]], "only the command writes a status"
+    script(sheet, "shorts-status", "echo 'No rows for this video' >&2; exit 1")
+    ok(sheet.ask("PATCH", "/api/shorts/My%20video/b3", {"status": "Approved"}))
+    wait(lambda: short(sheet, 3)["problem"] == "No rows for this video" and short(sheet, 3)["status"] == "Rendered", 30)
+
+
+# ── What it starts by itself ─────────────────────────────────────────────────
+
+def edits(app):
+    return [line.split("|")[0].rsplit("/", 1)[1] for line in app.ran() if "|projects process" in line]
+
+
+def test_edits_new_recordings_once(app):
+    draft = "# draft: saved in the app, not approved yet\n00:10-00:12\n"
+    for name, files in {"plain": {"raw": b"r"}, "none": {}, "edited": {"raw": b"r", "final": b"f"}, "waiting": {"raw": b"r", "mistakes": "Mistake: 00:10"},
+                        "draft": {"raw": b"r", "mistakes": "Mistake: 00:10", "cuts": draft}, "up": {"raw": b"r", "metadata": {"url": URL}},
+                        "cut": {"raw": b"r", "mistakes": "Mistake: 00:10", "cuts": "00:10-00:12\n"}, "newer": {"raw": b"r", "final": b"f"}, "writing": {"raw": b"r"}}.items():
+        project(app, name, **files)
+    os.utime(app.projects / "newer/final.mp4", (1_600_000_000,) * 2)
+    script(app, "projects-process", "sleep 0.5; exit 1")
+    ok(app.ask("PATCH", "/api/settings", {"peer": {"role": "laptop"}, "autopilot": {"process": True}}))
+    time.sleep(3)
+    assert not edits(app), "never on the laptop"
+    with open(app.projects / "writing/raw.mp4", "ab"):
+        ok(app.ask("PATCH", "/api/settings", {"peer": {"role": "pc"}}))
+        wait(lambda: len(edits(app)) == 3, 30)
+        time.sleep(4)
+        assert sorted(edits(app)) == ["cut", "newer", "plain"], "each once, though they failed"
+    wait(lambda: "writing" in edits(app))
+    app.stop()
+    app.start()
+    time.sleep(4)
+    assert len(edits(app)) == 4
+    write(app.projects / "plain/raw.mp4", b"a new recording")
+    wait(lambda: edits(app).count("plain") == 2)
+
+
+# ── Files ────────────────────────────────────────────────────────────────────
+
+def test_the_same_stage_as_the_command_line(app):
+    """The engine has its own copy of the rules in projects/current_pipeline.py: they have to agree."""
+    from projects import current_pipeline as pipeline
+    full = {**METADATA, "titles": [{"rank": 1, "title": "A good title"}]}
+    cases = [{}, {"thumb": b"t"}, {"raw": b"r"}, {"raw": b"r", "thumb": b"t"}, {"raw": b"r", "final": b"f"}, {"raw": b"r", "final": b"f", "metadata": full},
+             {"raw": b"r", "final": b"f", "metadata": {**full, "titleReviewed": False}, "thumb": b"t"}, {"final": b"f", "metadata": full, "thumb": b"t"},
+             {"final": b"f", "metadata": {**full, "resources": [{"key": "Repo", "url": ""}]}, "thumb": b"t"},
+             {"final": b"f", "metadata": {**full, "publishDate": in_two_days()}, "thumb": b"t"}, {"metadata": {**full, "url": URL, "uploadedDate": "2020-01-01"}},
+             {"metadata": {**full, "url": URL, "uploadedDate": datetime.now().date().isoformat()}},
+             {"metadata": {**full, "url": URL, "uploadedDate": "2026-01-01", "performanceCheck": {"checked_at": "2026-01-03T10:00", "needs_repackaging": True, "video": {}, "channel_28d": {}}}},
+             {"raw": b"r", "metadata": "{broken"}]
+    for n, files in enumerate(cases):
+        project(app, f"case {n}", **files)
+    (app.projects / "empty").mkdir()
+    write(app.projects / "half/outline.md", "# Hook\n\nHi\n\n# Outline\n\n")
+    write(app.projects / "script/script.md", "Hello")
+    wait(lambda: len(app.get("/api/projects")["projects"]) == len(cases) + 3)
+    ours = {p["id"]: p for p in app.get("/api/projects")["projects"]}
+    for folder in app.projects.iterdir():
+        theirs = pipeline.analyze_project(folder)
+        assert (ours[folder.name]["stage_num"], ours[folder.name]["stage_name"]) == (theirs.stage_num, theirs.stage_name), folder.name
+
+
+def test_edits_to_files(app):
+    folder = project(app, metadata={**METADATA, "mine": {"kept": 1}})
+    os.chmod(folder / "metadata.json", 0o640)
+    ok(app.ask("PATCH", HERE + "/metadata", {"title": "Ünï 🎬"}))
+    text = (folder / "metadata.json").read_text()
+    assert json.loads(text) == {**METADATA, "title": "Ünï 🎬", "mine": {"kept": 1}} and "Ünï 🎬" in text and (folder / "metadata.json").stat().st_mode & 0o777 == 0o640
+    (folder / "metadata.json").write_text("{broken")
+    assert app.ask("PATCH", HERE + "/metadata", {"title": "x"})[0] >= 400 and (folder / "metadata.json").read_text() == "{broken"
+    base = app.get(HERE)["outline_mtime"]
+    write(folder / "outline.md", "changed elsewhere", 5)
+    assert app.ask("PUT", HERE + "/outline", {"text": "mine", "base_mtime": base})[0] == 409 and (folder / "outline.md").read_text() == "changed elsewhere"
+
+
+def test_only_the_window_gets_in(app):
+    outside = write(app.projects.parent / "secret.txt", "secret")
+    project(app, thumb=b"t", final=b"0123456789")
+    (app.projects / NAME / "link.txt").symlink_to(outside)
+    for path in ("../secret.txt", "..%2Fsecret.txt", "%2e%2e/secret.txt", "link.txt", "%2Fetc%2Fpasswd"):
+        assert app.ask("GET", f"/media/My%20video/{path}")[0] == 404
+        assert app.ask("GET", f"/thumb/My%20video/{path}")[0] == 404
+    for project_ in ("..", "%2e%2e", ".", "", "nope"):
+        assert app.ask("GET", f"/media/{project_}/secret.txt")[0] == 404
+    assert app.ask("GET", "/api/state", headers={"Host": "evil.example"})[0] == 403
+    for headers in ({"Origin": "http://evil.example"}, {"X-Phantom": ""}, {"Host": "evil.example"}):
+        assert app.ask("POST", "/api/refresh", {"what": "sync"}, headers=headers)[0] == 403
+    listening = [line.split()[1] for line in open("/proc/net/tcp") if line.split()[3] == "0A" and line.split()[1].endswith(f":{app.port:04X}")]
+    assert listening == [f"0100007F:{app.port:04X}"], "on this computer only"
+    status, data = app.ask("GET", "/media/My%20video/final.mp4", headers={"Range": "bytes=-3"}, raw=True)
+    assert (status, data) == (206, b"789")
+
+
+def test_programs_can_be_stopped(app):
+    """The engine waits for its own stop signal: nothing it starts may inherit that."""
+    script(app, "projects-status", "sleep 60 & echo $!; wait")
+    job = ok(app.ask("POST", "/api/jobs", LIGHT))
+    pid = int(wait(lambda: app.get(f"/api/jobs/{job['id']}/log")["text"].strip()))
+    blocked = int(re.search(r"SigBlk:\s*(\w+)", open(f"/proc/{pid}/status").read())[1], 16)
+    assert not blocked & (1 << signal.SIGTERM - 1)
+    ok(app.ask("POST", f"/api/jobs/{job['id']}/cancel"))
+
+
+def test_a_light_copy_of_a_heavy_video(app):
+    if subprocess.run(["which", "ffmpeg"], capture_output=True).returncode:
+        pytest.skip("needs ffmpeg")
+    folder = project(app)
+    file = folder / "raw.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=3840x2160:rate=30", "-f", "lavfi", "-i", "sine", "-t", "1", "-c:v", "libx264",
+                    "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", file], check=True)
+    ask = lambda: app.ask("POST", "/api/light", {"url": "/media/My%20video/raw.mp4?v=1"})
+    assert ask() == (200, {"making": True})
+    wait(lambda: ask()[1] == {"ready": True}, 60)
+    assert app.ask("GET", "/light/My%20video/raw.mp4", raw=True)[0] == 200
+    copy = next((app.home / "cache/light").glob("*.mp4"))
+    said = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=height,refs,nb_frames", "-of", "csv=p=0", copy], capture_output=True, text=True).stdout
+    assert said.strip() == "1080,1,30" and [p.name for p in folder.iterdir()].count("raw.mp4") == 1
+    write(file, b"another recording")
+    assert app.ask("GET", "/light/My%20video/raw.mp4")[0] == 404, "a copy of the old one isn't shown for the new one"
+    assert app.ask("POST", "/api/light", {"url": "/media/nope/x.mp4"})[0] == 404

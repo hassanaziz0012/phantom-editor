@@ -147,11 +147,11 @@ impl Syncer {
         self.busy = false; let out = self.round(r, &local, &remote, changed); self.save()?; self.hashes.save(); out.map(|_| true)
     }
     fn round(&mut self, r: &Remote, local: &Value, remote: &Value, changed: &dyn Fn(&str)) -> Ok2<()> {
+        let root = self.root.clone(); if let Some(c) = self.state["conflicts"].as_array_mut() { c.retain(|c| if c["side"] == "pc" { remote.a("conflicts").contains(&c["path"]) } else { root.join(c.s("path")).exists() }) } // before new ones are added: the PC's list is from before this round
         let (mut deleted, mut problems) = (vec![], vec![]); let names = |v: &Value| v["projects"].as_object().map_or(vec![], |o| o.keys().cloned().collect::<Vec<_>>()); let all: BTreeSet<String> = [names(local), names(remote), names(&self.state)].concat().into_iter().collect();
         for n in &all { self.project(r, n, local["projects"].get(n), remote["projects"].get(n), &mut deleted, &mut problems, changed)? }
         let mut mine = names(local); mine.sort(); for n in mine { let theirs = remote["projects"].get(&n); if theirs.is_some() || !self.state["projects"][&n].b("gone") { self.raw(r, &n, &local["projects"][&n], theirs, &mut problems)? } }
         self.state["ids"]["local"] = if local["id"].is_null() { json!(root_id(&self.root)?) } else { local["id"].clone() }; self.state["ids"]["remote"] = if remote["id"].is_null() { Self::ask(r, "GET", "/api/peer/manifest", None, 120)?["id"].clone() } else { remote["id"].clone() };
-        let root = self.root.clone(); if let Some(c) = self.state["conflicts"].as_array_mut() { c.retain(|c| if c["side"] == "pc" { remote.a("conflicts").contains(&c["path"]) } else { root.join(c.s("path")).exists() }) }
         self.state["deleted"] = json!(deleted); self.state["problems"] = json!(problems); self.state["last_sync"] = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%z").to_string().into(); Ok(())
     }
     #[allow(clippy::too_many_arguments)]

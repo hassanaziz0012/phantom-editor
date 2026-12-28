@@ -56,7 +56,7 @@ impl Engine {
     }
     fn start(&'static self) {
         self.library.scan(); self.jobs.load(); self.sheets.status_jobs_lost(&self.jobs.every().iter().filter(|j| j["_meta"]["type"] == "short_status" && !j.b("_reported")).map(|j| j.s("project").to_string()).collect());
-        self.jobs.start(); self.publisher.recover(); self.sheets.start(); self.autopilot.start(); if self.demo.is_none() { self.peer.get_or_init(peer::Peer::new).start() }
+        self.jobs.start(); self.publisher.recover(); self.sheets.start(); self.autopilot.start(); if let Some(p) = self.peer.get() { p.start() }
     }
     fn stop(&self) { if let Some(p) = self.peer.get() { p.stop() } self.previews.stop(); self.autopilot.stop(); self.sheets.stop(); self.jobs.stop() }
 
@@ -134,13 +134,17 @@ fn load_env() { for l in read_text(&repo().join(".env")).lines() { let l = l.tri
 /// `phantom app serve`: runs in the foreground until it's asked to stop.
 pub fn serve(demo: bool, port: Option<u16>) -> i32 {
     // Few arenas and small limits, so memory used for a moment goes back to the system
-    unsafe { libc::mallopt(libc::M_ARENA_MAX, 2); libc::mallopt(libc::M_MMAP_THRESHOLD, 64 << 10); libc::mallopt(libc::M_TRIM_THRESHOLD, 128 << 10); let mut s: libc::sigset_t = std::mem::zeroed(); libc::sigemptyset(&mut s); libc::sigaddset(&mut s, libc::SIGTERM); libc::sigaddset(&mut s, libc::SIGINT); libc::pthread_sigmask(libc::SIG_BLOCK, &s, std::ptr::null_mut()); }
+    unsafe { libc::mallopt(libc::M_ARENA_MAX, 2); libc::mallopt(libc::M_MMAP_THRESHOLD, 64 << 10); libc::mallopt(libc::M_TRIM_THRESHOLD, 128 << 10); }
+    // A handler, not a blocked signal: every program started from here would start with it blocked too
+    static BELL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0); extern "C" fn stop(_: i32) { unsafe { libc::write(BELL.load(Relaxed), b"x".as_ptr().cast(), 1); } }
+    let end = unsafe { let mut p = [0; 2]; libc::pipe2(p.as_mut_ptr(), libc::O_CLOEXEC); BELL.store(p[1], Relaxed); for s in [libc::SIGTERM, libc::SIGINT] { libc::signal(s, stop as extern "C" fn(i32) as usize); } p[0] };
     load_env(); let port = port.or_else(|| std::env::var("PHANTOM_APP_PORT").ok()?.parse().ok()).unwrap_or(8765);
     let listener = match std::net::TcpListener::bind(("127.0.0.1", port)) { Ok(l) => l, Err(x) => { println!("Can't use port {port}: {x}. Is the app already running?"); return 1 } }; let port = listener.local_addr().map_or(port, |a| a.port());
     let root = if demo { let r = jobs::worker("app.demo", &[Path::new("build")], None, 180, Some(std::env::vars().collect())); match r { Ok(r) if !r.s("root").is_empty() => Some(PathBuf::from(r.s("root"))), r => { println!("The demo couldn't be made: {r:?}"); return 1 } } } else { None };
     let _ = ENGINE.set(Engine::new(root)); e().port.store(port, Relaxed); let _ = write_atomic(&e().config.data.join("port"), format!("{port}\n").as_bytes(), None); println!("Phantom app on http://127.0.0.1:{port}{}", if demo { " (demo)" } else { "" });
+    if !demo { e().peer.get_or_init(peer::Peer::new); }
     go("start", || e().start()); go("web", move || server::run(listener)); // the window can already load meanwhile
-    unsafe { let mut s: libc::sigset_t = std::mem::zeroed(); libc::sigemptyset(&mut s); libc::sigaddset(&mut s, libc::SIGTERM); libc::sigaddset(&mut s, libc::SIGINT); let mut n = 0; libc::sigwait(&s, &mut n); }
+    unsafe { let mut b = 0u8; while libc::read(end, (&raw mut b).cast(), 1) != 1 {} }
     e().stop(); if let Some(r) = &e().demo { for j in e().jobs.active() { let _ = e().jobs.cancel(j.s("id")); } let t = std::time::Instant::now(); while t.elapsed().as_secs() < 6 && e().jobs.every().iter().any(|j| j["_pid"].as_i64().is_some_and(jobs::group_alive)) { std::thread::sleep(std::time::Duration::from_millis(100)) } let _ = fs::remove_dir_all(r); } 0
 }
 #[cfg(test)] mod tests { use super::*;
