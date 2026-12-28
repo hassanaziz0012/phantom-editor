@@ -30,15 +30,17 @@ fn turn(r: Vec<String>) {
     fill(&a); if other { later(900, give_back) }
 }
 /// Free what a screen held once it's gone.
-fn leave(page: &str) { player::close(); if matches!(page, "video" | "upload") { video::leave() } drop_rows(&format!("{page}/")) }
+fn leave(page: &str) { player::close(); jobs::log(None); if matches!(page, "video" | "upload") { video::leave() } drop_rows(&format!("{page}/")) }
+/// The window is gone: nothing of it may be called any more.
+pub fn closed() { S.with_borrow_mut(|s| { s.toasts.clear(); s.answer = None; s.idea = None; s.hits = vec![]; s.g = None }) }
 pub fn enter_now() { enter(page_of(&route())) }
-fn enter(page: &str) { match page { "videos" => videos::enter(), "video" | "upload" => video::enter(), "shorts" => shorts::enter(), "ideas" => ideas::enter(), _ => {} } }
+fn enter(page: &str) { match page { "videos" => videos::enter(), "video" | "upload" => video::enter(), "shorts" => shorts::enter(), "ideas" => ideas::enter(), "channel" => channel::enter(), "jobs" => jobs::enter(), "commands" => commands::enter(), _ => {} } }
 pub fn give_back() { unsafe { libc::malloc_trim(0); } }
 
 // ── What the engine says ───────────────────────────────────────────────────
 pub fn fill(a: &App) {
     let sh = a.global::<Shell>(); let st = store::data("/api/state"); let r = route(); let page = page_of(&r);
-    if st.is_none() { if let Some(e) = store::error("/api/state") { sh.set_trouble(e.text.into()) } } else { sh.set_trouble("".into()) }
+    if st.is_none() { if let Some(e) = store::error("/api/state") { sh.set_trouble(if e.status == 0 { "The Phantom engine doesn't answer. Starting it takes a few seconds. If it stays off, run: systemctl --user restart phantom-app".into() } else { e.text.into() }) } } else { sh.set_trouble("".into()) }
     let null = Value::Null; let st = st.as_deref().unwrap_or(&null); let jobs = st.a("jobs"); let count = |k: &str| st["counts"].i(k) as i32;
     let asks = jobs.iter().filter(|j| j.s("status") == "needs_answer").count(); let nav = |n: &(&str, &str, &str)| NavItem { key: n.0.into(), label: n.1.into(), tip: format!("{} (G {})", n.1, n.2.to_uppercase()).into(), count: count(n.0), hot: n.0 == "jobs" && asks > 0 };
     sh.set_top(rows("nav", NAV[..6].iter().map(nav).collect())); sh.set_bottom(rows("nav2", NAV[6..].iter().map(nav).collect()));
@@ -52,7 +54,7 @@ pub fn fill(a: &App) {
     let title = match page { "video" | "upload" => r.get(1).cloned().unwrap_or_default(), p => NAV.iter().find(|n| n.0 == p).map_or("Phantom", |n| n.1).to_string() };
     a.set_heading(if page == "today" && count("today") > 0 { format!("{title} ({})", count("today")) } else { title }.into());
     sh.set_lost(!S.with_borrow(|s| s.link));
-    match page { "today" => today::fill(a, st), "videos" => videos::fill(a, st), "video" | "upload" => video::fill(a, st), "shorts" => shorts::fill(a), "ideas" => ideas::fill(a), _ => {} }
+    match page { "today" => today::fill(a, st), "videos" => videos::fill(a, st), "video" | "upload" => video::fill(a, st), "shorts" => shorts::fill(a), "ideas" => ideas::fill(a), "channel" => channel::fill(a), "jobs" => jobs::fill(a), "commands" => commands::fill(a), "settings" => setup::fill(a, st), _ => {} }
     sh.set_page(page.into());
     if sh.get_over() == "palette" { search(a) }
 }

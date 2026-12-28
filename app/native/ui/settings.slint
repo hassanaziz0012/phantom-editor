@@ -1,0 +1,35 @@
+// Autopilot, notifications, machines.
+import { C, Win, T, Body, Para, Strong, Medium, Title, Label, Work, Page } from "theme.slint";
+import { Ic, Layer, Press, Btn, Do, Switch, Time, Field, Drop, Opt, MenuBox, MenuRow, Problem, Scroll, LinkText } from "pieces.slint";
+import { AboutSlint } from "std-widgets.slint";
+
+export struct Toggle { key: string, label: string, note: string, on: bool }
+export global Settings {
+    in property <string> trouble; callback retry; in property <bool> ready; in property <[Toggle]> auto; in property <[Toggle]> tell; callback flip(string, string, bool); in property <string> daily-at; in property <bool> daily; callback set-daily(string); in property <int> goal; callback set-goal(int);
+    in property <string> model; callback set-model(string); in property <[Opt]> modes; in property <string> mode; in property <string> mode-name; callback set-mode(string);
+    in property <string> me; in property <string> me-note; in property <bool> has-peer; in property <string> peer; in property <string> peer-note; in property <bool> peer-on; in property <bool> can-sync; callback sync; in property <string> peer-problem; in property <string> conflicts; in property <string> conflict-files; in property <string> deleted; in property <string> deleted-files; in property <string> version;
+}
+component Part inherits Rectangle { in property <string> title; in property <string> text; background: C.container; border-radius: 28px; vertical-stretch: 0;
+    HorizontalLayout { padding: 24px; spacing: Win.narrow ? 24px : 32px; VerticalLayout { width: Win.narrow ? 190px : 220px; alignment: start; spacing: 4px; Title { text: root.title; } Para { text: root.text; color: C.dim; } } VerticalLayout { horizontal-stretch: 1; alignment: start; @children } } }
+component Machine inherits HorizontalLayout { in property <string> name; in property <string> note; in property <bool> on; spacing: 12px;
+    VerticalLayout { padding-top: 6px; alignment: start; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: root.on ? C.tertiary : transparent; border-width: root.on ? 0px : 2px; border-color: C.outline; } } VerticalLayout { horizontal-stretch: 1; alignment: start; Strong { text: root.name; } Label { text: root.note; wrap: word-wrap; min-width: 0px; } } @children }
+export component SettingsPage inherits Rectangle {
+    property <length> w: min(952px, Win.main-w) - 52px;
+    if Settings.trouble != "": Problem { x: 28px; y: 28px; width: root.width - 52px; height: self.preferred-height; text: Settings.trouble; button: "Try again"; clicked => { Settings.retry(); } }
+    if Settings.ready: Scroll { width: root.width; keys: true; content: l.preferred-height; l := VerticalLayout { x: 28px; y: 0px; width: root.w; height: self.preferred-height; padding-top: 28px; padding-bottom: 28px; spacing: 12px; alignment: start;
+        Page { height: 60px; vertical-alignment: TextVerticalAlignment.top; text: "Settings"; }
+        Part { title: "Autopilot"; text: "What may start without a click. Nothing is ever published on its own."; for t[i] in Settings.auto: Switch { padding-top: i == 0 ? 0px : 8px; label: t.label; note: t.note; on: t.on; flip(v) => { Settings.flip("autopilot", t.key, v); } } }
+        Part { title: "Notifications"; text: "Everything else just shows up in the app."; for t[i] in Settings.tell: Switch { padding-top: i == 0 ? 0px : 8px; label: t.label; note: t.note; on: t.on; flip(v) => { Settings.flip("notify", t.key, v); } }
+            HorizontalLayout { padding-top: 4px; padding-left: 68px; spacing: 12px; alignment: start; Body { text: "Daily summary at"; color: C.dim; } Time { name: "Daily summary at"; value: Settings.daily-at; enabled: Settings.daily; changed-to(t) => { Settings.set-daily(t); } } } }
+        Part { title: "Schedule goal"; text: "Today tells you when the week ahead has fewer."; HorizontalLayout { spacing: 8px; alignment: start; Btn { icon: "minus"; tip: "One less"; enabled: Settings.goal > 0; clicked => { Settings.set-goal(Settings.goal - 1); } } Work { min-width: 48px; text: Settings.goal; horizontal-alignment: center; } Btn { icon: "plus"; tip: "One more"; enabled: Settings.goal < 14; clicked => { Settings.set-goal(Settings.goal + 1); } } Rectangle { width: 0px; } Body { text: (Settings.goal == 1 ? "video" : "videos") + " a week"; color: C.dim; } } }
+        Part { title: "Claude"; text: "Runs on your plan login."; Strong { text: "Model"; color: C.dim; } Rectangle { height: 6px; }
+            HorizontalLayout { alignment: start; Rectangle { width: 340px; height: 40px; mf := Field { width: 100%; name: "Model"; hint: "Your Claude Code default"; value: Settings.model; left => { if (self.text != Settings.model) { Settings.set-model(self.text); } } accepted => { Do.blur(); } }
+                Btn { x: parent.width - 38px; y: 2px; h: 36px; width: 36px; kind: "plain"; icon: "down"; tip: "Pick a model"; clicked => { mp.show(); } } mp := PopupWindow { x: 0px; y: 44px; width: 340px; height: 128px; close-policy: close-on-click; MenuBox { width: 100%; height: 100%; VerticalLayout { padding: 4px; for m in ["opus", "sonnet", "haiku"]: MenuRow { text: m; on: m == Settings.model; clicked => { Settings.set-model(m); } } } } } } }
+            Rectangle { height: 16px; } Strong { text: "What it may do"; color: C.dim; } Rectangle { height: 6px; } HorizontalLayout { alignment: start; Drop { width: 340px; name: "What it may do"; options: Settings.modes; value: Settings.mode; shown: Settings.mode-name; picked(k) => { Settings.set-mode(k); } } } }
+        Part { title: "Machines"; text: "Small files stay the same on both."; VerticalLayout { spacing: 16px; if Settings.me != "": Machine { name: Settings.me; note: Settings.me-note; on: true; }
+            if Settings.has-peer: Machine { name: Settings.peer; note: Settings.peer-note; on: Settings.peer-on; VerticalLayout { alignment: center; Btn { label: "Sync now"; enabled: Settings.can-sync; clicked => { Settings.sync(); } } } } if !Settings.has-peer: Body { text: "No second machine is set up."; color: C.dim; }
+            if Settings.peer-problem != "": Problem { icon: ""; strong: "Syncing has a problem."; text: Settings.peer-problem; }
+            if Settings.conflicts != "": Problem { icon: ""; strong: Settings.conflicts; text: "The newer version is in place. The other is kept next to it with \"conflict\" in its name.\n" + Settings.conflict-files; }
+            if Settings.deleted != "": VerticalLayout { spacing: 4px; Body { text: Settings.deleted; color: C.dim; } Para { text: "Nothing is deleted on the other one for you.\n" + Settings.deleted-files; color: C.dim; } } } }
+        Part { title: "About Phantom"; text: Settings.version; HorizontalLayout { alignment: start; AboutSlint { width: 200px; } } } } }
+}

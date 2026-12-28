@@ -1,5 +1,5 @@
 //! The window and the tray icon. They show what the engine knows and hold nothing of their own but what's being typed.
-pub mod format; pub mod store; pub mod pics; pub mod player; pub mod shell; pub mod today; pub mod videos; pub mod video; pub mod shorts; pub mod ideas; mod portal;
+pub mod format; pub mod store; pub mod pics; pub mod player; pub mod shell; pub mod today; pub mod videos; pub mod video; pub mod shorts; pub mod ideas; pub mod channel; pub mod jobs; pub mod commands; pub mod setup; mod portal;
 use crate::json::J;
 use crate::net::{self, Fail};
 use serde_json::{Value, json};
@@ -94,10 +94,12 @@ pub fn run(action: &Value, item: &Value) {
 pub fn open_on(id: &str, what: &str) { tell("POST", format!("{}/open", project_path(id)), json!({ "what": what }), |_| {}) }
 pub fn copy(text: &str) { shell::clipboard(text) }
 
-// ── Small choices of the window itself ─────────────────────────────────────
-fn choices() -> std::path::PathBuf { std::env::var_os("XDG_STATE_HOME").map_or_else(|| std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/state"), Into::into).join("phantom-editor/window.json") }
-pub fn settings(k: &str) -> String { std::fs::read(choices()).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).map_or(String::new(), |v| v.s(k).into()) }
-pub fn set_setting(k: &str, v: &str) { let f = choices(); let mut all = std::fs::read(&f).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).filter(Value::is_object).unwrap_or_else(|| json!({})); all[k] = v.into(); if let Some(d) = f.parent() { let _ = std::fs::create_dir_all(d); } let _ = std::fs::write(f, all.to_string()); }
+// ── What the window remembers ──────────────────────────────────────────────
+fn choices() -> std::path::PathBuf { std::env::var_os("PHANTOM_APP_CONFIG_DIR").map_or_else(|| std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/phantom"), Into::into).join("window.json") }
+fn remembered() -> Value { std::fs::read(choices()).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).filter(Value::is_object).unwrap_or_else(|| json!({})) }
+pub fn settings(k: &str) -> String { remembered().s(k).into() }
+fn remember(f: impl FnOnce(&mut Value)) { let (file, mut all) = (choices(), remembered()); f(&mut all); if let Some(d) = file.parent() { let _ = std::fs::create_dir_all(d); } let part = file.with_extension("tmp"); if std::fs::write(&part, all.to_string()).is_ok() { let _ = std::fs::rename(part, file); } }
+pub fn set_setting(k: &str, v: &str) { remember(|all| all[k] = v.into()) }
 
 /// A picture from the clipboard, or picture files copied in a file manager.
 fn paste() {
@@ -109,30 +111,51 @@ fn paste() {
 }
 
 // ── Opening and closing ────────────────────────────────────────────────────
-pub fn open() {
-    if let Some(a) = app() { let _ = a.show(); a.window().set_minimized(false); return refresh() }
-    let a = App::new().expect("window"); pics::hook(&a); shell::hook(&a); player::hook(&a); today::hook(&a); videos::hook(&a); video::hook(&a); shorts::hook(&a); ideas::hook(&a);
-    #[allow(deprecated)] { use slint::winit_030::{WinitWindowAccessor, EventResult, winit::event::WindowEvent}; a.window().on_winit_window_event(|_, e| { match e { WindowEvent::HoveredFile(_) => over(true), WindowEvent::HoveredFileCancelled => over(false), WindowEvent::DroppedFile(f) => { over(false); video::add_files(vec![f.clone()]) } _ => {} } EventResult::Propagate }); }
+fn over(on: bool) { if let Some(a) = app() { a.global::<Video>().set_over(on && video::takes_pictures()) } }
+/// Only ever called because he asked: this is the one place the window is raised.
+pub fn open(route: &str) {
+    let new = route == "/new"; if !route.is_empty() && !new { shell::go(route) }
+    if let Some(a) = app() { a.window().set_minimized(false); let _ = a.show(); use slint::winit_030::WinitWindowAccessor; a.window().with_winit_window(|w| w.focus_window()); if new { shell::new_video(None) } return refresh() }
+    let a = App::new().expect("window"); pics::hook(&a); shell::hook(&a); player::hook(&a); today::hook(&a); videos::hook(&a); video::hook(&a); shorts::hook(&a); ideas::hook(&a); channel::hook(&a); jobs::hook(&a); commands::hook(&a); setup::hook(&a);
+    { use slint::winit_030::{WinitWindowAccessor, EventResult, winit::event::WindowEvent}; a.window().on_winit_window_event(|_, e| { match e { WindowEvent::HoveredFile(_) => over(true), WindowEvent::HoveredFileCancelled => over(false), WindowEvent::DroppedFile(f) => { over(false); video::add_files(vec![f.clone()]) } _ => {} } EventResult::Propagate }); }
+    let r = remembered(); let (w, h) = arg("--size").and_then(|s| { let (w, h) = s.split_once('x')?; Some((w.parse().ok()?, h.parse().ok()?)) }).unwrap_or((r.f("width").unwrap_or(1280.) as f32, r.f("height").unwrap_or(820.) as f32)); a.window().set_size(slint::LogicalSize::new(w.max(640.), h.max(480.))); if r.b("maximized") { a.window().set_maximized(true) }
     // Closing the window drops everything it holds; the tray stays
     a.window().on_close_requested(|| { later(0, close); slint::CloseRequestResponse::HideWindow });
-    APP.with_borrow_mut(|x| *x = Some(a.clone_strong())); if let Some((w, h)) = std::env::args().skip_while(|x| x != "--size").nth(1).and_then(|s| { let (w, h) = s.split_once('x')?; Some((w.parse().ok()?, h.parse().ok()?)) }) { a.window().set_size(slint::PhysicalSize::new(w, h)) }
-    if shell::route().is_empty() { shell::go("/today") } shell::enter_now(); shell::fill(&a); a.show().expect("show"); shell::give_back();
+    APP.with_borrow_mut(|x| *x = Some(a.clone_strong())); if shell::route().is_empty() { shell::go("/today") } shell::enter_now(); shell::fill(&a); a.show().expect("show"); shell::give_back(); if new { shell::new_video(None) }
+    // The engine is a service of its own; wake it if it isn't there
+    aside(|| { let up = || net::raw("GET", "/api/state", "", None).is_ok(); if up() { return true } let _ = std::process::Command::new("systemctl").args(["--user", "start", "phantom-app.service"]).output(); for _ in 0..40 { if up() { return true } std::thread::sleep(std::time::Duration::from_millis(500)) } false }, |up| if up { store::load("/api/state") });
 }
-fn over(on: bool) { if let Some(a) = app() { a.global::<Video>().set_over(on && video::takes_pictures()) } }
 pub fn close() {
+    let Some(a) = app() else { return }; let (max, s) = (a.window().is_maximized(), a.window().size().to_logical(a.window().scale_factor())); if arg("--size").is_none() { remember(|r| { if !max { r["width"] = s.width.round().into(); r["height"] = s.height.round().into() } r["maximized"] = max.into() }) }
     if matches!(shell::part(0).as_str(), "video") { video::leave() }
-    player::close(); let old = APP.with_borrow_mut(|a| a.take()); if let Some(a) = &old { let _ = a.hide(); } drop(old);
-    ROWS.with_borrow_mut(|r| r.clear()); store::forget(); pics::forget(); shell::give_back();
+    player::close(); let _ = a.hide(); drop(a); APP.with_borrow_mut(|a| a.take()); shell::closed();
+    ROWS.with_borrow_mut(|r| r.clear()); store::forget(); pics::forget(); shell::give_back(); later(1500, shell::give_back)
 }
 pub fn quit() { close(); let _ = slint::quit_event_loop(); }
+fn arg(name: &str) -> Option<String> { std::env::args().skip_while(|a| a != name).nth(1) }
 
-pub fn start(route: Option<String>) {
+/// One window and one tray icon: a second start only tells the first what's wanted.
+fn door() -> std::path::PathBuf { std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, Into::into).join(format!("phantom-window-{}.sock", net::PORT.load(std::sync::atomic::Ordering::Relaxed))) }
+fn knock(what: &str) -> bool { use std::io::Write; std::os::unix::net::UnixStream::connect(door()).and_then(|mut s| s.write_all(format!("{what}\n").as_bytes())).is_ok() }
+fn listen() {
+    let _ = std::fs::remove_file(door()); let Ok(l) = std::os::unix::net::UnixListener::bind(door()) else { return };
+    let _ = std::thread::Builder::new().stack_size(128 << 10).name("door".into()).spawn(move || for s in l.incoming().flatten() { let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(1))); let mut t = String::new(); if std::io::BufRead::read_line(&mut std::io::BufReader::new(s), &mut t).is_ok() { let t = t.trim().to_string(); let _ = slint::invoke_from_event_loop(move || match t.as_str() { "--quit" => quit(), "--quit-window" => close(), "--tray" => {} r => open(r) }); } });
+}
+
+pub fn start(args: &[String]) {
+    let has = |a: &str| args.iter().any(|x| x == a); let route = args.iter().find(|a| a.starts_with(['/', '#'])).map_or("", |r| r.trim_start_matches('#')); let what = if has("--quit") { "--quit" } else if has("--quit-window") { "--quit-window" } else if has("--tray") { "--tray" } else { route };
+    if knock(what) || what.starts_with("--quit") { return }
     unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, 128 << 10); libc::mallopt(libc::M_TRIM_THRESHOLD, 128 << 10); libc::mallopt(libc::M_ARENA_MAX, 2); }
-    if let Some(r) = route { shell::go(&r) }
-    open();
+    let _ = slint::set_xdg_app_id("phantom"); listen();
+    let tray = Tray::new().ok().filter(|t| t.show().is_ok()); if let Some(t) = &tray { t.on_open(|r| open(&r)); t.on_leave(quit); count(t.as_weak()) }
+    if !has("--tray") { open(route) }
     let _ = std::thread::Builder::new().stack_size(256 << 10).name("events".into()).spawn(|| loop {
         let _ = net::events(|n, d| { let n = n.to_string(); let _ = slint::invoke_from_event_loop(move || if app().is_some() { if n.is_empty() { shell::link(true) } else { store::event(&n, d) } }); });
         let _ = slint::invoke_from_event_loop(|| shell::link(false)); std::thread::sleep(std::time::Duration::from_secs(2));
     });
-    slint::run_event_loop_until_quit().expect("event loop");
+    slint::run_event_loop_until_quit().expect("event loop"); let _ = std::fs::remove_file(door());
+}
+/// The number in the tray's menu, looked up every two minutes.
+fn count(t: slint::Weak<Tray>) {
+    api("GET", "/api/state", None, move |r| { let Some(tray) = t.upgrade() else { return }; tray.set_waiting(match r { Err(_) => "Today: engine off".into(), Ok(s) => match s["counts"].i("today") { 0 => "Today: nothing waiting".into(), n => format!("Today: {n} waiting") } }.into()); later(120_000, move || count(t)) })
 }

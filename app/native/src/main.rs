@@ -3,6 +3,7 @@ mod json; mod net; mod ui;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if let Some(p) = args.iter().position(|a| a == "--port").and_then(|i| args.get(i + 1)).and_then(|p| p.parse().ok()) { net::PORT.store(p, std::sync::atomic::Ordering::Relaxed) }
-    ui::start(args.iter().find(|a| a.starts_with('/')).cloned())
+    let port = args.iter().position(|a| a == "--port").and_then(|i| args.get(i + 1)).cloned().or_else(|| std::env::var("PHANTOM_APP_PORT").ok());
+    if let Some(p) = port.and_then(|p| p.parse().ok()) { net::PORT.store(p, std::sync::atomic::Ordering::Relaxed) }
+    ui::start(&args)
 }

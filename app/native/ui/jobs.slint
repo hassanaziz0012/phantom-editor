@@ -1,0 +1,69 @@
+// Work in progress and what already ran; and every command, for the rare things without a screen.
+import { C, Win, T, Body, Para, Strong, Medium, Title, Label, Section, Mono } from "theme.slint";
+import { Ic, Layer, Ring, Press, Btn, Do, Bar, Wave, Field, Area, Chip, Empty, Problem, Scroll, Head } from "pieces.slint";
+import { Desk } from "shorts.slint";
+
+export struct JobRow { head: string, id: string, title: string, status: string, note: string, progress: float }
+export struct CommandRow { head: string, key: string, name: string, note: string }
+export global Jobs {
+    in property <string> trouble; callback retry; in property <bool> ready; in property <[JobRow]> rows; in property <string> at; in property <bool> gone; in property <bool> asking; in-out property <string> ask; callback set-asking(bool); callback start-ask;
+    in property <string> title; in property <string> status; in property <string> word; in property <string> note; in property <bool> has-video; callback see-video; in property <bool> live; in property <bool> can-retry; callback stop; callback again; callback remove;
+    in property <float> progress; in property <string> progress-note; in property <string> error; in property <string> result; in property <string> command; in-out property <bool> show-command;
+    // shared with All commands
+    in property <string> question; in-out property <string> answer; callback send-answer; in property <string> log;
+}
+export global Commands {
+    in property <string> trouble; callback retry; in property <bool> ready; in-out property <string> query; callback searched; in property <[CommandRow]> rows; in property <string> at; callback pick(string); callback step(int);
+    in property <string> name; in property <string> usage; in property <bool> terminal; in property <bool> publishes; in property <bool> needs; in-out property <string> args; callback typed; in property <bool> open-quote; in property <bool> can; callback run; in property <string> job; in property <bool> asks;
+}
+component Log inherits Rectangle { in property <length> least: 180px; background: C.surface; border-radius: 16px; min-height: least;
+    Area { x: 0; y: 0; width: 100%; height: 100%; back: transparent; edge: false; r: 16px; mono: true; read-only: true; stick: true; ink: C.dim; pad-x: 20px; pad-y: 16px; name: "Output"; text: Jobs.log; } }
+component Usage inherits Rectangle { in property <string> text; background: C.surface; border-radius: 16px; VerticalLayout { padding: 16px; padding-left: 20px; padding-right: 20px; Mono { text: root.text; wrap: word-wrap; min-width: 0px; } } }
+component Answer inherits Rectangle { background: C.attention; border-radius: 20px;
+    VerticalLayout { padding: 24px; spacing: 12px; alignment: start; Strong { text: "Claude asks"; color: C.on-attention; } T { text: Jobs.question; color: C.on-attention; font-size: 16px; line: 1.2799; wrap: word-wrap; min-width: 0px; } VerticalLayout { spacing: 6px; Strong { text: "Your answer"; color: C.on-attention; }
+        Area { height: 82px; back: C.surface; edge: false; name: "Your answer"; text <=> Jobs.answer; key(e) => { if (e.text == Key.Return && e.modifiers.control) { Jobs.send-answer(); return accept; } return reject; } } }
+        HorizontalLayout { alignment: start; Btn { kind: "go"; on-attention: true; label: "Send answer"; enabled: Jobs.answer != ""; clicked => { Jobs.send-answer(); } } } } }
+component ListRow inherits Rectangle { in property <JobRow> j; in property <bool> on; callback clicked; border-radius: 16px; background: on ? C.second : transparent; property <color> ink: on ? C.on-second : C.text;
+    VerticalLayout { padding: 10px; padding-left: 16px; padding-right: 16px; Strong { text: root.j.title; color: root.ink; overflow: elide; min-width: 0px; } if root.j.status == "running": Rectangle { height: 8px; } if root.j.status == "running": Bar { v: root.j.progress; back: root.on ? C.on-second.with-alpha(0.24) : C.line; } if root.j.status == "running": Rectangle { height: 4px; }
+        Label { height: 20px; text: root.j.note; color: root.on ? root.ink : root.j.status == "failed" ? C.error : root.j.status == "needs_answer" ? C.primary : C.dim; } }
+    Layer { width: 100%; height: 100%; border-radius: 16px; ink: root.ink; hover: p.hover; press: p.down || p.focused; } Ring { on: p.focused; r: 12px; } p := Press { width: 100%; height: 100%; name: root.j.title; clicked => { root.clicked(); } } }
+component Detail inherits Rectangle { background: C.container; border-radius: 28px; clip: true;
+    ds := Scroll { content: dl.height; dl := VerticalLayout { y: 0px; width: parent.width; height: max(ds.height, self.preferred-height); padding: 24px;
+        HorizontalLayout { padding-bottom: 20px; spacing: 16px; vertical-stretch: 0; VerticalLayout { horizontal-stretch: 1; alignment: start; spacing: 8px; Section { text: Jobs.title; wrap: word-wrap; min-width: 0px; } HorizontalLayout { spacing: 12px; alignment: start; Chip { text: Jobs.word; look: Jobs.status; } Body { text: Jobs.note; color: C.dim; } } }
+            VerticalLayout { alignment: start; HorizontalLayout { spacing: 8px; if Jobs.has-video: Btn { kind: "plain"; label: "Open video"; clicked => { Jobs.see-video(); } } if Jobs.live: Btn { label: "Stop"; clicked => { Jobs.stop(); } } if Jobs.can-retry: Btn { kind: "go"; label: "Try again"; clicked => { Jobs.again(); } } if !Jobs.live: Btn { kind: "plain"; label: "Remove"; clicked => { Jobs.remove(); } } } } }
+        if Jobs.status == "running": VerticalLayout { vertical-stretch: 0; padding-bottom: 20px; spacing: 8px; Wave { v: max(0, Jobs.progress); } Body { text: Jobs.progress-note; color: C.dim; } }
+        if Jobs.status == "needs_answer": VerticalLayout { vertical-stretch: 0; padding-bottom: 16px; Answer { } }
+        if Jobs.error != "": VerticalLayout { vertical-stretch: 0; padding-bottom: 16px; Problem { text: Jobs.error; } }
+        if Jobs.result != "": VerticalLayout { vertical-stretch: 0; padding-bottom: 16px; Para { text: Jobs.result; } }
+        Log { vertical-stretch: 1; }
+        if Jobs.command != "": VerticalLayout { vertical-stretch: 0; padding-top: 12px; Rectangle { height: 20px; HorizontalLayout { x: 0; width: self.preferred-width; spacing: 4px; Ic { n: Jobs.show-command ? "down" : "right"; ink: C.dim; } Body { text: "What it ran"; color: C.dim; } } Ring { on: sp.focused; r: 4px; } sp := Press { x: 0; width: 110px; height: 100%; name: "What it ran"; clicked => { Jobs.show-command = !Jobs.show-command; } } } if Jobs.show-command: VerticalLayout { padding-top: 8px; Mono { text: Jobs.command; wrap: word-wrap; min-width: 0px; } } } } } }
+export component JobsPage inherits Desk {
+    title: "Jobs"; property <length> lw: Win.narrow ? 230px : 300px; property <length> gap: Win.narrow ? 16px : 24px; property <length> top: Jobs.asking ? ak.height + 16px : 0px;
+    Btn { x: root.w - self.width; y: -58px; width: self.min-width; icon: "ask"; label: "Ask Claude"; clicked => { Jobs.set-asking(!Jobs.asking); } }
+    if Jobs.trouble != "": Problem { y: 0px; width: 100%; height: self.preferred-height; text: Jobs.trouble; button: "Try again"; clicked => { Jobs.retry(); } }
+    ak := Rectangle { y: 0px; visible: Jobs.asking; height: Jobs.asking ? 270px : 0px; background: C.container; border-radius: 28px; if Jobs.asking: VerticalLayout { padding: 24px; spacing: 12px; alignment: start; VerticalLayout { spacing: 6px; Strong { text: "What should Claude do?"; color: C.dim; } Area { height: 82px; focus-now: true; name: "What should Claude do?"; text <=> Jobs.ask; key(e) => { if (e.text == Key.Return && e.modifiers.control) { Jobs.start-ask(); return accept; } if (e.text == Key.Escape) { Jobs.set-asking(false); return accept; } return reject; } } } Para { text: "It works on its own and asks here if it gets stuck. It never publishes."; color: C.dim; } HorizontalLayout { spacing: 8px; alignment: start; Btn { kind: "go"; label: "Start"; enabled: Jobs.ask != ""; clicked => { Jobs.start-ask(); } } Btn { kind: "plain"; label: "Cancel"; clicked => { Jobs.set-asking(false); } } } } }
+    if Jobs.ready && Jobs.rows.length == 0: Empty { x: 24px; y: root.top; width: parent.width - 24px; height: self.preferred-height; icon: "jobs"; title: "Nothing has run yet"; text: "Work you start from any screen shows up here."; }
+    if Jobs.ready && Jobs.rows.length > 0: Rectangle { y: root.top; height: root.h - root.top;
+        Scroll { x: -12px; width: root.lw + 12px; content: jl.preferred-height; jl := VerticalLayout { x: 0; y: 0px; width: parent.width - 10px; height: self.preferred-height; padding-bottom: 24px; alignment: start; for j[i] in Jobs.rows: VerticalLayout { if j.head != "": HorizontalLayout { padding-left: 16px; padding-bottom: 4px; padding-top: i == 0 ? 0px : 20px; Head { text: j.head; } } ListRow { j: j; on: j.id == Jobs.at; clicked => { Do.go("/jobs/" + j.id); } } } } }
+        if !Jobs.gone: Detail { x: root.lw + root.gap; y: 0px; width: root.w - self.x; height: parent.height - 24px; }
+        if Jobs.gone: Empty { x: root.lw + root.gap + 24px; y: 0px; width: root.w - self.x; height: self.preferred-height; title: "This job is gone"; text: "It was removed from the list."; } }
+}
+component CommandItem inherits Rectangle { in property <CommandRow> c; in property <bool> on; callback clicked; min-height: 36px; border-radius: 16px; background: on ? C.second : transparent;
+    HorizontalLayout { padding-left: 16px; padding-right: 16px; if root.on: Strong { text: root.c.name; color: C.on-second; horizontal-stretch: 1; } if !root.on: Body { text: root.c.name; horizontal-stretch: 1; } Label { text: root.c.note; color: root.on ? C.on-second : C.dim; } }
+    Layer { width: 100%; height: 100%; border-radius: 16px; ink: C.text; hover: p.hover; press: p.down || p.focused; } Ring { on: p.focused; r: 12px; } p := Press { width: 100%; height: 100%; name: root.c.name; clicked => { root.clicked(); } } }
+export component CommandsPage inherits Desk {
+    title: "All commands"; property <length> lw: Win.narrow ? 230px : 300px; property <length> gap: Win.narrow ? 16px : 24px;
+    Field { x: root.title-w + 12px; y: -62px; width: 260px; search: true; hint: "Search"; name: "Search commands"; focus-now: true; text <=> Commands.query; edited => { Commands.searched(); } property <int> now: Do.find-tick; changed now => { self.grab(); }
+        key(e) => { if (e.text == Key.DownArrow) { Commands.step(1); return accept; } if (e.text == Key.UpArrow) { Commands.step(-1); return accept; } if (e.text == Key.Escape) { Do.blur(); return accept; } return reject; } }
+    if Commands.trouble != "": Problem { y: 0px; width: 100%; height: self.preferred-height; text: Commands.trouble; button: "Try again"; clicked => { Commands.retry(); } }
+    if Commands.ready && Commands.rows.length == 0: Empty { x: 24px; y: 0px; width: parent.width - 24px; height: self.preferred-height; icon: "search"; title: "No match"; text: "No command has \"" + Commands.query + "\" in it."; }
+    if Commands.ready && Commands.rows.length > 0: Rectangle { y: 0px; height: root.h;
+        cs := Scroll { x: -12px; width: root.lw + 12px; content: col.preferred-height; col := VerticalLayout { x: 0; y: 0px; width: parent.width - 10px; height: self.preferred-height; padding-bottom: 24px; alignment: start;
+            for c[i] in Commands.rows: VerticalLayout { if c.head != "": HorizontalLayout { padding: 6px; padding-left: 16px; padding-top: i == 0 ? 4px : 16px; Label { text: c.head; } } ci := CommandItem { property <bool> here: c.key == Commands.at; c: c; on: here; clicked => { Commands.pick(c.key); } changed here => { if (self.here) { let y = self.absolute-position.y - cs.absolute-position.y; if (y < 28px) { cs.to(-cs.at + y - 28px); } else if (y + self.height > cs.height - 12px) { cs.to(-cs.at + y + self.height - cs.height + 12px); } } } } } } }
+        Rectangle { x: root.lw + root.gap; y: 0px; width: root.w - self.x; height: min(parent.height - 24px, rl.preferred-height); background: C.container; border-radius: 28px; clip: true;
+            Scroll { content: rl.preferred-height; rl := VerticalLayout { x: 0; y: 0px; width: parent.width; height: self.preferred-height; padding: 24px; alignment: start; Section { text: Commands.name; } Rectangle { height: 16px; } Usage { text: Commands.usage; }
+                if Commands.terminal: VerticalLayout { padding-top: 16px; spacing: 16px; Para { text: "This one asks questions while it runs, so it needs a terminal. Run it there:"; color: C.dim; } Usage { text: "phantom " + Commands.name; } }
+                if !Commands.terminal: VerticalLayout { padding-top: 20px; alignment: start; Strong { text: "Options"; color: C.dim; } Rectangle { height: 6px; } Field { mono: true; name: "Options"; hint: Commands.needs ? "Needed for this one" : "Optional"; text <=> Commands.args; bad: Commands.open-quote; edited => { Commands.typed(); } accepted => { Commands.run(); } } Rectangle { height: 8px; } Body { text: Commands.open-quote ? "A quote is not closed." : "Put quotes around text with spaces."; color: Commands.open-quote ? C.error : C.dim; } Rectangle { height: 18px; }
+                    HorizontalLayout { spacing: 8px; alignment: start; Btn { kind: "go"; big: true; min-width: 128px; label: Commands.publishes ? "Run and publish" : "Run"; enabled: Commands.can; clicked => { Commands.run(); } } if Commands.publishes: Label { text: "Asks once more first."; } } }
+                if Commands.job != "": VerticalLayout { padding-top: 24px; spacing: 8px; Head { text: Commands.job; } if Commands.asks: Answer { } Log { height: min(420px, 300px); } } } } } }
+}

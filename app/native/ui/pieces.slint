@@ -178,7 +178,8 @@ export component Field inherits Rectangle { // one line; `value` puts new text i
         }
     }
 }
-export component Area inherits Rectangle { // many lines
+export component Area inherits Rectangle { // many lines; `stick` keeps the end in view while it's there
+    in property <bool> stick;
     in-out property <string> text <=> input.text; in property <string> hint; in property <bool> mono; in property <bool> large; in property <bool> big; in property <color> back: C.high; in property <length> r: 12px; in property <bool> edge: true; in property <bool> read-only; in property <string> name; in property <bool> focus-now;
     in property <length> pad-x: 12px; in property <length> pad-y: 10px; in property <color> ink: C.text;
     out property <bool> has-focus: input.has-focus; out property <length> text-height: input.preferred-height + 2 * pad-y;
@@ -190,7 +191,7 @@ export component Area inherits Rectangle { // many lines
     area := TouchArea { mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
     TextMenu { width: 100%; height: 100%; read-only: root.read-only; picked: input.has-selection; cut => { input.cut(); } copy => { input.copy(); } paste => { input.paste(); } all => { input.select-all(); }
         Rectangle { x: 2px; y: 2px; width: parent.width - 4px; height: parent.height - 4px; border-radius: root.r - 2px; clip: true;
-            sc := Scroll { content: input.height + 2 * root.pad-y - 4px;
+            sc := Scroll { content: input.height + 2 * root.pad-y - 4px; property <bool> at-end: true; property <length> long: self.content; changed long => { if (root.stick && self.at-end) { self.to(self.content); } } property <length> y0: self.at; changed y0 => { self.at-end = self.content + self.at - self.height < 40px; } init => { if (root.stick) { self.to(self.content); } }
                 if input.text == "" && input.preedit-text == "": Para { x: root.pad-x - 2px; y: root.pad-y - 2px; width: sc.width - 2 * self.x; text: root.hint; color: C.dim; font-family: input.font-family; font-size: input.font-size; line-height-factor: input.line-height-factor; }
                 input := TextInput { accessible-role: none;
                     x: root.pad-x - 2px; y: root.pad-y - 2px; width: sc.width - 2 * self.x; height: max(self.preferred-height, sc.height - 2 * self.y); single-line: false; wrap: word-wrap; read-only: root.read-only; text-cursor-width: 1.5px;
@@ -321,7 +322,7 @@ export component Wave inherits Rectangle { // drawn by Rust to the width it has
     height: 16px; vertical-stretch: 0; clip: true;
     pure callback line(float) -> string;
     line(w) => { return Draw.wave(w); }
-    if root.v > 0: Path { width: 100%; height: 100%; viewbox-width: root.width / 1px; viewbox-height: 16; fit: fill; stroke: C.primary; stroke-width: 4px; stroke-line-cap: round; stroke-line-join: round; commands: root.line(root.end / 1px); }
+    if root.v > 0: Path { x: -2px; y: -2px; width: root.width + 4px; height: 20px; viewbox-width: root.width / 1px; viewbox-height: 16; stroke: C.primary; stroke-width: 4px; stroke-line-cap: round; stroke-line-join: round; commands: root.line(root.end / 1px); }
     if root.end + 10px < root.width: Rectangle { x: root.v > 0 ? root.end + 6px : 0px; width: root.width - self.x; y: 6px; height: 4px; border-radius: 2px; background: C.second; }
 }
 export component Track inherits HorizontalLayout { // the 8 stages, 13 wide each
