@@ -1,24 +1,25 @@
 # Phantom app design
 
-The target look for the Phantom window: **Material 3 Expressive, dark, warm yellow**. Picked over
-Linear and macOS styles on 28 December 2026.
+The target look for the Phantom window: **Material 3 Expressive, dark, blue**. Picked over
+Linear and macOS styles on 28 December 2026. The first version was warm yellow; blue replaced it the same day.
 
-**Status: not built yet.** The app still has its older look ("calm dark studio" in `docs/app-plan.md`).
-This file replaces that look when the redesign starts. Until then, don't restyle screens piecemeal.
+**Status: being built.** Steps 1 and 2 of the redesign order are done: the shared pieces, the rail and Today.
+This file replaces the older look ("calm dark studio" in `docs/app-plan.md`).
 
 Before designing, load the `m3-desktop` skill (it loads `m3-expressive`). They hold the general rules.
 This file holds Phantom's own choices, and wins where they differ.
 
 ![Approved mockup of Today](../docs/app-design-today.png)
 
-The mockup is the approved direction with demo data. Where it and this file differ, follow this file.
+The mockup is the approved direction with demo data. Its layout holds, its colors do not: it is still in the
+old yellow. Where it and this file differ, follow this file.
 
 ## Feel
 
-A video studio that tells you the next thing to do. One loud yellow hero, big numbers, quiet everything
+A video studio that tells you the next thing to do. One loud blue hero, big numbers, quiet everything
 else. Thumbnails are the most colorful thing on every screen except the Today hero.
 
-Yellow means "do this next". It is never decoration.
+Blue means "do this next". It is never decoration.
 
 ## Colors
 
@@ -28,22 +29,23 @@ Dark only. Copy this block into `app/web/app.css` as the only place raw colors l
 :root {
   color-scheme: dark;
   /* surfaces, darkest to lightest */
-  --surface: #15130b;            /* window */
-  --container: #222017;          /* rail, cards, rows */
-  --container-high: #2d2a21;     /* search, inputs, menus, dialogs */
-  --container-highest: #38352b;  /* selected or raised on top of the above */
-  --on-surface: #e8e2d4;         /* text */
-  --on-surface-variant: #cdc6b4; /* secondary text, idle icons */
-  --outline: #979080;            /* input borders, focusable edges */
-  --outline-variant: #4b4739;    /* dividers only */
+  --surface: #121317;            /* window */
+  --container: #1d2024;          /* rail, cards, rows */
+  --container-high: #282a2f;     /* search, inputs, menus, dialogs */
+  --container-highest: #33353a;  /* selected or raised on top of the above */
+  --on-surface: #e2e2e7;         /* text */
+  --on-surface-variant: #c4c6cf; /* secondary text, idle icons */
+  --outline: #8e9099;            /* input borders, focusable edges */
+  --outline-variant: #43474e;    /* dividers only */
 
-  --primary: #e5c54b;            --on-primary: #3b2f00;            /* main button, progress, links */
-  --hero: #ffe17a;               --on-hero: #231b00;               /* Today hero, new-video button */
-  --secondary-container: #4d4732; --on-secondary-container: #ebe2c0; /* normal buttons, selected nav */
-  --attention-container: #554500; --on-attention-container: #ffe17a; /* a question from Claude */
+  --primary: #96bdff;            --on-primary: #002c5b;            /* main button, progress, links */
+  --hero: #9fc2ff;               --on-hero: #001939;               /* Today hero, new-video button */
+  --secondary-container: #3e495e; --on-secondary-container: #dbe2f5; /* normal buttons, selected nav */
+  --attention-container: #004b93; --on-attention-container: #cdddff; /* a question from Claude */
   --tertiary: #a9d0b3;           --on-tertiary: #12371f;           /* counts, "went up", done */
   --tertiary-container: #2b4d36; --on-tertiary-container: #c5ecce; /* new recordings, success */
   --stat: #c5ecce;               --on-stat: #0b2a16;               /* the one big number tile */
+  --mark-sound: #ffaf74;         --mark-repeat: #c9aeff;           --mark-mistake: #ffa5dc; /* player timeline only */
   --error: #ffb4ab;              --on-error: #690005;              /* error text, delete button */
   --error-container: #7d2b22;    --on-error-container: #ffdad6;    /* failed job, number that fell */
 }
@@ -118,11 +120,12 @@ Keep the existing reduced-motion rule.
 
 - **Rail:** 96 wide, on `--container`. New video button on top (`--hero`, 64x64, corner 20), then Today,
   Videos, Shorts, Ideas, Channel, Jobs. All commands and Settings sit at the bottom, above the running
-  job and the computer status. Counts are `--tertiary` badges; a waiting Claude question turns the Jobs
+  job and the computer status. "Go to anything" opens the bottom group,
+  except on Today, where it is the search field in the header. Counts are `--tertiary` badges; a waiting Claude question turns the Jobs
   badge `--hero`. From 1600 wide it opens to 240 with labels beside the icons.
 - **Hero** (Today only): the first item. Picture left, title, one sentence, one button in `--on-hero`.
   Add the split arrow only when there is a second action.
-- **Row:** picture or icon tile, title, one line of detail, actions at the right. The main action is a
+- **Row:** picture or icon tile, title, one line of detail (up to two on Today), actions at the right. The main action is a
   `--secondary-container` button, the second a text button in `--primary`. At most two.
 - **Icon tile** (rows with no thumbnail): `--tertiary-container` for recordings, `--attention-container`
   for questions, `--error-container` for failures, `--container-highest` for the rest.
@@ -131,6 +134,8 @@ Keep the existing reduced-motion rule.
 - **Job progress:** wavy line in `--primary` on Today and the open job, a plain 4px bar everywhere else.
 - **Status chip** (video stage, job state): 28 high, full corners, always with words.
 - **Tabs and view switches:** connected button group, 40 high, selected one in `--secondary-container`.
+- **Player timeline marks:** `--mark-sound` for sound and picture flags, `--mark-repeat` for repeats,
+  `--mark-mistake` for mistakes he marked while recording. Never green or red: those mean good and failed.
 - **Dialogs, palette, menus:** `--container-high`. **Toasts:** bottom right, with Undo where possible.
 - **Empty states:** one icon tile, one sentence, one button.
 
@@ -138,7 +143,7 @@ Keep the existing reduced-motion rule.
 
 | Screen | Layout | Loudest thing |
 |---|---|---|
-| Today | Rows, plus a 348 side pane | Hero |
+| Today | Rows, plus a 348 side pane: numbers, running jobs, last video, next upload | Hero |
 | Videos | Dense 60-high rows grouped by stage, or board | Thumbnails |
 | One video | Player or fields, plus a 412 pane; next step pinned on top | The next step |
 | Review and upload | Form, plus a 412 YouTube preview | Upload button |
@@ -156,7 +161,8 @@ support: 960x600.
 
 Keep every shortcut the app has: `Ctrl+K`, `/`, `?`, `G` then a letter, and each screen's own keys
 (player, Shorts, Ideas, Videos). They win over the defaults in `m3-desktop`. Show them in tooltips and
-the palette. Focus ring: 2px `--on-surface`, 2px away from the control.
+the palette. Focus ring: 2px `--on-surface`, 2px away from the control. Inside the hero it is `--on-hero`,
+because a light ring can't be seen there.
 
 ## Redesign order, when it starts
 

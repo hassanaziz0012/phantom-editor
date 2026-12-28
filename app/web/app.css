@@ -1,29 +1,30 @@
-/* Material 3 Expressive, dark, warm yellow. The choices behind it are in ../DESIGN.md.
+/* Material 3 Expressive, dark, blue. The choices behind it are in ../DESIGN.md.
    Raw colors, corners and times live in :root only. */
 @font-face { font-family: "Roboto Flex"; src: url(vendor/roboto-flex.woff2) format("woff2"); font-weight: 100 1000; font-display: block; }
 :root {
   color-scheme: dark;
   /* surfaces, darkest to lightest */
-  --surface: #15130b;            /* window */
-  --container: #222017;          /* rail, cards, rows */
-  --container-high: #2d2a21;     /* search, inputs, menus, dialogs */
-  --container-highest: #38352b;  /* selected or raised on top of the above */
-  --on-surface: #e8e2d4;         /* text */
-  --on-surface-variant: #cdc6b4; /* secondary text, idle icons */
-  --outline: #979080;            /* input borders, focusable edges */
-  --outline-variant: #4b4739;    /* dividers only */
+  --surface: #121317;            /* window */
+  --container: #1d2024;          /* rail, cards, rows */
+  --container-high: #282a2f;     /* search, inputs, menus, dialogs */
+  --container-highest: #33353a;  /* selected or raised on top of the above */
+  --on-surface: #e2e2e7;         /* text */
+  --on-surface-variant: #c4c6cf; /* secondary text, idle icons */
+  --outline: #8e9099;            /* input borders, focusable edges */
+  --outline-variant: #43474e;    /* dividers only */
 
-  --primary: #e5c54b;            --on-primary: #3b2f00;            /* main button, progress, links */
-  --hero: #ffe17a;               --on-hero: #231b00;               /* Today hero, new-video button */
-  --secondary-container: #4d4732; --on-secondary-container: #ebe2c0; /* normal buttons, selected nav */
-  --attention-container: #554500; --on-attention-container: #ffe17a; /* a question from Claude */
+  --primary: #96bdff;            --on-primary: #002c5b;            /* main button, progress, links */
+  --hero: #9fc2ff;               --on-hero: #001939;               /* Today hero, new-video button */
+  --secondary-container: #3e495e; --on-secondary-container: #dbe2f5; /* normal buttons, selected nav */
+  --attention-container: #004b93; --on-attention-container: #cdddff; /* a question from Claude */
   --tertiary: #a9d0b3;           --on-tertiary: #12371f;           /* counts, "went up", done */
   --tertiary-container: #2b4d36; --on-tertiary-container: #c5ecce; /* new recordings, success */
   --stat: #c5ecce;               --on-stat: #0b2a16;               /* the one big number tile */
+  --mark-sound: #ffaf74;         --mark-repeat: #c9aeff;           --mark-mistake: #ffa5dc; /* player timeline only */
   --error: #ffb4ab;              --on-error: #690005;              /* error text, delete button */
   --error-container: #7d2b22;    --on-error-container: #ffdad6;    /* failed job, number that fell */
 
-  --arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 -960 960 960' fill='%23cdc6b4'%3E%3Cpath d='M480-362q-8 0-15-2.5t-13-8.500L268-557q-11-11-11-28t11-28q11-11 28-11t28 11l156 156 156-156q11-11 28-11t28 11q11 11 11 28t-11 28L508-373q-6 6-13 8.500t-15 2.5Z'/%3E%3C/svg%3E"); /* on selects, in --on-surface-variant */
+  --arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 -960 960 960' fill='%23c4c6cf'%3E%3Cpath d='M480-362q-8 0-15-2.5t-13-8.500L268-557q-11-11-11-28t11-28q11-11 28-11t28 11l156 156 156-156q11-11 28-11t28 11q11 11 11 28t-11 28L508-373q-6 6-13 8.500t-15 2.5Z'/%3E%3C/svg%3E"); /* on selects, in --on-surface-variant */
   --scrim: #0009;                /* behind dialogs */
   --shadow: 0 8px 24px #0008;    /* menus, dialogs, toasts */
   --screen: #000;                /* behind video */
