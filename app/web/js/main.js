@@ -1,4 +1,4 @@
-// The shell: sidebar, routes, banners, global keys.
+// The shell: rail, routes, banners, global keys.
 import { html, render, useState, useEffect, useRef, useData, useKeys, readRoute, go, on, connect, cls, ago, load, api, toast } from './lib.js';
 import { Icon, Btn, Link, Key, Bar, ConfirmHost, Toasts, NewVideo, Problem, Dialog } from './ui.js';
 import Today from './today.js';
@@ -62,15 +62,23 @@ function App() {
   const running = (st?.jobs || []).filter((j) => j.status === 'running');
   const asks = (st?.jobs || []).filter((j) => j.status === 'needs_answer').length;
 
+  const box = m && (m.demo ? ['Demo data', 'nothing here is real'] : [m.name, peer ? (peer.syncing ? 'syncing' : `${peer.name} ${peer.online ? 'connected' : 'offline'}`) : m.role === 'pc' ? 'this PC' : 'this laptop']);
+  const dest = ([k, label, key]) => {
+    const here = k === name || (k === 'videos' && name === 'video');
+    return html`<${Link} key=${k} to=${'/' + k} class="nav" aria-current=${here ? 'page' : undefined} title=${`${label} (G ${key.toUpperCase()})`}>
+      <i><${Icon} n=${k} s=${24} fill=${here} /></i><span>${label}</span>${!!st?.counts?.[k] && html`<b class=${k === 'jobs' && asks ? 'hot' : ''}>${st.counts[k]}</b>`}<//>`;
+  };
+
   return html`<div class="shell">
     <a class="skip" href="#main" onClick=${(e) => { e.preventDefault(); main.current.focus(); }}>Skip to content</a>
     <nav class="side" aria-label="Main">
-      <button type="button" class="find" onClick=${() => setOver('palette')} aria-label="Go to anything"><${Icon} n="search" /><span>Go to anything</span><${Key} k="Ctrl K" /></button>
-      ${NAV.map(([k, label], i) => html`<${Link} key=${k} to=${'/' + k} class=${cls('nav', i === 6 && 'gap')} aria-current=${k === name || (k === 'videos' && name === 'video') ? 'page' : undefined} title=${label}>
-        <${Icon} n=${k} /><span>${label}</span>${!!st?.counts?.[k] && html`<b class=${k === 'jobs' && asks ? 'hot' : ''}>${st.counts[k]}</b>`}<//>`)}
+      <button type="button" class="fab" title="New video" aria-label="New video" onClick=${() => setOver('new')}><${Icon} n="newvideo" s=${28} fill /><span aria-hidden="true">New video</span></button>
+      ${NAV.slice(0, 6).map(dest)}
       <div class="foot">
+        ${name !== 'today' && html`<button type="button" class="nav" title="Go to anything (Ctrl K)" onClick=${() => setOver('palette')}><i><${Icon} n="search" s=${24} /></i><span>Go to anything</span></button>`}
+        ${NAV.slice(6).map(dest)}
         ${running.slice(0, 2).map((j) => html`<${Link} key=${j.id} to=${'/jobs/' + j.id} class="mini" title=${j.title}><span>${j.title}</span><${Bar} v=${j.progress} /><//>`)}
-        ${m && html`<${Link} to="/settings" class="machine" title=${m.demo ? 'Demo data' : m.name}><i class=${cls('dot', away ? 'off' : 'on')} /><span>${m.demo ? 'Demo data' : m.name}<small>${m.demo ? 'nothing here is real' : peer ? (peer.syncing ? 'syncing' : `${peer.name} ${peer.online ? 'connected' : 'offline'}`) : m.role === 'pc' ? 'this PC' : 'this laptop'}</small></span><//>`}
+        ${m && html`<${Link} to="/settings" class="machine" title=${`${box[0]}, ${box[1]}`}><i class=${cls('dot', away ? 'off' : 'on')} /><span>${box[0]}<small>${box[1]}</small></span><//>`}
       </div>
     </nav>
     <main id="main" ref=${main} tabindex="-1">
@@ -78,7 +86,7 @@ function App() {
       ${away && link && html`<${Away} peer=${peer} jobs=${st.jobs} />`}
       ${broken ? html`<${Problem} error="This screen didn't load." retry=${() => location.reload()} />`
         : error && !st ? html`<${Problem} error=${error} retry=${() => load('/api/state')} />`
-        : Screen ? html`<${Screen} key=${page} route=${route} state=${st} newVideo=${() => setOver('new')} />` : null}
+        : Screen ? html`<${Screen} key=${page} route=${route} state=${st} newVideo=${() => setOver('new')} find=${() => setOver('palette')} />` : null}
     </main>
     ${over === 'palette' && Palette && html`<${Palette} nav=${NAV} close=${() => setOver(null)} open=${setOver} />`}
     ${over === 'keys' && html`<${Keys} close=${() => setOver(null)} />`}
