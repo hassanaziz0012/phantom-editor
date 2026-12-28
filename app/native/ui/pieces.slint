@@ -240,7 +240,7 @@ export component Time inherits Field { width: 76px; centre: true; bad: self.text
 export component When inherits HorizontalLayout {
     in property <string> value; in property <string> empty; in property <string> name; callback changed-to(string);
     property <string> day: Draw.day-of(value); spacing: 8px; alignment: start;
-    Drop { width: min(260px, Win.narrow ? 170px : 260px); name: root.name + ", day"; hint: root.empty == "" ? "Pick a day" : root.empty; value: root.day; shown: Draw.day-name(root.value); options: Draw.days(root.value, root.empty); picked(k) => { root.changed-to(k == "" ? "" : k + "T" + (root.day == "" ? "22:30" : Draw.time-of(root.value))); } }
+    Drop { width: Win.narrow && root.day != "" ? 170px : 260px; name: root.name + ", day"; hint: root.empty == "" ? "Pick a day" : root.empty; value: root.day; shown: Draw.day-name(root.value); options: Draw.days(root.value, root.empty); picked(k) => { root.changed-to(k == "" ? "" : k + "T" + (root.day == "" ? "22:30" : Draw.time-of(root.value))); } }
     if root.day != "": Time { value: Draw.time-of(root.value); name: root.name + ", time"; changed-to(t) => { root.changed-to(root.day + "T" + t); } }
 }
 export component Switch inherits HorizontalLayout {

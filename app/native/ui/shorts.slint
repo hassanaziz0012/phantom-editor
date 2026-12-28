@@ -52,8 +52,8 @@ component Why inherits Rectangle {
         if Shorts.idea != "": VerticalLayout { padding-top: 24px; spacing: 8px; Head { text: "What it's about"; } Para { text: Shorts.idea; } }
         if Shorts.said != "": VerticalLayout { padding-top: 24px; spacing: 8px; Head { text: "What you say"; } Para { text: Shorts.said; color: C.dim; } }
         Rectangle { height: 24px; }
-        HorizontalLayout { spacing: 4px; alignment: start; Label { text: "From"; } LinkText { small: true; line-always: true; ink: C.dim; text: Shorts.from; clicked => { Do.go("/video/" + Shorts.from); } } }
-        if Shorts.from-times != "": Label { text: Shorts.from-times; wrap: word-wrap; min-width: 0px; } } }
+        HorizontalLayout { spacing: 4px; alignment: start; Label { text: "From"; } LinkText { small: true; line-always: true; ink: C.dim; text: Shorts.from; clicked => { Do.go("/video/" + Shorts.from); } } if root.in > 340px && Shorts.from-times != "": Label { text: "  " + Shorts.from-times; overflow: elide; min-width: 0px; } }
+        if root.in <= 340px && Shorts.from-times != "": Label { text: Shorts.from-times; wrap: word-wrap; min-width: 0px; } } }
 }
 export component ShortsPage inherits Desk {
     title: "Shorts"; property <length> gap: Win.narrow ? 16px : 24px; property <length> qw: Win.narrow ? 200px : 280px; property <length> ww: Win.narrow ? 272px : 412px; property <length> mid: root.w - qw - ww - 2 * gap; property <length> mw: min(380px, mid);
@@ -63,16 +63,16 @@ export component ShortsPage inherits Desk {
     if Shorts.ready && Shorts.queue.length == 0: Empty { x: 24px; y: root.top; width: parent.width - 24px; height: self.preferred-height; icon: "shorts"; title: Shorts.mode == "pick" ? "Nothing to pick" : "Nothing to approve"; text: Shorts.mode == "pick" ? "New candidates show up here after a video is planned for Shorts." : "Rendered Shorts land here to watch before they go out."; button: Shorts.mode == "pick" ? "See rendered Shorts" : "Pick more Shorts"; clicked => { Shorts.set-mode(Shorts.mode == "pick" ? "approve" : "pick"); } }
     if Shorts.ready && Shorts.queue.length > 0: Rectangle { y: root.top; height: root.h - root.top;
         qs := Scroll { x: -12px; width: root.qw + 12px; bar: false; content: ql.preferred-height; ql := VerticalLayout { y: 0px; width: parent.width; height: self.preferred-height; padding-bottom: 24px; alignment: start;
-            for c[i] in Shorts.queue: VerticalLayout { if c.head != "": HorizontalLayout { padding: 6px; padding-top: i == 0 ? 4px : 16px; padding-left: 16px; padding-right: 16px; Label { text: c.head; overflow: elide; min-width: 0px; } }
+            for c[i] in Shorts.queue: VerticalLayout { if c.head != "": HorizontalLayout { padding: 6px; padding-top: i == 0 ? 4px : 16px; padding-left: 16px; padding-right: 16px; Label { text: c.head; wrap: word-wrap; min-width: 0px; horizontal-stretch: 1; } }
                 it := QueueItem { property <bool> here: i == Shorts.at; on: here; c: c; clicked => { Shorts.pick(i); } changed here => { if (self.here) { self.show(); } } init => { if (self.here) { tm.start(); } } tm := Timer { interval: 30ms; running: false; triggered => { self.stop(); it.show(); } }
                     function show() { let y = it.absolute-position.y - qs.absolute-position.y; if (y < 28px) { qs.to(-qs.at + y - 28px); } else if (y + it.height > qs.height - 12px) { qs.to(-qs.at + y + it.height - qs.height + 12px); } } } } } }
-        stage := Rectangle { x: root.qw + root.gap; width: root.mid; property <length> ph: parent.height - 160px;
+        stage := Rectangle { x: root.qw + root.gap; width: root.mid; property <length> dh: Win.lower ? 48px : 56px; property <length> ph: parent.height - 104px - dh;
             Phone { y: 0px; h: stage.ph; most-w: stage.width; }
             Rectangle { y: stage.ph + 4px; width: root.mw; height: 20px; visible: Shorts.no-media == ""; Rectangle { y: 8px; height: 4px; border-radius: 2px; background: C.highest; } Rectangle { x: 0; y: 8px; height: 4px; border-radius: 2px; background: C.text; width: Play.length > 0 ? parent.width * min(1, Play.at / Play.length) : 0px; } for j in Shorts.joins: Rectangle { x: parent.width * j; y: 6px; width: 2px; height: 8px; background: C.surface; } rt := TouchArea { mouse-cursor: pointer; pointer-event(e) => { if (e.kind == PointerEventKind.down) { Shorts.seek(self.mouse-x / self.width); } } moved => { if (self.pressed) { Shorts.seek(max(0, min(1, self.mouse-x / self.width))); } } } }
             HorizontalLayout { y: stage.ph + 24px; width: root.mw; height: 20px; visible: Shorts.no-media == ""; spacing: 3px; LabelBold { text: Play.clock; vertical-alignment: TextVerticalAlignment.top; } Label { text: "/ " + Play.total; vertical-alignment: TextVerticalAlignment.top; horizontal-stretch: 1; } if !Shorts.own: LinkText { small: true; ink: C.primary; text: Shorts.wide ? "Crop to 9:16" : "Show full frame"; clicked => { Shorts.set-wide(!Shorts.wide); } } }
-            HorizontalLayout { y: stage.ph + 52px; width: root.mw; height: 56px; spacing: 8px; property <length> h: Win.lower ? 48px : 56px;
+            HorizontalLayout { y: stage.ph + 52px; width: root.mw; height: stage.dh; spacing: 8px; property <length> h: stage.dh;
                 Btn { width: (root.mw - 8px) / 2; h: parent.h; large-type: true; label: Shorts.mode == "pick" ? "Discard" : "Reject"; cap: "D"; was: Shorts.state == "no"; clicked => { Shorts.decide(false); } } Btn { width: (root.mw - 8px) / 2; h: parent.h; large-type: true; kind: Shorts.some-left ? "go" : ""; label: Shorts.mode == "pick" ? "Select" : "Approve"; cap: "S"; was: Shorts.state == "yes"; clicked => { Shorts.decide(true); } } }
-            HorizontalLayout { y: stage.ph + 112px; width: root.mw; height: 32px; padding-left: -12px; Btn { h: 32px; kind: "plain"; icon: "undo"; label: "Undo"; clicked => { Shorts.undo(); } } Rectangle { horizontal-stretch: 1; } Label { text: Shorts.left; } } }
+            HorizontalLayout { y: stage.ph + 56px + stage.dh; width: root.mw; height: 32px; padding-left: -12px; Btn { h: 32px; kind: "plain"; icon: "undo"; label: "Undo"; clicked => { Shorts.undo(); } } Rectangle { horizontal-stretch: 1; } Label { text: Shorts.left; } } }
         Why { x: root.w - root.ww; y: 0px; width: root.ww; most-h: parent.height - 24px; } }
 }
 export component Batch inherits Sheet {

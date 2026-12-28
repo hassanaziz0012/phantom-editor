@@ -182,9 +182,9 @@ export component VideoPage inherits Rectangle {
             if !Win.lower: Work { text: Video.title; wrap: word-wrap; min-width: 0px; } if Win.lower: Section { text: Video.title; wrap: word-wrap; min-width: 0px; }
             if !Win.lower: HorizontalLayout { padding-top: 6px; spacing: 12px; alignment: start; if Video.name != "": Body { text: Video.name; color: C.dim; } if Video.name == "": Chip { text: Video.stage; } if Video.public != "": Body { text: Video.public; color: C.dim; } if Video.yt != "": LinkText { text: "YouTube"; ink: C.primary; out: true; clicked => { Do.open-url(Video.yt); } } }
             Rectangle { height: Win.lower ? 8px : 16px; }
-            slot := Rectangle { z: 4; min-height: Win.lower ? 52px : 68px;
+            slot := Rectangle { z: 4; height: max(Win.lower ? 52px : 68px, nl.min-height);
                 nx := Rectangle { width: 100%; height: 100%; y: Win.lower ? 0px : max(0px, -s.at - slot.y + 12px); background: C.high; border-radius: 28px;
-                    HorizontalLayout { padding-left: 24px; padding-right: 16px; padding-top: Win.lower ? 6px : 12px; padding-bottom: self.padding-top; spacing: 16px;
+                    nl := HorizontalLayout { padding-left: 24px; padding-right: 16px; padding-top: Win.lower ? 6px : 12px; padding-bottom: self.padding-top; spacing: 16px;
                         if Video.has-job: VerticalLayout { horizontal-stretch: 1; alignment: center; Title { text: Video.job-title; } Rectangle { height: 8px; } HorizontalLayout { alignment: start; Bar { width: min(420px, root.w * 0.5); v: Video.job-progress; } } Rectangle { height: 6px; } Label { text: Video.job-note; } }
                         if Video.has-job: VerticalLayout { alignment: center; Btn { label: "See progress"; clicked => { Video.see-job(); } } }
                         if !Video.has-job: VerticalLayout { horizontal-stretch: 1; alignment: center; Label { text: "Next step"; } Title { text: Video.next; wrap: word-wrap; min-width: 0px; } }

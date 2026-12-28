@@ -73,10 +73,10 @@ component Agenda inherits VerticalLayout {
     Rectangle { height: 72px; property <bool> small: root.w <= 720px;
         h := Page { x: 0px; y: 0px; height: 52px; text: "Today"; }
         Body { x: h.preferred-width + 12px; y: 25px; height: 20px; text: Today.date; color: C.dim; }
-        Rectangle { x: parent.width - self.width; y: 2px; width: parent.small ? 48px : 250px; height: 48px; border-radius: 24px; background: C.high;
-            Ic { x: parent.width == 48px ? 14px : 18px; n: "search"; ink: C.dim; }
-            if parent.width > 60px: Body { x: 50px; height: 100%; text: "Go to anything"; color: C.dim; }
-            if parent.width > 60px: ck := Body { x: parent.width - 18px - self.preferred-width; height: 100%; text: "Ctrl K"; color: C.dim; }
+        fd := Rectangle { x: parent.width - self.width; y: 2px; width: parent.small ? 48px : 250px; height: 48px; border-radius: 24px; background: C.high;
+            Ic { x: fd.width == 48px ? 14px : 18px; n: "search"; ink: C.dim; }
+            if fd.width > 60px: Body { x: 50px; height: 100%; text: "Go to anything"; color: C.dim; }
+            if fd.width > 60px: ck := Body { x: parent.width - 18px - self.preferred-width; height: 100%; text: "Ctrl K"; color: C.dim; }
             Layer { width: 100%; height: 100%; border-radius: 24px; ink: C.dim; hover: s.hover; press: s.down || s.focused; } Ring { on: s.focused; r: 24px; } s := Press { width: 100%; height: 100%; name: "Go to anything"; clicked => { Shell.find(); } } } }
     if Today.has-hero: Hero { w: root.w; }
     if !Today.has-hero && Today.ready: Empty { icon: "check"; title: "All clear"; text: Today.clear-text; button: "Look through ideas"; second: "All videos"; clicked => { Do.go("/ideas"); } second-clicked => { Do.go("/videos"); } }

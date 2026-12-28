@@ -17,7 +17,7 @@ export global Channel {
 }
 component MetricTile inherits Rectangle {
     in property <Metric> m; property <bool> on: m.key == Channel.metric; property <color> ink: on ? C.on-stat : m.fell ? C.on-error-box : C.on-second; property <length> pad: on ? 24px : Win.narrow ? 16px : 24px; callback clicked;
-    height: Win.narrow ? 152px : 168px; border-radius: 32px; background: on ? C.stat : m.fell ? C.error-box : C.second; min-width: 0px;
+    height: Win.narrow ? 144px : 168px; border-radius: 32px; background: on ? C.stat : m.fell ? C.error-box : C.second; min-width: 0px;
     VerticalLayout { padding-left: root.pad; padding-right: 8px; padding-top: Win.narrow ? 20px : 24px; padding-bottom: self.padding-top; alignment: end; Strong { text: root.m.label; color: root.ink; }
         if root.on: T { height: Win.narrow ? 64px : 80px; text: root.m.value; color: root.ink; font-family: "Phantom 800"; font-size: Win.narrow ? 60px : 76px; letter-spacing: self.font-size * -0.03; line: 0.898; }
         if !root.on: T { height: Win.narrow ? 34px : 46px; text: root.m.value; color: root.ink; font-family: "Phantom 750"; font-size: Win.narrow ? 28px : 38px; letter-spacing: self.font-size * -0.02; line: 1.033; }
