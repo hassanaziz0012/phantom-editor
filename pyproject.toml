@@ -58,7 +58,7 @@ dev-mode-dirs = ["."]
 
 [tool.hatch.build.targets.wheel]
 packages = [
-    "agentic", "browser", "content", "devto", "emails", "ideas",
+    "agentic", "app", "browser", "content", "devto", "emails", "ideas",
     "linkedin", "metadata", "projects", "reddit", "review", "shared", "shorts", "skool", "substack",
     "twitter", "video_editing", "youtube_api",
 ]
