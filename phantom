@@ -90,6 +90,7 @@ COMMANDS=(
     "studio;funnel;k;py youtube_api.studio.cli;[--video <video>] [--period <period>] [--json]"
     "studio;rank;k;py youtube_api.studio.cli;<video>"
     "studio;audience;k;py youtube_api.studio.cli;[--period <period>] [--json]"
+    "studio;next-upload;k;py youtube_api.studio.cli;[--json]"
     "studio;research;k;py youtube_api.studio.cli;[--json]"
     "studio;vocab;k;py youtube_api.studio.cli;[metrics|dimensions]"
     "studio;dump;k;py youtube_api.studio.cli;[--out <dir>] [--periods <p>...] [--retention <int>] [--comments <int>] [--workers <int>]"

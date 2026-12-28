@@ -259,13 +259,23 @@ def ranking(studio: Studio, video_id: str) -> dict:
 
 # ── Audience ──────────────────────────────────────────────────────────────────
 
+def _local_week(online: list, offset_hours: int) -> list[dict]:
+    """Studio's 168 UTC hour-of-week values as local weekdays and hours."""
+    rows = []
+    for i, v in enumerate(online):
+        local = (i + offset_hours) % len(online)
+        rows.append({"day": DAYS[local // 24], "hour": local % 24, "viewers": v})
+    return rows
+
+
 def audience(studio: Studio, period: str = "28d") -> dict:
     """When your viewers are on YouTube (local time) and what else your audience watches."""
     online = (card(studio, "audienceOnlineCardConfig", period=period).get("audienceOnlineCardData") or {}).get("hourlyUsersOnline") or []
     when = None
     if any(online):
-        # 168 values: one per hour of the week, in your local time
-        when = [{"day": DAYS[i // 24], "hour": i % 24, "viewers": v} for i, v in enumerate(online)]
+        # 168 values, one per hour of the week. They're in UTC whatever timeZoneOffsetSecs asks for
+        # (the same values come back for any offset, and they line up with hourly views only as UTC).
+        when = _local_week(online, round(timezone_offset_secs() / 3600))
         when.sort(key=lambda r: -r["viewers"])
 
     interests = (card(studio, "audienceInterestsCardConfig", period=period).get("audienceInterestsCardData") or {}).get("tables") or []
