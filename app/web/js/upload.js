@@ -33,10 +33,6 @@ export default function Upload({ p, state }) {
   return html`<div class="page upload"><header class="phead"><${Link} class="back" to=${videoRoute(p.id)}><${Icon} n="left" />${p.name}<//><h1>Review and upload</h1></header>
     ${p.yt_url && html`<div class="problem"><${Icon} n="warn" /><span>This video is already on YouTube. Uploading again makes a second copy.</span></div>`}
     <div class="cols"><section>
-      <${YouTubeCard} p=${p} title=${title} big date=${date && !badDate ? `Goes public ${when(date)}` : 'Goes public right after the upload'} />
-      <div class="row"><${Link} class="btn plain" to=${videoRoute(p.id, 'package')}>Change title or thumbnail<//><${Link} class="btn plain" to=${videoRoute(p.id, 'details')}>Change description<//></div>
-      <h3>Description</h3><pre class="desc" tabindex="0">${u.description_preview || m.description || 'No description yet.'}</pre></section>
-    <section>
       ${problems.length > 0 && html`<div class="fix" role="alert"><h3><${Icon} n="warn" />Fix before uploading</h3><ul>${problems.map((x) => html`<li key=${x}>${x}</li>`)}</ul></div>`}
       ${u.warnings?.length > 0 && html`<ul class="warns">${u.warnings.map((x) => html`<li key=${x}><${Icon} n="warn" />${x}</li>`)}</ul>`}
       <fieldset><legend>When</legend>
@@ -51,5 +47,9 @@ export default function Upload({ p, state }) {
         ${on.email && html`<blockquote><small>Email</small><b>${title}</b><span>${(m.description || '').split('\n\n')[0]}</span><em>With a link to the video.</em></blockquote>`}</fieldset>
       <label class="check"><input type="checkbox" checked=${checks} onChange=${(e) => setChecks(e.target.checked)} />Check picture and sound before uploading</label>
       <div class="sendbar"><${Btn} kind="go" class="big" disabled=${problems.length > 0 || u.ready === false || !!badDate || !!p.job} onClick=${send}>${label}<//>
-        ${p.job ? html`<p class="hint">Something is still running for this video.</p>` : err ? html`<p class="err" role="alert">${err}</p>` : problems.length > 0 && html`<p class="hint">Fix the ${problems.length === 1 ? 'problem' : 'problems'} above first.</p>`}</div></section></div></div>`;
+        ${p.job ? html`<p class="hint">Something is still running for this video.</p>` : err ? html`<p class="err" role="alert">${err}</p>` : problems.length > 0 && html`<p class="hint">Fix the ${problems.length === 1 ? 'problem' : 'problems'} above first.</p>`}</div></section>
+    <aside class="preview" aria-label="Preview">
+      <${YouTubeCard} p=${p} title=${title} date=${date && !badDate ? `Goes public ${when(date)}` : 'Goes public right after the upload'} />
+      <div class="row"><${Link} class="btn plain" to=${videoRoute(p.id, 'package')}>Change title or thumbnail<//><${Link} class="btn plain" to=${videoRoute(p.id, 'details')}>Change description<//></div>
+      <h3>Description</h3><pre class="desc" tabindex="0">${u.description_preview || m.description || 'No description yet.'}</pre></aside></div></div>`;
 }

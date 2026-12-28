@@ -1,5 +1,5 @@
 // Every video: list grouped by stage, or a board.
-import { html, useState, useMemo, useData, useKeys, when, ago, toDate, size, day, plural, api, load, toast, oops, videoRoute, cls } from './lib.js';
+import { html, useState, useMemo, useData, useKeys, when, ago, clock, toDate, size, day, plural, api, load, toast, oops, videoRoute, cls } from './lib.js';
 import { Btn, Link, Thumb, Icon, Track, Bar, Tabs, run, Empty, Problem, useMore } from './ui.js';
 
 // Most actionable first; the words say what the group is waiting for
@@ -11,10 +11,10 @@ export const STAGES = [
 const BOARD = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 
 function Row({ p, job }) {
-  return html`<li class="vrow"><${Link} class="pic" to=${videoRoute(p.id)} tabindex="-1" aria-hidden="true"><${Thumb} src=${p.thumb} w=${240} dur=${p.duration} /><//>
+  return html`<li class="vrow"><${Link} class="pic" to=${videoRoute(p.id)} tabindex="-1" aria-hidden="true"><${Thumb} src=${p.thumb} w=${240} /><//>
     <div class="body"><${Link} class="t" to=${videoRoute(p.id)}>${p.title || p.name}<//>
       ${job ? html`<div class="working"><${Bar} v=${job.progress} /><small>${job.progress_text || (job.status === 'running' ? 'Working on it' : 'In line')}</small></div>` : html`<p>${p.next}</p>`}</div>
-    <div class="when">${p.public_at && toDate(p.public_at) > new Date() ? when(p.public_at) : p.uploaded_date ? day(p.uploaded_date) : ago(p.updated)}</div>
+    <div class="len" title="Length">${p.duration != null && clock(p.duration)}</div><div class="when">${p.public_at && toDate(p.public_at) > new Date() ? when(p.public_at) : p.uploaded_date ? day(p.uploaded_date) : ago(p.updated)}</div>
     <${Track} steps=${p.steps} />
     <div class="acts">${p.action && !job && html`<${Btn} onClick=${() => run(p.action, p).catch(oops)}>${p.action.label}<//>`}</div></li>`;
 }
@@ -24,7 +24,7 @@ function Group({ stage: [n, name, hint], list, jobs, all }) {
   const show = open || all ? list : list.slice(0, 5);
   const [lim, sentinel] = useMore(show.length);
   return html`<section class="group"><h2>${name}<span>${hint}</span><b>${list.length}</b></h2>
-    <ul>${show.slice(0, lim).map((p) => html`<${Row} key=${p.id} p=${p} job=${jobs[p.job]} />`)}</ul>${sentinel}
+    <ul class="rows">${show.slice(0, lim).map((p) => html`<${Row} key=${p.id} p=${p} job=${jobs[p.job]} />`)}</ul>${sentinel}
     ${show.length < list.length && html`<${Btn} kind="plain" icon="down" onClick=${() => setOpen(true)}>Show ${list.length - show.length} more<//>`}</section>`;
 }
 
@@ -43,8 +43,8 @@ function Recordings({ data }) {
     toast('Recording filed', pick[r.file]);
     load('/api/recordings'); load('/api/projects');
   };
-  return html`<section class="recs"><h2>${plural(data.recordings.length, 'recording')} to file</h2><ul>${data.recordings.map((r) => html`<li key=${r.file}>
-    <${Icon} n="videos" /><span class="t"><b>${when(r.recorded_at)}</b><small>${size(r.size)}${r.has_mistakes ? ', mistakes marked' : ''}</small></span>
+  return html`<section class="recs"><h2>${plural(data.recordings.length, 'recording')} to file</h2><ul class="rows">${data.recordings.map((r) => html`<li key=${r.file}>
+    <span class="thumb kind recording_unsorted"><${Icon} n="recording" fill /></span><span class="t"><b>${when(r.recorded_at)}</b><small>${size(r.size)}${r.has_mistakes ? ', mistakes marked' : ''}</small></span>
     ${r.writing ? html`<small class="dim">Still recording</small>` : html`<select aria-label=${'Video for the recording from ' + when(r.recorded_at)} value=${pick[r.file] || ''} onChange=${(e) => setPick({ ...pick, [r.file]: e.target.value })}><option value="" disabled>Which video is this?</option>${(data.candidates || []).map((c) => html`<option key=${c.id || c} value=${c.id || c}>${c.name || c.id || c}</option>`)}</select>
     <${Btn} disabled=${!pick[r.file]} onClick=${() => assign(r)}>File it<//>`}</li>`)}</ul></section>`;
 }
@@ -65,8 +65,8 @@ export default function Videos({ state, newVideo }) {
       <${Btn} icon="plus" onClick=${newVideo}>New video<//></header>
     ${error && !all && html`<${Problem} error=${error} retry=${reload} />`}
     ${view === 'list' && !q && html`<${Recordings} data=${recs.data} />`}
-    ${all && (!all.length ? html`<${Empty} title="No videos yet" action=${html`<${Btn} kind="go" onClick=${newVideo}>New video<//>`}>Make the first one and its outline opens right away.<//>`
-      : !hits.length ? html`<${Empty} title="No match">No video has "${q}" in its name.<//>`
+    ${all && (!all.length ? html`<${Empty} icon="videos" title="No videos yet" action=${html`<${Btn} kind="go" onClick=${newVideo}>New video<//>`}>Make the first one and its outline opens right away.<//>`
+      : !hits.length ? html`<${Empty} icon="search" title="No match">No video has "${q}" in its name.<//>`
       : view === 'board' ? html`<${Board} projects=${hits} jobs=${jobs} />`
       : STAGES.map((s) => { const list = hits.filter((p) => p.stage_num === s[0]); return list.length ? html`<${Group} key=${s[0]} stage=${s} list=${list} jobs=${jobs} all=${!!q} />` : null; }))}</div>`;
 }

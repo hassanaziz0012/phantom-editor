@@ -1,6 +1,6 @@
 // Work in progress and what already ran.
 import { html, useState, useEffect, useRef, useData, api, load, go, on, ago, toDate, clock, oops, cls } from './lib.js';
-import { Btn, Link, Bar, Problem, Empty, confirm, startJob } from './ui.js';
+import { Btn, Link, Bar, Wave, Problem, Empty, confirm, startJob } from './ui.js';
 
 const WORD = { queued: 'In line', waiting_pc: 'Waiting for the PC', running: 'Running', done: 'Done', failed: 'Failed', needs_answer: 'Has a question', cancelled: 'Stopped' };
 const LIVE = ['running', 'queued', 'waiting_pc'];
@@ -41,9 +41,9 @@ function Detail({ job }) {
   const act = (what) => async () => { const r = await api('POST', `/api/jobs/${job.id}/${what}`, {}); load('/api/jobs'); load('/api/state'); const id = r?.id || r?.job?.id; if (what === 'retry' && id && id !== job.id) go('/jobs/' + id); };
   const stop = async () => { if (await confirm({ title: 'Stop this job?', body: `${job.title} stops right away. What it already made stays.`, yes: 'Stop it', no: 'Keep going', danger: true })) await act('cancel')(); };
   const drop = async () => { await api('DELETE', `/api/jobs/${job.id}`); load('/api/jobs'); go('/jobs'); };
-  return html`<section class="jobd"><header><div><h2>${job.title}</h2><p class="dim">${WORD[job.status]}${job.finished ? ` ${ago(job.finished)}` : job.started ? `, started ${ago(job.started)}` : ''}${took(job) && `, took ${took(job)}`}${job.machine ? ` on ${job.machine}` : ''}</p></div>
+  return html`<section class="jobd"><header><div><h2>${job.title}</h2><p class="dim"><span class=${'chip ' + job.status}>${WORD[job.status]}</span><span>${job.finished ? ago(job.finished) : job.started ? `started ${ago(job.started)}` : ''}${took(job) && `, took ${took(job)}`}${job.machine ? ` on ${job.machine}` : ''}</span></p></div>
       <div class="row">${job.project && html`<${Link} class="btn plain" to=${'/video/' + encodeURIComponent(job.project)}>Open video<//>`}${LIVE.includes(job.status) || job.status === 'needs_answer' ? html`<${Btn} onClick=${stop}>Stop<//>` : html`${['failed', 'cancelled'].includes(job.status) && html`<${Btn} kind="go" onClick=${act('retry')}>Try again<//>`}<${Btn} kind="plain" onClick=${drop}>Remove<//>`}</div></header>
-    ${job.status === 'running' && html`<div class="prog"><${Bar} v=${job.progress} /><small>${job.progress_text || 'Working on it'}${job.progress != null ? `, ${Math.round(job.progress * 100)}%` : ''}</small></div>`}
+    ${job.status === 'running' && html`<div class="prog"><${Wave} v=${job.progress} /><small>${job.progress_text || 'Working on it'}${job.progress != null ? `, ${Math.round(job.progress * 100)}%` : ''}</small></div>`}
     ${job.status === 'needs_answer' && html`<${Answer} key=${job.id} job=${job} />`}
     ${job.status === 'failed' && html`<${Problem} error=${job.error || 'It stopped with an error. The output below says why.'} />`}
     ${job.result && job.status !== 'failed' && html`<p class="result">${job.result}</p>`}
@@ -63,6 +63,6 @@ export default function Jobs({ route: [, id] }) {
   const cur = jobs.find((j) => j.id === id) || (id ? null : groups.flatMap((g) => g[1])[0]);
   return html`<div class="page fill jobs"><header class="top"><h1>Jobs</h1><span class="grow" /><${Btn} icon="ask" onClick=${() => setAsking(!asking)}>Ask Claude<//></header>
     ${error && !data && html`<${Problem} error=${error} retry=${reload} />`}${asking && html`<${Ask} close=${() => setAsking(false)} />`}
-    ${data && (!jobs.length ? html`<${Empty} title="Nothing has run yet">Work you start from any screen shows up here.<//>` : html`<div class="pair"><div class="jlist">${groups.map(([t, l]) => l.length > 0 && html`<section key=${t}><h3>${t}</h3><ul>${l.map((j) => html`<li key=${j.id}><${Link} to=${'/jobs/' + j.id} aria-current=${j === cur ? 'true' : undefined}><span class="t">${j.title}</span>${j.status === 'running' ? html`<${Bar} v=${j.progress} />` : null}<small class=${j.status}>${WORD[j.status]}${j.finished ? ` ${ago(j.finished)}` : ''}</small><//></li>`)}</ul></section>`)}</div>
+    ${data && (!jobs.length ? html`<${Empty} icon="jobs" title="Nothing has run yet">Work you start from any screen shows up here.<//>` : html`<div class="pair"><div class="jlist">${groups.map(([t, l]) => l.length > 0 && html`<section key=${t}><h3>${t}</h3><ul>${l.map((j) => html`<li key=${j.id}><${Link} class="item hov" to=${'/jobs/' + j.id} aria-current=${j === cur ? 'true' : undefined}><span class="t">${j.title}</span>${j.status === 'running' ? html`<${Bar} v=${j.progress} />` : null}<small class=${j.status}>${WORD[j.status]}${j.finished ? ` ${ago(j.finished)}` : ''}</small><//></li>`)}</ul></section>`)}</div>
       ${cur ? html`<${Detail} key=${cur.id} job=${cur} />` : html`<${Empty} title="This job is gone">It was removed from the list.<//>`}</div>`)}</div>`;
 }

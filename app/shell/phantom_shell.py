@@ -31,14 +31,14 @@ SERVICE = "phantom-app.service"
 SHELL_DIR = Path(__file__).resolve().parent
 CONFIG_DIR = Path(os.environ.get("PHANTOM_APP_CONFIG_DIR") or Path.home() / ".config" / "phantom").expanduser()
 SIZE_FILE = CONFIG_DIR / "window.json"
-DARK = "#0e1213"
+DARK = "#121317"
 TRAY_EVERY = 120
 START_WAIT = 20
 
 PAGE = """<!doctype html><meta charset="utf-8"><title>Phantom</title>
-<style>html,body{height:100%%;margin:0;background:%s;color:#e8e6e1;font:15px/1.6 system-ui,sans-serif}
+<style>html,body{height:100%%;margin:0;background:%s;color:#e2e2e7;font:15px/1.6 system-ui,sans-serif}
 body{display:grid;place-items:center}main{max-width:34rem;padding:2rem}h1{font-size:1.3rem}
-code{background:#22282b;padding:.15em .4em;border-radius:4px;user-select:all}a{color:#f2cb57}</style>
+code{background:#282a2f;padding:.15em .4em;border-radius:4px;user-select:all}a{color:#96bdff}</style>
 <main><h1>%s</h1>%s</main>"""
 
 
