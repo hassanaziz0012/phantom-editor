@@ -11,7 +11,7 @@ Stages:
                          An .excalidraw presentation is optional (B-roll is generated).
   3. Added Thumbnail   - Thumbnail(s) designed, needs raw video recordings. The packaging comes before
                          the recording so the recording can be shaped to deliver on the thumbnail.
-  4. Recorded          - Raw footage present, needs Phantom processing (final.mp4).
+  4. Recorded          - The recording (raw.mp4) is present, needs Phantom processing (final.mp4).
   5. Reviewed          - Processing complete (final.mp4), needs a complete metadata.json (every key in
                          REQUIRED_METADATA_KEYS and a URL for every entry in "resources").
   6. Ready to Schedule - final.mp4 + complete metadata.json + thumbnail(s), ready for release/upload.
@@ -64,17 +64,10 @@ PERFORMANCE_CHECK_DELAY = timedelta(hours=48)
 REPACKAGING_SKIPPED_KEY = "repackagingSkipped"
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".svg"}
-# File stems (lowercase) of the videos the pipeline and its tools write into a project folder, so
-# they aren't mistaken for raw recordings. Exact names only: a recording called "finale" or
-# "preview-take" is still raw.
-GENERATED_VIDEO_STEMS = frozenset({
-    "final",                 # projects/pipeline Step 4
-    "final-face",            # kept by broll_kit/render.sh: the face-only cut
-    "final.tmp",             # broll_kit/render.sh while it swaps final.mp4
-    "final.corrupt",         # a final.mp4 set aside by hand
-    "after-trim-silences",   # older pipelines' intermediates
-    "after-audio-processing",
-})
+# The recording is the video named "raw" (raw.mp4): the name the app and organize-recordings file it under, and
+# the one the edit, autopilot and sync look for. Any other video in the folder (a clip to talk over, B-roll,
+# a set-aside render) says nothing about whether the video has been recorded.
+RAW_VIDEO_STEM = "raw"
 # Post-upload flags, outside the 1-8 pipeline
 REPACKAGE_STAGE = 9
 REPURPOSE_STAGE = 10
@@ -242,10 +235,10 @@ def metadata_todo(project: VideoProject) -> str:
 
 
 def is_raw_video_file(file_path: Path) -> bool:
-    """Check if a file is a raw recording video rather than an edited/generated file."""
+    """Check if a file is the project's recording, not a reference clip or an edited/generated video."""
     if file_path.suffix.lower() not in VIDEO_EXTENSIONS:
         return False
-    return file_path.stem.lower() not in GENERATED_VIDEO_STEMS
+    return file_path.stem.lower() == RAW_VIDEO_STEM
 
 
 def is_thumbnail_file(file_path: Path) -> bool:
@@ -627,7 +620,7 @@ def analyze_project(project_dir: Path) -> VideoProject:
             project.next_step = with_thumbnail_todo(project, metadata_todo(project))
         project.status_color = colors.PURPLE
 
-    # Stage 4: Recorded (raw video files present, no final.mp4)
+    # Stage 4: Recorded (raw.mp4 present, no final.mp4)
     elif len(project.raw_files) > 0:
         project.stage_num = 4
         project.stage_name = "Recorded"
@@ -638,7 +631,7 @@ def analyze_project(project_dir: Path) -> VideoProject:
     elif project.is_scripted and project.thumbnail_files:
         project.stage_num = 3
         project.stage_name = "Added Thumbnail"
-        project.next_step = "Record raw footage (webcam & screencast files) that delivers on the thumbnail"
+        project.next_step = "Record the video so it delivers on the thumbnail, and save it here as raw.mp4"
         project.status_color = colors.ORANGE
 
     # Stage 2: Scripted (filled-in outline.md with the CTA marker present, no thumbnail or raw video files)

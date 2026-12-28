@@ -150,6 +150,28 @@ def test_assigning_a_recording(engine):
             engine.assign_recording(bad, NAME)
 
 
+def test_a_closed_file_does_not_hide_the_others(tmp_path, monkeypatch):
+    """A handle that closed during the scan hid the rest of its process's files, so a recording looked finished."""
+    listdir = os.listdir
+    monkeypatch.setattr(library.os, "listdir", lambda path: (["999999"] if str(path).endswith("/fd") else []) + listdir(path))
+    with open(tmp_path / "recording.mp4", "wb"):
+        assert str((tmp_path / "recording.mp4").resolve()) in library.open_for_writing()
+
+
+def test_a_reference_clip_is_not_the_recording(engine):
+    """A 30 s interview clip, saved to talk over, put a video in Recorded and offered to edit it (Dec 28 2026)."""
+    folder = add_project(engine, thumbnail=True)
+    for name in ("lauren-poteto-quote.mp4", "broll-01.mp4", "final-face.pre-headfix.mp4", "raw-clip.mov"):
+        (folder / name).write_bytes(b"clip")
+    project = engine.library.project(NAME)
+    assert (project.stage_num, project.raw_files) == (3, [])
+    [entry] = engine.library.list()
+    assert entry["duration"] is None and entry["next"] == "Record the video."
+    engine.assign_recording(recording(engine), NAME)   # the clip doesn't get in the way of the real one
+    project = engine.library.project(NAME)
+    assert (project.stage_num, [f.name for f in project.raw_files]) == (4, ["raw.mp4"])
+
+
 def test_recording_in_progress_is_left_alone(engine):
     add_project(engine)
     file = recording(engine)

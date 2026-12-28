@@ -730,12 +730,16 @@ def open_for_writing() -> set[str]:
     found = set()
     for pid in filter(str.isdigit, os.listdir("/proc")):
         try:
-            for fd in os.listdir(f"/proc/{pid}/fd"):
+            fds = os.listdir(f"/proc/{pid}/fd")
+        except OSError:
+            continue
+        for fd in fds:
+            try:
                 target = os.readlink(f"/proc/{pid}/fd/{fd}")
                 if target.startswith("/") and os.lstat(f"/proc/{pid}/fd/{fd}").st_mode & 0o200:
                     found.add(target)
-        except OSError:
-            continue
+            except OSError:
+                continue   # this one was closed meanwhile: the process's other files still count
     return found
 
 
