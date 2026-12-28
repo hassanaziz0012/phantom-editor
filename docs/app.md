@@ -1,6 +1,6 @@
 # Phantom app
 
-A small desktop window on top of the `phantom` commands, with a tray icon. It runs on the PC
+A small, native desktop window on top of the `phantom` commands, with a tray icon. It runs on the PC
 (`arch`, where the videos are) and on the laptop (`hassan-laptop`).
 
 ## Install
@@ -14,6 +14,15 @@ phantom app install --role laptop --peer arch          # on the laptop
 
 If a package is missing it prints the `sudo pacman -S --needed ...` line. The laptop must be able
 to run `ssh arch` without a password prompt.
+
+It builds the app on your computer. The first time takes several minutes; what it needs for that stays in
+`~/.cache/phantom-build` (delete it whenever you like). **Run it again after a `git pull`** that changed the app.
+
+To skip the build on the laptop, copy the PC's program over:
+
+```bash
+scp arch:<repo>/app/native/bin/phantom-app /tmp/ && phantom app install --binary /tmp/phantom-app
+```
 
 This sets up the engine as a user service (`phantom-app`), a launcher entry, the icon and the tray
 at login. It is safe to run again. `phantom app install --uninstall` removes them and keeps your
@@ -31,9 +40,17 @@ settings and data.
 * Closing the window frees its memory. The tray stays.
 * Tray menu: **Open**, today's count, **Quit** (closes the window and tray; the engine keeps working).
 * Opening it again raises the window you already have.
-* Web links open in your browser. `phantom app open --dev` allows the web inspector.
-* No tray? Your panel needs to show AppIndicator / StatusNotifier icons, and
-  `libayatana-appindicator` must be installed.
+* Web links open in your browser.
+* No tray? Your panel needs to show StatusNotifier (AppIndicator) icons. GNOME needs an extension for that.
+
+## Memory
+
+It stays under 100 MB with everything open. A very heavy file (4K, or some screen recordings) first plays
+as single pictures while a lighter 1080p copy is made in the background. The copy is used from then on, and
+thrown away when you haven't opened it for a month. Your own file is never changed.
+
+Work the app starts is a separate process that ends when it is done: ffmpeg takes about 250 MB while it makes a
+lighter copy, and a video being edited takes what the editing itself needs.
 
 ## Two computers
 
@@ -84,5 +101,6 @@ systemctl --user restart phantom-app     # running jobs keep going
 | "The projects folder ... is not the one synced before" | Mount the disk. If you really moved or replaced the folder, delete `~/.local/share/phantom-app/sync-state.json` on the laptop. Differing files then become conflict copies |
 | Deleted videos came back | The sync record was removed or the folder was new. Delete them again on both computers |
 | Nothing opens from the app (folder, browser) | The service has no desktop session: run `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP`, then restart it |
-| No sound or video in the player | Install `gst-libav`, `gst-plugins-good`, `gst-plugin-va` |
-| Window shows nothing | Try `WEBKIT_DISABLE_DMABUF_RENDERER=1 phantom app` (some graphics drivers need it) |
+| "The app isn't built on this computer yet" | `phantom app install` |
+| No sound in the player | It goes through PulseAudio or PipeWire's `pipewire-pulse`: check that one runs |
+| A video can't be played | Open it in your own player from the video's page. The app plays H.264, HEVC, VP8 and VP9 in mp4, mov, mkv and webm |

@@ -1,0 +1,73 @@
+// Channel numbers: one chart, the videos behind it, and when to upload next.
+import { C, Win, T, Body, Para, Strong, Medium, Title, Label, LabelBold, Page } from "theme.slint";
+import { Ic, Layer, Ring, Press, Btn, Do, Thumb, Empty, Problem, Scroll, LinkText } from "pieces.slint";
+
+export struct Metric { key: string, label: string, value: string, note: string, fell: bool }
+export struct Grid { y: float, text: string }
+export struct Day { x: float, text: string, first: bool }
+export struct Fact { name: string, text: string, note: string }
+export struct Said { text: string, who: string, about: string, url: string }
+export struct VideoStat { id: string, project: string, title: string, thumb: string, published: string, views: string, rate: string, low: bool, shown: string, watched: string, likes: string, comments: string }
+export global Channel {
+    in property <string> trouble; callback retry; in property <bool> ready; in property <string> note; in property <string> problem; callback refresh; in property <[Metric]> metrics; in property <string> metric; callback pick(string);
+    in-out property <length> chart-w; callback sized; in property <bool> has-chart; in property <string> line; in property <string> area; in property <[Grid]> grid; in property <[Day]> days; in property <[float]> pubs; callback over(float); callback step(int); in property <int> at: -1; in property <float> at-x; in property <float> at-y: -1; in property <string> tip; in property <string> tip-day; in property <[string]> tip-out;
+    in property <string> watch; in property <string> watch-move; in property <bool> watch-up; in property <string> average; in property <string> average-move; in property <bool> average-up;
+    in property <string> verdict; in property <string> verdict-more; in property <[Fact]> facts; in property <[string]> notes; in property <[Said]> comments; in property <string> no-comments;
+    in property <[VideoStat]> videos; in property <string> sort; in property <bool> up; callback sort-by(string);
+}
+component MetricTile inherits Rectangle {
+    in property <Metric> m; property <bool> on: m.key == Channel.metric; property <color> ink: on ? C.on-stat : m.fell ? C.on-error-box : C.on-second; property <length> pad: on ? 24px : Win.narrow ? 16px : 24px; callback clicked;
+    height: Win.narrow ? 144px : 168px; border-radius: 32px; background: on ? C.stat : m.fell ? C.error-box : C.second; min-width: 0px;
+    VerticalLayout { padding-left: root.pad; padding-right: 8px; padding-top: Win.narrow ? 20px : 24px; padding-bottom: self.padding-top; alignment: end; Strong { text: root.m.label; color: root.ink; }
+        if root.on: T { height: Win.narrow ? 64px : 80px; text: root.m.value; color: root.ink; font-family: "Phantom 800"; font-size: Win.narrow ? 60px : 76px; letter-spacing: self.font-size * -0.03; line: 0.898; }
+        if !root.on: T { height: Win.narrow ? 34px : 46px; text: root.m.value; color: root.ink; font-family: "Phantom 750"; font-size: Win.narrow ? 28px : 38px; letter-spacing: self.font-size * -0.02; line: 1.033; }
+        Strong { height: 20px; text: root.m.note; color: root.ink; } }
+    Layer { width: 100%; height: 100%; border-radius: 32px; ink: root.ink; hover: p.hover; press: p.down || p.focused; } Ring { on: p.focused; r: 32px; } p := Press { width: 100%; height: 100%; name: root.m.label + " " + root.m.value; accessible-role: tab; accessible-item-selected: root.on; clicked => { root.clicked(); } }
+}
+component Chart inherits Rectangle {
+    height: 240px; property <length> w: self.width; changed w => { Channel.chart-w = root.width; Channel.sized(); } init => { Channel.chart-w = root.width; Channel.sized(); }
+    accessible-role: groupbox; accessible-label: "Daily chart. Left and right arrows read each day.";
+    for g in Channel.grid: Rectangle { x: 0; y: g.y * 1px; height: 1px; Rectangle { x: 46px; width: parent.width - 56px; height: 1px; background: C.line; } Label { x: 0; y: -8px; width: 38px; height: 16px; text: g.text; horizontal-alignment: right; } }
+    for d in Channel.days: Label { x: d.x * 1px - (d.first ? 0px : 40px); y: 222px; width: 80px; height: 16px; text: d.text; horizontal-alignment: d.first ? TextHorizontalAlignment.left : TextHorizontalAlignment.center; }
+    for x in Channel.pubs: Rectangle { x: x * 1px - 2px; y: 205px; width: 4px; height: 11px; border-radius: 2px; background: C.dim; }
+    Path { width: 100%; height: 100%; viewbox-width: root.width / 1px; viewbox-height: 240; fill: C.text.with-alpha(0.06); commands: Channel.area; }
+    Path { x: -1.25px; y: -1.25px; width: root.width + 2.5px; height: root.height + 2.5px; viewbox-width: root.width / 1px; viewbox-height: 240; stroke: C.text; stroke-width: 2.5px; stroke-line-join: round; stroke-line-cap: round; commands: Channel.line; }
+    if Channel.at >= 0: Rectangle { x: Channel.at-x * 1px; y: 14px; width: 1px; height: 200px; background: C.outline; }
+    if Channel.at >= 0 && Channel.at-y >= 0: Rectangle { x: Channel.at-x * 1px - 5.5px; y: Channel.at-y * 1px - 5.5px; width: 11px; height: 11px; border-radius: 5.5px; background: C.text; border-width: 3px; border-color: C.container; }
+    f := FocusScope { focus-on-click: false; focus-on-tab-navigation: true; key-pressed(e) => { if (e.text == Key.LeftArrow) { Channel.step(-1); return accept; } if (e.text == Key.RightArrow) { Channel.step(1); return accept; } return reject; } focus-changed-event => { if (!self.has-focus) { Channel.over(-1); } } }
+    Ring { on: f.has-focus; r: 8px; }
+    TouchArea { moved => { } pointer-event(e) => { if (e.kind == PointerEventKind.move) { Channel.over(self.mouse-x / 1px); } } changed has-hover => { if (!self.has-hover) { Channel.over(-1); } } }
+    if Channel.at >= 0: Rectangle { property <bool> flip: Channel.at-x * 1px > root.width * 0.7; x: flip ? Channel.at-x * 1px - 12px - self.width : Channel.at-x * 1px + 12px; y: 0px; width: min(280px, tl.preferred-width); height: tl.preferred-height; background: C.highest; border-radius: 12px;
+        tl := VerticalLayout { padding: 8px; padding-left: 12px; padding-right: 12px; HorizontalLayout { alignment: start; spacing: 4px; Strong { text: Channel.tip; } Body { text: Channel.tip-day; } } for t in Channel.tip-out: Label { text: t; overflow: elide; min-width: 0px; } } }
+}
+component Card inherits Rectangle { background: C.container; border-radius: 28px; vertical-stretch: 0; VerticalLayout { padding: 24px; alignment: start; @children } }
+component Head2 inherits HorizontalLayout { in property <string> text; in property <string> count; padding-bottom: 16px; spacing: 8px; alignment: start; Title { text: root.text; } if root.count != "": Title { text: root.count; font-family: "Phantom 400"; color: C.dim; } }
+component Th inherits Rectangle { in property <string> k; in property <string> text; in property <bool> left; property <bool> on: Channel.sort == k; height: 44px;
+    b := Rectangle { x: root.left ? -8px : root.width - self.width + 8px; width: l.preferred-width + 16px; height: 32px; l := Label { x: 8px; height: 100%; text: (root.on ? (Channel.up ? "↑ " : "↓ ") : "") + root.text; font-family: root.on ? "Phantom 650" : "Phantom 500"; color: root.on ? C.text : C.dim; }
+        Layer { width: 100%; height: 100%; border-radius: 8px; ink: C.text; hover: p.hover; press: p.down || p.focused; } Ring { on: p.focused; r: 6px; } p := Press { width: 100%; height: 100%; name: "Sort by " + root.text; clicked => { Channel.sort-by(root.k); } } } }
+component Cell inherits Body { horizontal-alignment: right; }
+component Table inherits VerticalLayout { in property <length> w; property <length> c: Win.narrow ? 72px : 96px; property <length> first: w - 7 * c - 7 * 0px;
+    HorizontalLayout { Th { width: root.first; left: true; k: "title"; text: "Video"; } Th { width: root.c; k: "published"; text: "Published"; } Th { width: root.c; k: "views"; text: "Views"; } Th { width: root.c; k: "ctr"; text: "Click rate"; } Th { width: root.c; k: "impressions"; text: "Shown"; } Th { width: root.c; k: "avg_view_pct"; text: "Watched"; } Th { width: root.c; k: "likes"; text: "Likes"; } Th { width: root.c; k: "comments"; text: "Comments"; } }
+    for v in Channel.videos: VerticalLayout { Rectangle { height: 1px; background: C.line; } HorizontalLayout { height: 56px;
+        HorizontalLayout { width: root.first; padding-right: 16px; spacing: 16px; VerticalLayout { alignment: center; Thumb { width: 72px; height: 40px; r: 8px; url: v.thumb; } } VerticalLayout { alignment: center; horizontal-stretch: 1; HorizontalLayout { alignment: start; LinkText { strong: true; text: v.title; out: v.project == ""; ink: v.project == "" ? C.primary : C.text; clicked => { if (v.project == "") { Do.open-url("https://www.youtube.com/watch?v=" + v.id); } else { Do.go(v.project); } } } } } }
+        Cell { width: root.c; text: v.published; } Cell { width: root.c; text: v.views; } HorizontalLayout { width: root.c; spacing: 6px; alignment: end; Body { text: v.rate; } if v.low: Label { text: "low"; color: C.error; } } Cell { width: root.c; text: v.shown; } Cell { width: root.c; text: v.watched; } Cell { width: root.c; text: v.likes; } Cell { width: root.c; text: v.comments; } } } }
+export component ChannelPage inherits Rectangle {
+    property <length> w: Win.page-w - 52px; property <length> half: (w - (Win.narrow ? 16px : 24px)) / 2;
+    if Channel.trouble != "": Problem { x: 28px; y: 28px; width: root.width - 52px; height: self.preferred-height; text: Channel.trouble; button: "Try again"; clicked => { Channel.retry(); } }
+    if Channel.ready: Scroll { width: root.width; keys: true; content: l.preferred-height; l := VerticalLayout { x: (root.width - Win.page-w) / 2 + 28px; y: 0px; width: root.w; height: self.preferred-height; padding-top: 28px; padding-bottom: 24px; alignment: start;
+        Rectangle { height: 72px; h := Page { x: 0; y: 0; height: 52px; text: "Channel"; } Body { x: h.preferred-width + 12px; y: 25px; height: 20px; text: Channel.note; color: C.dim; } Btn { x: parent.width - self.width; y: 6px; width: self.min-width; icon: "refresh"; label: "Refresh"; clicked => { Channel.refresh(); } } }
+        if Channel.problem != "": VerticalLayout { padding-bottom: 16px; Problem { text: Channel.problem; } }
+        HorizontalLayout { spacing: 12px; property <length> pads: Win.narrow ? 32px : 48px; property <length> each: (root.w - 36px - 48px - 3 * pads) / 4.9; for m in Channel.metrics: MetricTile { m: m; width: m.key == Channel.metric ? parent.each * 1.9 + 48px : parent.each + parent.pads; clicked => { Channel.pick(m.key); } } }
+        Rectangle { height: 24px; }
+        Card { if Channel.has-chart: Chart { } if !Channel.has-chart: Empty { icon: "channel"; title: "No daily numbers yet"; }
+            Rectangle { height: 16px; } HorizontalLayout { alignment: start; spacing: 4px; Body { text: "Watch time"; color: C.dim; } Strong { text: Channel.watch; } Rectangle { width: 1px; } Label { text: Channel.watch-move; color: Channel.watch-up ? C.tertiary : C.error; } Rectangle { width: 20px; } Body { text: "Average view"; color: C.dim; } Strong { text: Channel.average; } Rectangle { width: 1px; } Label { text: Channel.average-move; color: Channel.average-up ? C.tertiary : C.error; } } }
+        Rectangle { height: 24px; }
+        HorizontalLayout { spacing: root.w - 2 * root.half;
+            VerticalLayout { width: root.half; Card { Head2 { text: "When to upload next"; } if Channel.verdict != "": Title { text: Channel.verdict; wrap: word-wrap; min-width: 0px; } Para { text: Channel.verdict-more; color: C.dim; }
+                if Channel.facts.length > 0: Rectangle { height: 16px; } for f[i] in Channel.facts: VerticalLayout { Rectangle { height: 1px; background: C.line; } HorizontalLayout { padding-top: 12px; padding-bottom: i == Channel.facts.length - 1 ? 0px : 12px; spacing: 12px; VerticalLayout { width: 96px; alignment: start; Body { text: f.name; color: C.dim; } } VerticalLayout { horizontal-stretch: 1; alignment: start; Para { text: f.text; } if f.note != "": Label { text: f.note; wrap: word-wrap; min-width: 0px; } } } }
+                for n in Channel.notes: VerticalLayout { padding-top: 8px; Para { text: n; color: C.dim; } } } }
+            VerticalLayout { width: root.half; Card { Head2 { text: "Comments to answer"; count: Channel.comments.length > 0 ? Channel.comments.length : ""; } if Channel.comments.length == 0: Body { text: Channel.no-comments; color: C.dim; }
+                if Channel.comments.length > 0: Rectangle { height: min(360px, cl.preferred-height); Scroll { x: 0px; width: parent.width + 12px; content: cl.preferred-height; cl := VerticalLayout { x: 0; y: 0px; width: parent.width - 12px; height: self.preferred-height; alignment: start; for c[i] in Channel.comments: VerticalLayout { if i > 0: Rectangle { height: 1px; background: C.line; } VerticalLayout { padding-top: i == 0 ? 0px : 12px; padding-bottom: 12px; spacing: 4px; Para { text: c.text; } HorizontalLayout { spacing: 4px; alignment: start; LabelBold { text: c.who; color: C.dim; } Label { text: c.about; overflow: elide; min-width: 0px; } Rectangle { width: 4px; } LinkText { small: true; out: true; ink: C.primary; text: "Answer"; clicked => { Do.open-url(c.url); } } } } } } } } } } }
+        Rectangle { height: 24px; }
+        if Channel.videos.length > 0: Card { Head2 { text: "Recent videos"; } Table { w: root.w - 48px; } } } }
+}

@@ -1,0 +1,45 @@
+// Colours, type and sizes from ../../DESIGN.md. Raw colours live in C only.
+import "../fonts/400.ttf"; import "../fonts/500.ttf"; import "../fonts/650.ttf"; import "../fonts/750.ttf"; import "../fonts/800.ttf";
+
+export global C {
+    // surfaces, darkest to lightest
+    out property <color> surface: #121317; out property <color> container: #1d2024; out property <color> high: #282a2f; out property <color> highest: #33353a;
+    out property <color> text: #e2e2e7; out property <color> dim: #c4c6cf; out property <color> outline: #8e9099; out property <color> line: #43474e;
+    out property <color> primary: #96bdff; out property <color> on-primary: #002c5b;
+    out property <color> hero: #9fc2ff; out property <color> on-hero: #001939;
+    out property <color> second: #3e495e; out property <color> on-second: #dbe2f5;
+    out property <color> attention: #004b93; out property <color> on-attention: #cdddff;
+    out property <color> tertiary: #a9d0b3; out property <color> on-tertiary: #12371f;
+    out property <color> tertiary-box: #2b4d36; out property <color> on-tertiary-box: #c5ecce;
+    out property <color> stat: #c5ecce; out property <color> on-stat: #0b2a16;
+    out property <color> mark-sound: #ffaf74; out property <color> mark-repeat: #c9aeff; out property <color> mark-mistake: #ffa5dc;
+    out property <color> error: #ffb4ab; out property <color> on-error: #690005;
+    out property <color> error-box: #7d2b22; out property <color> on-error-box: #ffdad6;
+    out property <color> scrim: #00000099; out property <color> shadow: #00000088; out property <color> screen: #000000;
+}
+
+// The window's size and what follows from it
+export global Win {
+    in-out property <length> w: 1280px; in-out property <length> h: 820px;
+    out property <bool> wide: w >= 1600px; out property <bool> narrow: w < 1100px; out property <bool> thin: w < 1000px;
+    out property <bool> low: h <= 800px; out property <bool> lower: h <= 700px;
+    out property <length> rail: wide ? 240px : 96px;
+    out property <length> main-w: w - rail;
+    out property <length> page-w: min(w >= 1900px ? 1560px : 1360px, main-w);
+    out property <length> pane: narrow ? 300px : 412px;       // the pane beside a form or player
+    in property <string> mono: "monospace";
+}
+
+// ── Type. line = CSS line height / Roboto Flex's own (1.171875 of the size) ──
+export component T inherits Text { in property <float> line: 1.219; line-height-factor: line; color: C.text; font-family: "Phantom 400"; font-size: 14px; vertical-alignment: center; }
+export component Body inherits T { }
+export component Para inherits T { wrap: word-wrap; vertical-alignment: top; min-width: 0px; }
+export component Strong inherits T { font-family: "Phantom 650"; }                                            // button, 14/20
+export component Medium inherits T { font-family: "Phantom 500"; }                                            // 14/20 at 500
+export component Title inherits T { font-family: "Phantom 650"; font-size: 16px; line: 1.2799; }                // 16/24
+export component Label inherits T { font-family: "Phantom 500"; font-size: 12px; line: 1.1377; color: C.dim; } // 12/16
+export component LabelBold inherits T { font-family: "Phantom 650"; font-size: 12px; line: 1.1377; }
+export component Section inherits T { font-family: "Phantom 650"; font-size: 22px; line: 1.086; }             // 22/28
+export component Work inherits T { font-family: "Phantom 650"; font-size: 28px; line: 1.097; }                // 28/36
+export component Page inherits T { font-family: "Phantom 650"; font-size: 45px; letter-spacing: -0.45px; line: 0.986; } // 45/52
+export component Mono inherits T { font-family: Win.mono; font-size: 12.5px; line: 1.3745; color: C.dim; }    // 12.5/20

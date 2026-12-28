@@ -1,0 +1,59 @@
+[package]
+name = "phantom-app"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "system-tray", "unstable-winit-030"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+arboard = { version = "3", default-features = false, features = ["image-data", "wayland-data-control"] }
+zbus = { version = "5", default-features = false, features = ["blocking-api"] }
+libc = "0.2"
+serde = "1"
+regex-lite = "0.1"
+sha1 = "0.10"
+sha2 = "0.10"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+
+[build-dependencies]
+slint-build = "1.19"
+cc = "1"
+
+# Small first: every page of the program that runs counts as memory. Full speed only where pictures are made and drawn.
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 4
+strip = true
+[profile.release.package.i-slint-renderer-software]
+opt-level = 3
+[profile.release.package.i-slint-core]
+opt-level = 3
+[profile.release.package.image]
+opt-level = 3
+[profile.release.package.zune-jpeg]
+opt-level = 3
+[profile.release.package.zune-core]
+opt-level = 3
+[profile.release.package.png]
+opt-level = 3
+[profile.release.package.fdeflate]
+opt-level = 3
+[profile.release.package.miniz_oxide]
+opt-level = 3
+[profile.release.package.image-webp]
+opt-level = 3
+[profile.release.package.tiny-skia]
+opt-level = 3
+[profile.release.package.sha1]
+opt-level = 3
+[profile.release.package.sha2]
+opt-level = 3
+
+[profile.dev]
+opt-level = 1
+debug = false
+[profile.dev.package."*"]
+opt-level = 2

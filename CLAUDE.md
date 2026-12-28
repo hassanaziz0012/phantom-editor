@@ -7,4 +7,4 @@ All YT videos are stored in `~/Videos/YT Projects`.
 Open tabs only with `new_background_page()` / `get_clean_page()` / `scraper_page()` from `browser/cdp.py`. Never call `context.new_page()`, `page.bring_to_front()`, `Target.activateTarget` or `Page.bringToFront` on the shared Chrome, and don't launch it with `--ozone-platform=wayland`: each of these raises Chrome over whatever the user is working in. Launched Chrome starts with `--no-startup-window`. (Headless browsers Playwright launches itself, like broll_kit's, are fine.)
 ## Phantom app design
 
-Before changing how the desktop app (`app/web`) looks, read `app/DESIGN.md`.
+Before changing how the desktop app (`app/native`) looks, read `app/DESIGN.md`.

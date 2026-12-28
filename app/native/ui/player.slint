@@ -1,0 +1,58 @@
+// The player: the picture, a line with the marks on it, and the buttons.
+import { C, Win, T, Body, Para, Strong, Label } from "theme.slint";
+import { Ic, Layer, Ring, Press, Btn, Drop, Opt } from "pieces.slint";
+
+export struct Mark { at: float, end: float, kind: string, text: string }   // seconds
+export struct Cut { start: float, end: float }
+
+export global Play {
+    in property <image> frame; in property <bool> playing; in property <float> at; in property <float> length; in property <string> clock: "0:00"; in property <string> total;
+    in property <[Mark]> marks; in property <[Cut]> cuts; in property <float> pending: -1; in property <bool> muted; in property <string> rate: "1"; in property <bool> bad; in property <bool> heavy; in property <bool> full; in property <bool> open;
+    callback toggle; callback seek(float); callback hop(int); callback mute; callback set-rate(string); callback set-full; callback sized(length, length);
+    pure callback hint(float) -> string;
+}
+component Rail inherits Rectangle {
+    height: 36px; property <float> k: Play.length > 0 ? 1 / Play.length : 0; property <float> over: Play.length * max(0, min(1, t.mouse-x / root.width));
+    accessible-role: slider; accessible-label: "Position"; accessible-value: Play.clock;
+    Rectangle { y: 16px; height: 4px; border-radius: 2px; background: C.line; }
+    for c in Play.cuts: Rectangle { x: root.width * min(1, c.start * root.k); y: 12px; height: 12px; width: max(2px, root.width * (c.end - c.start) * root.k); border-radius: 4px; background: C.highest; clip: true;
+        for i in min(400, ceil(parent.width / 6px)): Rectangle { x: i * 6px; width: 2px; height: 100%; background: C.dim; } }
+    if Play.pending >= 0: Rectangle { x: root.width * Play.pending * root.k; y: 5px; width: 4px; height: 26px; border-radius: 2px; background: C.primary; }
+    for m in Play.marks: Rectangle { x: root.width * min(1, m.at * root.k) - 2px; y: 9px; height: 18px; width: max(4px, root.width * max(0, m.end - m.at) * root.k); border-radius: 2px; background: m.kind == "repetition" ? C.mark-repeat : m.kind == "mistake" ? C.mark-mistake : C.mark-sound; }
+    Rectangle { x: root.width * min(1, Play.at * root.k) - 2px; y: 5px; width: 4px; height: 26px; border-radius: 2px; background: C.text; }
+    if (t.has-hover || t.pressed) && Play.length > 0: Rectangle { x: max(0px, min(root.width - self.width, t.mouse-x - self.width / 2)); y: -28px; height: 24px; width: min(340px, tx.preferred-width + 20px); border-radius: 8px; background: C.highest; tx := Label { x: 10px; width: parent.width - 20px; height: 100%; text: Play.hint(root.over); color: C.text; overflow: elide; } }
+    f := FocusScope { focus-on-click: false; focus-on-tab-navigation: true; key-pressed(e) => { if (e.text == Key.LeftArrow) { Play.seek(Play.at - 5); return accept; } if (e.text == Key.RightArrow) { Play.seek(Play.at + 5); return accept; } if (e.text == Key.PageDown) { Play.seek(Play.at - 30); return accept; } if (e.text == Key.PageUp) { Play.seek(Play.at + 30); return accept; } if (e.text == Key.Home) { Play.seek(0); return accept; } if (e.text == " ") { Play.toggle(); return accept; } return reject; } }
+    Ring { on: f.has-focus; r: 8px; }
+    t := TouchArea { mouse-cursor: pointer; pointer-event(e) => { if (e.kind == PointerEventKind.down) { Play.seek(root.over); } } moved => { if (self.pressed) { Play.seek(root.over); } } }
+}
+component Controls inherits HorizontalLayout {
+    padding-left: 12px; padding-right: 12px; padding-bottom: 12px; spacing: 4px;
+    Btn { width: 40px; icon: Play.playing ? "pause" : "play"; tip: Play.playing ? "Pause" : "Play"; clicked => { Play.toggle(); } }
+    Rectangle { width: 4px; }
+    Strong { text: Play.clock; } Body { text: "/ " + Play.total; color: C.dim; horizontal-stretch: 1; }
+    if Play.marks.length > 0: Btn { kind: "plain"; icon: "left"; tip: "Previous mark"; clicked => { Play.hop(-1); } }
+    if Play.marks.length > 0: Btn { kind: "plain"; icon: "right"; tip: "Next mark"; clicked => { Play.hop(1); } }
+    Drop { width: 76px; bare: true; name: "Speed"; options: [{ key: "1", text: "1×" }, { key: "1.25", text: "1.25×" }, { key: "1.5", text: "1.5×" }, { key: "2", text: "2×" }, { key: "3", text: "3×" }]; value: Play.rate; shown: Play.rate + "×"; picked(k) => { Play.set-rate(k); } }
+    Btn { kind: "plain"; icon: Play.muted ? "mute" : "sound"; tip: Play.muted ? "Sound on" : "Mute"; clicked => { Play.mute(); } }
+    Btn { kind: "plain"; icon: "full"; tip: "Full screen"; clicked => { Play.set-full(); } }
+}
+export component Screen inherits Rectangle { // the picture, already the size it's shown at
+    background: C.screen; clip: true; property <length> w: self.width; property <length> h: self.height;
+    init => { Play.sized(self.width, self.height); } changed w => { Play.sized(self.width, self.height); } changed h => { Play.sized(self.width, self.height); }
+    Image { source: Play.frame; width: self.source.width * 1phx; height: self.source.height * 1phx; image-rendering: pixelated; }
+    if Play.bad: Rectangle { background: C.container; VerticalLayout { alignment: center; spacing: 4px; Strong { text: "This video doesn't play here"; horizontal-alignment: center; } HorizontalLayout { alignment: center; Para { width: 300px; text: "The format isn't supported in this window. Open it in your video player instead."; color: C.dim; horizontal-alignment: center; } } } }
+    if Play.heavy && !Play.bad: Rectangle { x: 12px; y: 12px; height: 28px; width: hl.preferred-width + 24px; border-radius: 14px; background: C.surface.with-alpha(0.85); hl := Label { x: 12px; height: 100%; color: C.text; text: "Making a lighter copy. It jumps until that's ready."; } }
+}
+export component Player inherits Rectangle {
+    in property <length> w; property <length> screen-h: max(Win.lower ? 190px : 260px, min(w * 9 / 16, Win.h - (Win.lower ? 390px : 480px)));
+    background: C.container; border-radius: 28px; clip: true; vertical-stretch: 0; height: screen-h + 92px;
+    if !Play.full: Screen { y: 0px; height: root.screen-h; TouchArea { mouse-cursor: pointer; clicked => { Play.toggle(); } } }
+    Rail { x: 20px; y: root.screen-h + 4px; width: root.width - 40px; }
+    Controls { y: root.screen-h + 40px; width: 100%; height: 52px; }
+}
+export component FullPlayer inherits Rectangle {
+    background: C.container;
+    Screen { y: 0px; height: root.height - 92px; TouchArea { clicked => { Play.toggle(); } } }
+    Rail { x: 20px; y: root.height - 88px; width: root.width - 40px; }
+    Controls { y: root.height - 52px; width: 100%; height: 52px; }
+}

@@ -1,0 +1,237 @@
+// One video: next step, then watch, cuts, title and thumbnail, details, outline and files; and the page before it goes out.
+import { C, Win, T, Body, Para, Strong, Medium, Title, Label, Section, Work, Mono } from "theme.slint";
+import { Ic, Layer, Ring, Press, Btn, Do, Thumb, Bar, WideTrack, Step, Tabs, TabItem, Field, Area, When, Switch, Check, Radio, Chip, Empty, Problem, Scroll, LinkText, Head } from "pieces.slint";
+import { Player, Play } from "player.slint";
+
+export struct Flag { at: string, kind: string, text: string, note: string, cut: bool }
+export struct CutRow { a: string, b: string, len: string, bad: string }
+export struct TitleRow { rank: string, title: string, total: string, long: bool, on: bool }
+export struct LinkRow { name: string, url: string, hint: string }
+export struct FileRow { name: string, kind: string, size: string, changed: string }
+export struct PostRow { name: string, note: string, failed: bool, send: string, skip: bool }
+
+export global Video {
+    in property <string> trouble; callback retry; in property <bool> known; in property <bool> ready; in property <string> tab; callback set-tab(string);
+    in property <string> title; in property <string> name; in property <string> stage; in property <string> public; in property <string> yt;
+    in property <bool> has-job; in property <string> job-title; in property <float> job-progress; in property <string> job-note; callback see-job; in property <string> next; in property <string> act; in property <bool> act-go; callback run;
+    in property <[Step]> steps; in property <[PostRow]> posts; callback post-send(int); callback post-skip(int);
+    // watch
+    in property <bool> no-video; in property <bool> both; in property <string> which; callback set-which(string); in property <string> took; callback open-on(string);
+    in property <string> flags-title; in property <[Flag]> flags; in property <string> flags-none; in property <string> flags-hint; in property <string> flags-hint2; in property <bool> can-cut; callback play-flag(int); callback cut-flag(int);
+    // cuts
+    in property <string> no-cuts; in property <[CutRow]> cuts; in property <string> cuts-total; in property <string> cuts-note; in-out property <bool> skip: true; callback set-skip(bool); in property <bool> cut-open; callback cut-in; callback cut-out; callback cut-play(int); callback cut-edit(int, bool, string); callback cut-drop(int); callback cut-add;
+    in property <bool> cuts-go; in property <bool> cuts-bad; in property <bool> cuts-dirty; in property <string> cuts-hint; callback cuts-save(bool); in property <[Flag]> mistakes; callback play-mistake(int);
+    // title and thumbnail
+    in property <bool> unsure; in-out property <string> own; in property <int> own-length; in property <string> now; in property <[TitleRow]> titles; in property <string> keep; callback own-edited; callback use(string); callback use-own;
+    in property <string> card-title; in property <string> card-thumb; in property <string> card-dur; in property <string> card-date; in property <[string]> thumbs; callback pick-picture; callback view(string); in-out property <bool> over; callback ask-claude;
+    // details
+    in-out property <string> desc; in-out property <string> stamps; in-out property <string> post; in property <string> date; in property <[LinkRow]> links; callback edited(string, string); callback left(string); callback link-edit(int, bool, string); callback link-drop(int); callback link-add;
+    in property <string> desc-saved; in property <string> stamps-saved; in property <string> post-saved; in property <string> date-saved; in property <string> links-saved; in property <string> outline-saved; in property <string> date-hint; in property <bool> date-past; in property <string> post-hint;
+    // outline
+    in-out property <string> outline; in property <string> words; in property <string> missing; in property <bool> no-cta; callback insert-cta(int); in property <bool> clash; in property <string> theirs; callback settle(bool);
+    // files
+    in property <[FileRow]> files; in property <bool> has-final; in property <bool> has-raw;
+}
+export global Upload {
+    in property <string> name; in property <bool> already; in property <[string]> problems; in property <[string]> warnings; in property <bool> on-date; in property <string> at; in property <string> date-hint; in property <bool> date-bad; in property <string> slot; callback set-date(bool); callback set-at(string); callback use-slot;
+    in property <bool> x; in property <bool> substack; in property <bool> email; in property <bool> checks; callback flip(string, bool); in property <string> tell-hint; in property <string> who; in property <string> text; in property <string> mail-title; in property <string> mail-text;
+    in property <string> label; in property <bool> can; in property <string> note; in property <bool> note-bad; callback send; in property <string> desc;
+}
+
+component Back inherits Rectangle { in property <string> text; callback clicked; height: 32px; width: l.preferred-width + 44px; border-radius: 16px;
+    Ic { x: 6px; n: "left"; ink: C.dim; } l := Strong { x: 30px; height: 100%; text: root.text; color: C.dim; }
+    Layer { width: 100%; height: 100%; border-radius: 16px; ink: C.dim; hover: p.hover; press: p.down || p.focused; } Ring { on: p.focused; r: 16px; } p := Press { width: 100%; height: 100%; name: root.text; clicked => { root.clicked(); } } }
+component Panel inherits Rectangle { background: C.container; border-radius: 28px; vertical-stretch: 0; in property <length> pad: Win.narrow ? 20px : 24px; VerticalLayout { padding: root.pad; alignment: start; @children } }
+component Say inherits Para { in property <bool> bad; color: bad ? C.error : C.dim; }
+component Hd inherits HorizontalLayout { in property <string> text; in property <string> note; height: 26px; padding-bottom: 6px; alignment: space-between; Strong { text: root.text; color: C.dim; } Label { text: root.note; color: root.note == "" || root.note == "Saved" || root.note == "Saving" ? C.dim : C.error; } }
+
+component FlagRow inherits Rectangle {
+    in property <Flag> f; callback clicked; callback cut; border-radius: 12px;
+    HorizontalLayout { padding: 8px; padding-left: 10px; padding-right: 10px; spacing: 10px;
+        Rectangle { width: 4px; border-radius: 2px; background: f.kind == "repetition" ? C.mark-repeat : f.kind == "mistake" ? C.mark-mistake : C.mark-sound; }
+        Strong { width: 44px; text: f.at; vertical-alignment: top; }
+        VerticalLayout { horizontal-stretch: 1; alignment: start; if f.text != "": Para { text: f.text; } if f.note != "": Rectangle { height: 2px; } if f.note != "": Label { text: f.note; } }
+        if f.cut: Rectangle { width: 38px; } }
+    Layer { width: 100%; height: 100%; border-radius: 12px; ink: C.text; hover: p.hover; press: p.down || p.focused; } Ring { on: p.focused; r: 8px; }
+    p := Press { width: parent.width - (f.cut ? 48px : 0px); x: 0px; height: 100%; name: f.at + " " + f.text; clicked => { root.clicked(); } }
+    if f.cut: Btn { x: parent.width - self.width; width: 48px; h: 32px; kind: "plain"; label: "Cut"; clicked => { root.cut(); } }
+}
+component Flags inherits Rectangle { in property <[Flag]> list; callback play(int); callback cut(int); property <length> most: min(520px, Win.h * 0.6); height: min(most, l.preferred-height); vertical-stretch: 0;
+    Scroll { x: -12px; width: parent.width + 24px; content: l.preferred-height; bar: l.preferred-height > root.most; l := VerticalLayout { y: 0px; width: parent.width; height: self.preferred-height; alignment: start; for f[i] in root.list: FlagRow { f: f; clicked => { root.play(i); } cut => { root.cut(i); } } } } }
+
+component Watch inherits HorizontalLayout {
+    in property <length> w; property <length> left: w - Win.pane - 24px; spacing: 24px; width: w;
+    VerticalLayout { alignment: start; width: root.left;
+        if Video.both: HorizontalLayout { height: 52px; alignment: start; VerticalLayout { alignment: start; Tabs { items: [{ key: "final", text: "Finished video" }, { key: "raw", text: "Recording" }]; value: Video.which; picked(k) => { Video.set-which(k); } } } }
+        Player { w: root.left; }
+        Rectangle { height: 8px; }
+        HorizontalLayout { padding-left: 4px; Label { text: Video.took; horizontal-stretch: 1; } Btn { kind: "plain"; icon: "out"; label: "Open in video player"; clicked => { Video.open-on(Video.which); } } } }
+    VerticalLayout { alignment: start; width: Win.pane; Panel {
+        Head { text: Video.flags-title; count: Video.flags.length > 0 ? Video.flags.length : ""; }
+        Rectangle { height: 8px; }
+        if Video.flags.length > 0: Flags { list: Video.flags; play(i) => { Video.play-flag(i); } cut(i) => { Video.cut-flag(i); } }
+        if Video.flags.length > 0 && (Video.flags-hint + Video.flags-hint2 != "" || Video.can-cut): Rectangle { height: 12px; }
+        if Video.flags.length == 0: Say { text: Video.flags-none; }
+        if Video.flags-hint != "": Say { text: Video.flags-hint; } if Video.flags-hint2 != "": Say { text: Video.flags-hint2; }
+        if Video.can-cut && Video.flags.length > 0: HorizontalLayout { alignment: start; Btn { label: "Cut something out"; clicked => { Video.set-tab("cuts"); } } } } }
+}
+component Cuts inherits HorizontalLayout {
+    in property <length> w; property <length> left: w - Win.pane - 24px; spacing: 24px; width: w;
+    VerticalLayout { alignment: start; width: root.left;
+        Player { w: root.left; }
+        Rectangle { height: Win.lower ? 8px : 12px; }
+        HorizontalLayout { spacing: 8px; Btn { label: "Cut from here"; cap: "I"; clicked => { Video.cut-in(); } } Btn { label: "To here"; cap: "O"; enabled: Video.cut-open; clicked => { Video.cut-out(); } }
+            Rectangle { width: 0px; } Check { label: "Skip cuts while playing"; on: Video.skip; flip(v) => { Video.set-skip(v); } }
+            Body { horizontal-stretch: 1; text: Video.cuts-note; color: C.dim; overflow: elide; min-width: 0px; } }
+        Rectangle { height: Win.lower ? 14px : 20px; }
+        Head { text: "Marked mistakes"; } Rectangle { height: 8px; }
+        if Video.mistakes.length > 0: Flags { list: Video.mistakes; play(i) => { Video.play-mistake(i); } }
+        if Video.mistakes.length == 0: Say { text: "No mistakes were marked while recording."; } }
+    VerticalLayout { alignment: start; width: Win.pane; Panel {
+        Head { text: "Cuts"; count: Video.cuts.length > 0 ? Video.cuts.length : ""; note: Video.cuts-total; }
+        Rectangle { height: 8px; }
+        if Video.cuts.length == 0: Say { text: "No cuts yet. Play the recording, press I where a mistake starts and O where it ends."; }
+        if Video.cuts.length == 0: Rectangle { height: 8px; }
+        for c[i] in Video.cuts: VerticalLayout { padding-bottom: 8px;
+            HorizontalLayout { spacing: 6px; padding-left: -8px; padding-right: -8px; Btn { width: 40px; kind: "plain"; icon: "play"; tip: "Play around this cut"; enabled: c.bad == ""; clicked => { Video.cut-play(i); } }
+                Field { horizontal-stretch: 1; value: c.a; name: "Start of cut " + (i + 1); centre: true; bad: c.bad != ""; edited(t) => { Video.cut-edit(i, true, t); } } Body { text: "to"; color: C.dim; }
+                Field { horizontal-stretch: 1; value: c.b; name: "End of cut " + (i + 1); centre: true; bad: c.bad != ""; edited(t) => { Video.cut-edit(i, false, t); } }
+                Label { width: 48px; text: c.len; horizontal-alignment: right; } Btn { width: 40px; kind: "plain"; icon: "x"; tip: "Remove this cut"; clicked => { Video.cut-drop(i); } } }
+            if c.bad != "": Say { bad: true; text: c.bad; } }
+        HorizontalLayout { alignment: start; Btn { kind: "plain"; icon: "plus"; label: "Type a cut"; clicked => { Video.cut-add(); } } }
+        Rectangle { height: 16px; }
+        HorizontalLayout { spacing: 8px; alignment: start; Btn { kind: Video.cuts-go ? "go" : ""; label: Video.cuts-go ? "Save and process" : "Process without cuts"; enabled: !Video.cuts-bad && !Video.has-job; clicked => { Video.cuts-save(true); } } Btn { label: "Save"; enabled: !Video.cuts-bad && Video.cuts-dirty; clicked => { Video.cuts-save(false); } } }
+        if Video.cuts-hint != "": Rectangle { height: 8px; } if Video.cuts-hint != "": Say { text: Video.cuts-hint; } } }
+}
+component YtCard inherits VerticalLayout { in property <string> date: Video.card-date; property <length> w: Win.pane - (Win.narrow ? 40px : 48px); alignment: start; spacing: 12px;
+    Thumb { width: root.w; height: root.w * 9 / 16; url: Video.card-thumb; dur: Video.card-dur; }
+    VerticalLayout { Title { text: Video.card-title; wrap: word-wrap; min-width: 0px; } Rectangle { height: 2px; } Body { text: "Your channel"; color: C.dim; } Body { text: root.date; color: C.dim; } } }
+component PackageTab inherits HorizontalLayout {
+    in property <length> w; property <length> left: w - Win.pane - 24px; spacing: 24px; width: w;
+    VerticalLayout { alignment: start; width: root.left;
+        Head { text: "Title"; note: Video.unsure ? "picked automatically, check it" : ""; } Rectangle { height: 8px; }
+        HorizontalLayout { padding-right: use.width + 14px; alignment: space-between; Strong { text: "Your own"; color: C.dim; } Label { text: Video.own-length + "/100"; color: Video.own-length > 100 ? C.error : C.dim; } }
+        Rectangle { height: 6px; }
+        HorizontalLayout { spacing: 8px; Field { horizontal-stretch: 1; name: "Your own title"; hint: Video.now == "" ? "Type a title" : Video.now; text <=> Video.own; bad: Video.own-length > 100; edited => { Video.own-edited(); } accepted => { Video.use-own(); } } use := Btn { label: "Use it"; enabled: Video.own-length > 0 && Video.own-length <= 100; clicked => { Video.use-own(); } } }
+        Rectangle { height: 16px; }
+        if Video.titles.length == 0: Say { text: "Title ideas show up here once the video is processed."; }
+        VerticalLayout { spacing: 3px; for t[i] in Video.titles: Rectangle { min-height: 44px; background: t.on ? C.second : C.container; property <bool> last: i == Video.titles.length - 1; property <color> ink: t.on ? C.on-second : C.text;
+            border-top-left-radius: i == 0 ? 28px : 6px; border-top-right-radius: self.border-top-left-radius; border-bottom-left-radius: last ? 28px : 6px; border-bottom-right-radius: self.border-bottom-left-radius;
+            HorizontalLayout { padding: 10px; padding-left: 16px; padding-right: 16px; spacing: 12px;
+                if t.on: VerticalLayout { width: 24px; alignment: center; HorizontalLayout { alignment: center; Ic { n: "check"; ink: ink; } } } if !t.on: Body { width: 24px; text: t.rank; color: C.dim; horizontal-alignment: center; }
+                if t.on: Strong { text: t.title; color: ink; horizontal-stretch: 1; wrap: word-wrap; min-width: 0px; } if !t.on: Body { text: t.title; horizontal-stretch: 1; wrap: word-wrap; min-width: 0px; }
+                if t.long: Label { text: "too long"; color: C.error; } Strong { width: 40px; text: t.total; color: ink; horizontal-alignment: right; } }
+            Layer { width: 100%; height: 100%; border-radius: 6px; ink: ink; hover: tp.hover; press: tp.down || tp.focused; } Ring { on: tp.focused; r: 8px; } tp := Press { width: 100%; height: 100%; name: t.title; clicked => { Video.use(t.title); } } } }
+        Rectangle { height: 16px; }
+        if Video.keep != "": HorizontalLayout { alignment: start; Btn { kind: "go"; label: Video.keep; clicked => { Video.use(Video.now); } } } }
+    VerticalLayout { alignment: start; width: Win.pane; Panel {
+        Head { text: "How it looks on YouTube"; } Rectangle { height: 8px; } YtCard { }
+        Rectangle { height: 24px; } Head { text: "Thumbnails"; count: Video.thumbs.length > 0 ? Video.thumbs.length : ""; } Rectangle { height: 8px; }
+        drop := Rectangle { property <length> w: Win.pane - (Win.narrow ? 40px : 48px); property <length> tw: (w - 12px) / 2; property <length> th: tw * 9 / 16; height: ceil((Video.thumbs.length + 1) / 2) * (th + 12px) - 12px; vertical-stretch: 0;
+            if Video.over: Rectangle { x: -8px; y: -8px; width: parent.width + 16px; height: parent.height + 16px; border-radius: 20px; border-width: 2px; border-color: C.primary; }
+            for u[i] in Video.thumbs: Rectangle { x: mod(i, 2) * (drop.tw + 12px); y: floor(i / 2) * (drop.th + 12px); width: drop.tw; height: drop.th; Thumb { width: 100%; height: 100%; url: u; } Ring { on: hp.focused; r: 16px; } hp := Press { width: 100%; height: 100%; name: "Thumbnail " + (i + 1); clicked => { Video.view(u); } } }
+            Rectangle { property <int> i: Video.thumbs.length; x: mod(i, 2) * (drop.tw + 12px); y: floor(i / 2) * (drop.th + 12px); width: drop.tw; height: drop.th; border-radius: 16px;
+                Path { x: -0.5px; y: -0.5px; width: parent.width + 1px; height: parent.height + 1px; viewbox-width: parent.width / 1px; viewbox-height: parent.height / 1px; stroke: C.outline; stroke-width: 1px; stroke-dash-array: [4px, 4px];
+                    MoveTo { x: 16.5; y: 0.5; } LineTo { x: parent.width / 1px - 16.5; y: 0.5; } ArcTo { x: parent.width / 1px - 0.5; y: 16.5; radius-x: 16; radius-y: 16; sweep: true; } LineTo { x: parent.width / 1px - 0.5; y: parent.height / 1px - 16.5; } ArcTo { x: parent.width / 1px - 16.5; y: parent.height / 1px - 0.5; radius-x: 16; radius-y: 16; sweep: true; } LineTo { x: 16.5; y: parent.height / 1px - 0.5; } ArcTo { x: 0.5; y: parent.height / 1px - 16.5; radius-x: 16; radius-y: 16; sweep: true; } LineTo { x: 0.5; y: 16.5; } ArcTo { x: 16.5; y: 0.5; radius-x: 16; radius-y: 16; sweep: true; } }
+                VerticalLayout { alignment: center; padding: 6px; spacing: 4px; HorizontalLayout { alignment: center; Ic { n: "plus"; ink: C.dim; } } Label { text: "Drop, paste or choose a picture"; horizontal-alignment: center; wrap: word-wrap; min-width: 0px; } }
+                Layer { width: 100%; height: 100%; border-radius: 16px; ink: C.text; hover: a.hover; press: a.down || a.focused; } Ring { on: a.focused; r: 16px; } a := Press { width: 100%; height: 100%; name: "Choose a picture"; clicked => { Video.pick-picture(); } } } }
+        Rectangle { height: 16px; } HorizontalLayout { alignment: start; Btn { icon: "image"; label: "Ask Claude for one"; clicked => { Video.ask-claude(); } } } } }
+}
+component Details inherits HorizontalLayout {
+    in property <length> w; property <length> left: w - Win.pane - 24px; spacing: 24px; width: w;
+    VerticalLayout { alignment: start; width: root.left;
+        Hd { text: "Description"; note: Video.desc-saved; } Area { height: 262px; text <=> Video.desc; name: "Description"; edited(t) => { Video.edited("description", t); } left => { Video.left("description"); } }
+        Rectangle { height: 16px; }
+        Hd { text: "Chapters"; note: Video.stamps-saved; } ch := Area { height: max(4 * 20px + 22px, min(12 * 20px + 22px, self.text-height)); mono: true; hint: "0:00 Intro"; ink: C.text; text <=> Video.stamps; name: "Chapters"; edited(t) => { Video.edited("timestamps", t); } left => { Video.left("timestamps"); } } }
+    VerticalLayout { alignment: start; width: Win.pane; Panel {
+        Hd { text: "Goes public"; note: Video.date-saved; } When { name: "Goes public"; empty: "No date yet"; value: Video.date; changed-to(v) => { Video.edited("publishDate", v); } }
+        Rectangle { height: 8px; } Say { text: Video.date-hint; bad: Video.date-past; } Rectangle { height: 16px; }
+        Hd { text: "Post for X and Substack"; note: Video.post-saved; } Area { height: 122px; text <=> Video.post; name: "Post for X and Substack"; edited(t) => { Video.edited("tweetTemplate", t); } left => { Video.left("tweetTemplate"); } }
+        Rectangle { height: 8px; } Say { text: Video.post-hint; } Rectangle { height: 24px; }
+        Hd { text: "Links you promised"; note: Video.links-saved; } Rectangle { height: 2px; }
+        if Video.links.length == 0: Say { text: "None found in this video."; }
+        VerticalLayout { spacing: 12px; for l[i] in Video.links: Rectangle { background: C.high; border-radius: 16px; border-width: l.url == "" ? 2px : 0px; border-color: C.primary; VerticalLayout { padding: 12px; spacing: 6px;
+            HorizontalLayout { spacing: 8px; Field { back: C.highest; horizontal-stretch: 1; name: "Link name"; hint: "Name"; value: l.name; edited(t) => { Video.link-edit(i, true, t); } left => { Video.left("resources"); } } Btn { width: 40px; kind: "plain"; icon: "x"; tip: "Remove this link"; clicked => { Video.link-drop(i); } } }
+            Field { back: C.highest; name: "Link address"; hint: "https://"; value: l.url; edited(t) => { Video.link-edit(i, false, t); } left => { Video.left("resources"); } }
+            if l.hint != "": Say { text: l.hint; } } } }
+        Rectangle { height: 16px; } HorizontalLayout { alignment: start; Btn { kind: "plain"; icon: "plus"; label: "Add a link"; clicked => { Video.link-add(); } } } } }
+}
+component Outline inherits VerticalLayout {
+    in property <length> w; width: w; alignment: start; property <int> cursor;
+    if Video.clash: VerticalLayout { padding-bottom: 12px; Rectangle { background: C.attention; border-radius: 28px; HorizontalLayout { padding: 16px; padding-left: 24px; spacing: 8px; VerticalLayout { horizontal-stretch: 1; alignment: center; Strong { text: "This outline was changed somewhere else while you were writing."; color: C.on-attention; wrap: word-wrap; min-width: 0px; } Para { color: C.on-attention; text: "Your text is below, the other version is next to it. Pick one, nothing is lost until you do."; } } VerticalLayout { alignment: center; Btn { kind: "go"; label: "Keep mine"; clicked => { Video.settle(true); } } } VerticalLayout { alignment: center; Btn { label: "Use the other"; clicked => { Video.settle(false); } } } } } }
+    HorizontalLayout { height: 48px; padding-bottom: 8px; padding-left: 4px; spacing: 8px; Label { text: Video.words; } Label { text: Video.outline-saved; color: Video.outline-saved == "Saved" || Video.outline-saved == "Saving" ? C.dim : C.error; horizontal-stretch: 1; } if Video.missing != "": Label { text: Video.missing; } if Video.no-cta: Btn { kind: "plain"; label: "Insert [LIKE / SUBSCRIBE]"; clicked => { Video.insert-cta(root.cursor); } } }
+    HorizontalLayout { spacing: 24px; height: max(560px, Win.h - 440px);
+        Area { horizontal-stretch: 1; preferred-width: 100px; back: C.container; edge: false; r: 28px; pad-x: 28px; pad-y: 24px; large: true; name: "Outline"; hint: "# Hook\n\n# Outline\n"; text <=> Video.outline; edited(t) => { Video.edited("outline", t); } left => { Video.left("outline"); } cursor(c) => { root.cursor = c; } }
+        if Video.clash: Area { horizontal-stretch: 1; preferred-width: 100px; back: C.container; edge: false; r: 28px; pad-x: 28px; pad-y: 24px; large: true; read-only: true; ink: C.dim; name: "The other version"; text: Video.theirs; } }
+}
+component Files inherits VerticalLayout {
+    in property <length> w; width: w; alignment: start; spacing: 16px;
+    HorizontalLayout { spacing: 8px; alignment: start; Btn { icon: "folder"; label: "Open folder"; clicked => { Video.open-on("folder"); } } if Video.has-final: Btn { icon: "play"; label: "Finished video"; clicked => { Video.open-on("final"); } } if Video.has-raw: Btn { icon: "play"; label: "Recording"; clicked => { Video.open-on("raw"); } } }
+    Rectangle { background: C.container; border-radius: 28px; VerticalLayout { padding: 8px; padding-left: 24px; padding-right: 24px; property <length> in: root.w - 48px;
+        HorizontalLayout { height: 44px; Label { width: root.w * 0.367; text: "Name"; } Label { width: root.w * 0.2; text: "Kind"; } Label { width: root.w * 0.165; text: "Size"; horizontal-alignment: right; } Label { horizontal-stretch: 1; text: "Changed"; horizontal-alignment: right; } }
+        for f in Video.files: VerticalLayout { Rectangle { height: 1px; background: C.line; } HorizontalLayout { height: 43px; Body { width: root.w * 0.367; text: f.name; overflow: elide; } Body { width: root.w * 0.2; text: f.kind; color: C.dim; } Body { width: root.w * 0.165; text: f.size; horizontal-alignment: right; } Body { horizontal-stretch: 1; text: f.changed; color: C.dim; horizontal-alignment: right; } } } } }
+}
+
+export component VideoPage inherits Rectangle {
+    property <length> w: Win.page-w - 52px;
+    if Video.trouble != "": VerticalLayout { x: 28px; y: 28px; width: root.width - 52px; height: self.preferred-height; spacing: 16px; Problem { text: Video.trouble; button: "Try again"; clicked => { Video.retry(); } } HorizontalLayout { alignment: start; Btn { label: "All videos"; clicked => { Do.go("/videos"); } } } }
+    if Video.trouble == "" && Video.known: s := Scroll { width: root.width; keys: true; content: l.preferred-height;
+        l := VerticalLayout { y: 0px; x: (root.width - Win.page-w) / 2 + 28px; width: root.w; height: self.preferred-height; padding-top: 18px; padding-bottom: 32px; alignment: start;
+            HorizontalLayout { alignment: start; padding-left: -8px; Back { text: "Videos"; clicked => { Do.go("/videos"); } } }
+            Rectangle { height: 4px; }
+            if !Win.lower: Work { text: Video.title; wrap: word-wrap; min-width: 0px; } if Win.lower: Section { text: Video.title; wrap: word-wrap; min-width: 0px; }
+            if !Win.lower: HorizontalLayout { padding-top: 6px; spacing: 12px; alignment: start; if Video.name != "": Body { text: Video.name; color: C.dim; } if Video.name == "": Chip { text: Video.stage; } if Video.public != "": Body { text: Video.public; color: C.dim; } if Video.yt != "": LinkText { text: "YouTube"; ink: C.primary; out: true; clicked => { Do.open-url(Video.yt); } } }
+            Rectangle { height: Win.lower ? 8px : 16px; }
+            slot := Rectangle { z: 4; height: max(Win.lower ? 52px : 68px, nl.min-height);
+                nx := Rectangle { width: 100%; height: 100%; y: Win.lower ? 0px : max(0px, -s.at - slot.y + 12px); background: C.high; border-radius: 28px;
+                    nl := HorizontalLayout { padding-left: 24px; padding-right: 16px; padding-top: Win.lower ? 6px : 12px; padding-bottom: self.padding-top; spacing: 16px;
+                        if Video.has-job: VerticalLayout { horizontal-stretch: 1; alignment: center; Title { text: Video.job-title; } Rectangle { height: 8px; } HorizontalLayout { alignment: start; Bar { width: min(420px, root.w * 0.5); v: Video.job-progress; } } Rectangle { height: 6px; } Label { text: Video.job-note; } }
+                        if Video.has-job: VerticalLayout { alignment: center; Btn { label: "See progress"; clicked => { Video.see-job(); } } }
+                        if !Video.has-job: VerticalLayout { horizontal-stretch: 1; alignment: center; Label { text: "Next step"; } Title { text: Video.next; wrap: word-wrap; min-width: 0px; } }
+                        if !Video.has-job && Video.act != "": VerticalLayout { alignment: center; Btn { kind: Video.act-go ? "go" : ""; label: Video.act; clicked => { Video.run(); } } } } } }
+            Rectangle { height: Win.lower ? 12px : 16px; }
+            HorizontalLayout { padding-left: 4px; padding-right: 4px; WideTrack { horizontal-stretch: 1; steps: Video.steps; } }
+            if Video.posts.length > 0: VerticalLayout { padding-top: 16px; spacing: 3px; for a[i] in Video.posts: Rectangle { min-height: 44px; background: C.container; border-top-left-radius: i == 0 ? 16px : 6px; border-top-right-radius: i == 0 ? 16px : 6px; border-bottom-left-radius: i == Video.posts.length - 1 ? 16px : 6px; border-bottom-right-radius: self.border-bottom-left-radius;
+                HorizontalLayout { padding: 4px; padding-left: 20px; padding-right: 8px; spacing: 12px; Strong { width: 80px; text: a.name; } Body { horizontal-stretch: 1; text: a.note; color: a.failed ? C.error : C.dim; overflow: elide; min-width: 0px; } if a.send != "": VerticalLayout { alignment: center; Btn { h: 32px; label: a.send; clicked => { Video.post-send(i); } } } if a.skip: VerticalLayout { alignment: center; Btn { h: 32px; kind: "plain"; label: "Don't send"; clicked => { Video.post-skip(i); } } } } } }
+            Rectangle { height: Win.lower ? 8px : 16px; }
+            Tabs { value: Video.tab; picked(k) => { Video.set-tab(k); } items: [{ key: "watch", text: "Watch" }, { key: "cuts", text: "Cuts" }, { key: "package", text: "Title and thumbnail" }, { key: "details", text: "Details" }, { key: "outline", text: "Outline" }, { key: "files", text: "Files" }]; }
+            Rectangle { height: Win.lower ? 12px : 20px; }
+            if Video.ready && Video.tab == "watch" && !Video.no-video: Watch { w: root.w; }
+            if Video.ready && Video.tab == "watch" && Video.no-video: Empty { icon: "videos"; title: "Nothing to watch yet"; text: "Record this video, then file the recording from the Videos screen."; }
+            if Video.ready && Video.tab == "cuts" && Video.no-cuts == "": Cuts { w: root.w; }
+            if Video.ready && Video.tab == "cuts" && Video.no-cuts != "": Empty { icon: "videos"; title: "No recording here"; text: Video.no-cuts; }
+            if Video.ready && Video.tab == "package": PackageTab { w: root.w; }
+            if Video.ready && Video.tab == "details": Details { w: root.w; }
+            if Video.ready && Video.tab == "outline": Outline { w: root.w; }
+            if Video.ready && Video.tab == "files": Files { w: root.w; } } }
+}
+
+component Quote inherits HorizontalLayout { in property <string> who; padding-left: 68px; padding-bottom: 8px; Rectangle { horizontal-stretch: 1; background: C.high; border-radius: 16px; VerticalLayout { padding: 12px; padding-left: 16px; padding-right: 16px; Label { text: root.who; } Rectangle { height: 4px; } @children } } }
+export component UploadPage inherits Rectangle {
+    property <length> w: Win.page-w - 52px; property <length> left: w - Win.pane - 24px; property <length> x0: (root.width - Win.page-w) / 2 + 28px;
+    if Video.ready: s := Scroll { width: root.width; keys: true; content: max(a.preferred-height + 88px + (note.visible ? 28px : 0px), b.preferred-height);
+        a := VerticalLayout { y: 0px; x: root.x0; width: root.w; height: self.preferred-height; padding-top: 18px; alignment: start;
+            HorizontalLayout { alignment: start; padding-left: -8px; Back { text: Upload.name; clicked => { Do.act("back"); } } } Rectangle { height: 4px; }
+            Work { text: "Review and upload"; } Rectangle { height: 20px; }
+            if Upload.already: VerticalLayout { padding-bottom: 16px; Problem { text: "This video is already on YouTube. Uploading again makes a second copy."; } }
+            HorizontalLayout { spacing: 24px;
+                VerticalLayout { width: root.left; alignment: start; spacing: 12px;
+                    if Upload.problems.length > 0: Rectangle { background: C.error-box; border-radius: 28px; VerticalLayout { padding: 20px; padding-left: 24px; padding-right: 24px; HorizontalLayout { spacing: 8px; alignment: start; Ic { n: "warn"; ink: C.on-error-box; } Strong { text: "Fix before uploading"; color: C.on-error-box; } } Rectangle { height: 6px; } for x in Upload.problems: HorizontalLayout { padding: 3px; padding-left: 28px; Para { text: x; color: C.on-error-box; } } } }
+                    if Upload.warnings.length > 0: Rectangle { background: C.container; border-radius: 28px; VerticalLayout { padding: 16px; padding-left: 24px; padding-right: 24px; for x in Upload.warnings: HorizontalLayout { padding-top: 4px; padding-bottom: 4px; spacing: 12px; VerticalLayout { alignment: start; Ic { n: "warn"; ink: C.dim; } } Para { horizontal-stretch: 1; text: x; color: C.dim; } } } }
+                    Panel { pad: 24px; Title { text: "When"; } Rectangle { height: 8px; }
+                        Radio { label: "On a date"; on: Upload.on-date; pick => { Upload.set-date(true); } }
+                        if Upload.on-date: VerticalLayout { padding: 2px; padding-left: 28px; padding-bottom: 8px; spacing: 6px; When { name: "Goes public"; value: Upload.at; changed-to(v) => { Upload.set-at(v); } } Say { text: Upload.date-hint; bad: Upload.date-bad; } if Upload.slot != "": HorizontalLayout { padding-left: -12px; alignment: start; Btn { kind: "plain"; label: Upload.slot; clicked => { Upload.use-slot(); } } } }
+                        Radio { label: "Now, public right away"; on: !Upload.on-date; pick => { Upload.set-date(false); } } }
+                    Panel { pad: 24px; Title { text: "Tell people"; } Rectangle { height: 8px; } Say { text: Upload.tell-hint; }
+                        Switch { label: "Post to X"; on: Upload.x; flip(v) => { Upload.flip("x", v); } } Switch { label: "Post to Substack"; on: Upload.substack; flip(v) => { Upload.flip("substack", v); } }
+                        if Upload.x || Upload.substack: Quote { who: Upload.who; Para { text: Upload.text; } }
+                        Switch { label: "Email your list"; on: Upload.email; flip(v) => { Upload.flip("email", v); } }
+                        if Upload.email: Quote { who: "Email"; Strong { text: Upload.mail-title; wrap: word-wrap; min-width: 0px; } Para { text: Upload.mail-text; color: C.dim; max-lines: 4; overflow: elide; } Rectangle { height: 4px; } Body { text: "With a link to the video."; color: C.dim; } } }
+                    HorizontalLayout { padding: 8px; padding-left: 24px; Check { label: "Check picture and sound before uploading"; on: Upload.checks; flip(v) => { Upload.flip("checks", v); } } } } } }
+        b := VerticalLayout { y: 0px; x: root.x0 + root.left + 24px; width: Win.pane; height: self.preferred-height; padding-top: 18px + 32px + 4px + 36px + 20px + (Upload.already ? 56px : 0px); padding-bottom: 32px; alignment: start;
+            Panel { YtCard { } Rectangle { height: 8px; } HorizontalLayout { padding-left: -12px; alignment: start; Btn { kind: "plain"; label: Win.narrow ? "Title, thumbnail" : "Change title or thumbnail"; clicked => { Video.set-tab("package"); } } Btn { kind: "plain"; label: Win.narrow ? "Description" : "Change description"; clicked => { Video.set-tab("details"); } } }
+                Rectangle { height: 24px; } Head { text: "Description"; } Rectangle { height: 8px; } Say { text: Upload.desc; } } } }
+    if Video.ready: Rectangle { x: root.x0; width: root.left; height: 92px + (note.visible ? 28px : 0px); y: root.height - self.height; background: @linear-gradient(180deg, C.surface.with-alpha(0) 0%, C.surface 13%);
+        Btn { y: 12px; width: 100%; big: true; kind: "go"; label: Upload.label; enabled: Upload.can; clicked => { Upload.send(); } } }
+    note := Say { x: root.x0; width: root.left; y: root.height - 44px; height: 20px; visible: Video.ready && Upload.note != ""; text: Upload.note; bad: Upload.note-bad; horizontal-alignment: center; }
+}

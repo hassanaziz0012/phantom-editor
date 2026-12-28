@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Phantom tray
-Exec=/usr/bin/python3 "@REPO@/app/shell/phantom_shell.py" --tray
+Exec="@REPO@/app/native/bin/phantom-app" --tray
 Icon=phantom
 Terminal=false
 NoDisplay=true
