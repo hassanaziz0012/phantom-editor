@@ -89,10 +89,10 @@ phantom projects status --json
 
 | Stage | Name | Trigger / File Requirements | Next Action Required |
 | :---: | :--- | :--- | :--- |
-| **1** | **New** | Newly created folder, missing a filled-in `outline.md` (the video script), and no raw footage. | Write `outline.md`. |
+| **1** | **New** | Newly created folder, missing a filled-in `outline.md` (the video script), and no recording. | Write `outline.md`. |
 | **2** | **Scripted** | Contains an `outline.md` whose `# Hook` and `# Outline` sections both have text, and which contains a `[LIKE / SUBSCRIBE]` marker where the video asks viewers to engage. An `.excalidraw` presentation is optional, since B-roll is generated from the outline. No thumbnail yet. | Design the thumbnail (e.g. `thumbnail.png`). |
-| **3** | **Added Thumbnail** | Scripted, plus a `thumbnail*` image; no raw footage. | Record raw webcam and screen footage that delivers on the thumbnail. |
-| **4** | **Recorded** | Raw video files present, no `final.mp4`. | Run `phantom projects process`. |
+| **3** | **Added Thumbnail** | Scripted, plus a `thumbnail*` image; no recording. | Record the video so it delivers on the thumbnail, and save it as `raw.mp4`. |
+| **4** | **Recorded** | The recording, `raw.mp4`, is present; no `final.mp4`. Only a video named `raw` counts: reference clips, B-roll and other videos in the folder are ignored. | Run `phantom projects process`. |
 | **5** | **Reviewed** | `final.mp4` exists; `metadata.json` missing, with one of `title`, `titles`, `description`, `tweetTemplate`, `recommendations` and `timestamps` absent, blank or a placeholder (the default tweet template), no `resources` list, or a blank resource `url`. | Create `metadata.json`, fill in the missing keys, or fill in the resource URLs. |
 | **6** | **Ready to Schedule** | `final.mp4` + complete `metadata.json` (all required keys) + thumbnail image present. | Ready for YouTube upload (`phantom publish yt`) or set publishDate in `metadata.json`. |
 | **7** | **Scheduled** | Ready to Schedule, with a `publishDate` in `metadata.json`. An unfinished project with a `publishDate` stays at its real stage, with the date added to its next step. | Upload video to YouTube (`phantom publish yt`), which schedules it to go public on that date. |
