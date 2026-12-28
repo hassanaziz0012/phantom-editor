@@ -39,6 +39,8 @@ dev_addr: 127.0.0.1:8000
 
 nav:
   - Home: index.md
+  - Phantom App: app.md
+  - Phantom App Plan: app-plan.md
   - Content Pipelines: pipelines.md
   - Video Metadata: metadata.md
   - Audio Processing: audio-processing.md
