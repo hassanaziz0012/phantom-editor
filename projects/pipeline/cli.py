@@ -90,8 +90,13 @@ def parse_cli_args() -> argparse.Namespace:
 
 
 def resolve_input(args: argparse.Namespace) -> Path:
-    """Return the raw video path, checking the file exists."""
-    main_video = Path(get_main_input(args)).resolve()
+    """Return the raw video path, checking the file exists.
+
+    A symlinked recording is not followed: everything is written next to the path that was given. Following it
+    once made a test run overwrite the metadata.json (and its YouTube link) of the project the link pointed to.
+    """
+    given = Path(get_main_input(args))
+    main_video = given.parent.resolve() / given.name
     if not main_video.is_file():
         raise PipelineError(f"Raw video file not found at '{main_video}'")
     return main_video

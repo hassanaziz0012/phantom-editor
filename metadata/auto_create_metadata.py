@@ -247,6 +247,10 @@ def auto_create_metadata(
                         results[task_name] = None
                         failed_steps.append(task_name)
 
+            # The steps above take minutes. Read the file again, so what was saved to it meanwhile
+            # (the YouTube link of an upload, an approved title) isn't undone.
+            metadata = utils.load_metadata_json(metadata_path) or metadata
+
             # Update metadata with results
             if results.get("description") is not None:
                 metadata["description"] = results["description"]

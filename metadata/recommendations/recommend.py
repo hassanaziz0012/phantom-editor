@@ -324,9 +324,9 @@ def recommend_videos_for_project(
         return []
 
     # 4. Save recommendations to metadata.json
-    metadata["recommendations"] = recommendations
-
     if not dry_run and save:
+        # Read again: picking them takes minutes, and an upload may have saved its link meanwhile
+        metadata = {**metadata, **utils.load_metadata_json(save_meta_path), "recommendations": recommendations}
         write_metadata_json(save_meta_path, metadata)
         logger.info("Saved %d recommendations to %s", len(recommendations), save_meta_path)
     else:
