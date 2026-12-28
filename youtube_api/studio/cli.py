@@ -15,6 +15,7 @@ phantom studio: read everything in YouTube Studio from the command line, no brow
     phantom studio funnel [--video <id>]      impressions -> views funnel, per surface
     phantom studio rank <id>                  how a video ranks against your recent uploads
     phantom studio audience                   when your viewers are online, what else they watch
+    phantom studio next-upload                has the last video flatlined, and when to upload the next one
     phantom studio research                   Research tab: audience searches, content gaps
     phantom studio vocab [metrics|dimensions] every metric and dimension name
     phantom studio dump [--out <dir>]         save all of the above as JSON files
@@ -29,7 +30,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
-from youtube_api.studio import analytics, content, insights, session, vocab
+from youtube_api.studio import analytics, content, insights, next_upload, session, vocab
 from youtube_api.studio.session import Studio, StudioError
 from youtube_api.video_id import extract_video_id
 
@@ -230,6 +231,14 @@ def cmd_audience(args):
     emit(data, True)
 
 
+def cmd_next_upload(args):
+    data = next_upload.next_upload(Studio())
+    if args.json:
+        emit(data, True)
+    else:
+        print(next_upload.describe(data))
+
+
 def cmd_research(args):
     data = insights.research(Studio())
     if args.json:
@@ -387,6 +396,8 @@ def main():
 
     p = add("audience", cmd_audience, "when your viewers are on YouTube and what else they watch (JSON)")
     p.add_argument("--period", "-p", help=card_periods)
+
+    add("next-upload", cmd_next_upload, "whether the last long-form video has flatlined, and when to upload the next one")
 
     add("research", cmd_research, "Studio's Research tab: your audience's searches, content gaps, relevant videos")
 

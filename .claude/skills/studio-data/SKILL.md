@@ -26,6 +26,7 @@ Only do this when the question is about ONE specific video. Questions about the 
 | where views come from, by type (browse, search, suggested, external) | `report traffic --json` |
 | which websites/apps outside YouTube send viewers | `report external --json` |
 | which other videos send viewers via suggestions | `report suggested --json` |
+| when to upload the next video, has the last one flatlined / lost steam | `next-upload --json` |
 | what people search to find me | `report search-terms --json` |
 | what to make next, video ideas, content gaps | `research --json`, plus `report search-terms --json` |
 | which videos gained subscribers | `report sub-videos --json` |

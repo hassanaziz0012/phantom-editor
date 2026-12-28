@@ -118,6 +118,23 @@ phantom studio research                    # Research tab: audience searches (vo
 
 Card periods: `7d`, `28d` (default), `60d`, `90d`, `365d`, `lifetime`. A video defaults to since publish.
 
+### When to upload the next video
+
+```bash
+phantom studio next-upload                 # UPLOAD NOW, or WAIT and until when
+```
+
+It checks whether YouTube has stopped pushing your newest long-form video:
+
+* **Flat** means the last 24 hours brought at most 10% of the views of its best 24 hours (or 3 views or fewer), and the video is at least 72 hours old. Under 72 hours it always says wait, because a video can go quiet on day 2 and still get most of its views on days 3 and 4.
+* **While it's still going**, the expected end is the median push length of your last 12 finished videos, counting only those that lasted longer than this video already has. The range covers the middle 60% of them.
+* **Best slot** is the hour in the next 24 (from when it's flat) when most of your viewers are on YouTube. Treat it as a tie-breaker: publish hour showed no clear effect on views.
+* Other videos from the last 14 days that are still running, and uploads already scheduled, are listed too. They don't change the verdict.
+
+It uses hourly public views, which are live; daily views and impressions lag by a day or more.
+
+The thresholds come from replaying the rule on 31 videos (September to December 2026). Calls came at a median of 4.2 days and left about 8% of a video's 14-day views still to come. Without the 72-hour minimum, some calls came before nearly all of the views. The forecast, tested on later videos using only earlier ones, was off by about 6 hours at the median and within a day for 9 of 11. The days since the previous upload didn't predict how a video did, so uploading while one is still running wasn't measurably harmful. The thresholds are constants at the top of `next_upload.py`; revisit them if YouTube's push starts lasting noticeably longer or shorter.
+
 ### Everything at once
 
 ```bash
