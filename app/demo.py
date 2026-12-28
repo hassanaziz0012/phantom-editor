@@ -1,11 +1,14 @@
 """
 Demo mode (`phantom app serve --demo`): the whole app on made-up data, for building and showing it.
 
-Everything lives in a temp folder that is removed at the end. The sheet, Studio, notifications
-and "open file" are replaced by stand-ins, and every job runs this file as a harmless script that
-only prints progress (and, for an edit or upload, writes to the demo project), so no real
-command, account, sheet or folder is ever touched.
+Everything lives in a temp folder that the engine removes at the end. The engine asks this file
+for the sheet and Studio, and every job runs it as a harmless script that only prints progress
+(and, for an edit or upload, writes to the demo project), so no real command, account, sheet or
+folder is ever touched.
 
+    python -m app.demo build                 make the folder, and print {"root": ...}
+    python -m app.demo sheet <root>          the sheet's stand-in: a request in, an answer out (JSON)
+    python -m app.demo studio <root> <dir>   the channel's numbers, with thumbnails in <dir>
     python -m app.demo job <what> [args]     what a demo job runs
 """
 
@@ -22,7 +25,7 @@ import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from shared.jsonio import write_json_atomic
 
@@ -255,33 +258,19 @@ def channel_numbers() -> dict:
 
 
 class Demo:
-    def __init__(self) -> None:
-        self.root = Path(tempfile.mkdtemp(prefix="phantom-demo-"))
+    def __init__(self, root: Path) -> None:
+        self.root = root
         self.projects_dir = self.root / "Videos" / "YT Projects"
         self.shorts, self.ideas = sheet_rows()
-        try:
-            self._build()
-        except BaseException:
-            self.remove()
-            raise
 
-    def remove(self) -> None:
-        shutil.rmtree(self.root, ignore_errors=True)
-
-    def stop(self, engine: Any) -> None:
-        for job in engine.jobs.active():   # demo jobs have nothing to finish
-            try:
-                engine.jobs.cancel(job["id"])
-            except (KeyError, ValueError):
-                pass
-        deadline = time.monotonic() + 6
-        while any(engine.jobs._group_alive(j["_pid"]) for j in engine.jobs.jobs.values() if j.get("_pid")) and time.monotonic() < deadline:
-            time.sleep(0.1)
-        self.remove()
+    def build(self) -> None:
+        self._files()
+        self._jobs()
+        write_json_atomic(self.root / "sheet.json", {"shorts": self.shorts, "ideas": self.ideas})
 
     # ── Files ─────────────────────────────────────────────────────────────────
 
-    def _build(self) -> None:
+    def _files(self) -> None:
         clips = self.root / "clips"
         clips.mkdir()
         colours = {"blue": "0x1e3a5f", "green": "0x1f4d3a", "plum": "0x4a2545"}
@@ -346,80 +335,15 @@ class Demo:
         for path in videos.rglob("*.mp4"):
             os.utime(path, (old, old))
 
-    # ── Stand-ins ─────────────────────────────────────────────────────────────
-
-    def replacements(self) -> dict[str, Any]:
-        return {"notify": {"show": lambda *a: None}, "sheets": {"worker": self._sheet}, "channel": {"worker": self._studio},
-                "open_file": lambda path: None}
-
-    def _sheet(self, request: dict) -> dict:
-        time.sleep(0.6)   # as if it went to Google
-        written = []
-        for edit in request["edits"]:
-            for row in {"shorts": self.shorts, "ideas": self.ideas}[edit["tab"]]:
-                if all(row.get(k) == v for k, v in edit["key"].items()):
-                    row[edit["field"]] = edit["value"]
-                    written.append(edit["id"])
-        for project, clips in self._verdicts():
-            for row in self.shorts:
-                if row["project"] == project and row["clip id"] in clips:
-                    row["status"] = clips[row["clip id"]]
-        return {"written": written, "missing": [e["id"] for e in request["edits"] if e["id"] not in written],
-                "shorts": [dict(r) for r in self.shorts], "ideas": [dict(r) for r in self.ideas]}
-
-    def _verdicts(self) -> list[tuple[str, dict]]:
-        """What demo approval jobs wrote down (they run as their own process)."""
-        out = []
-        for path in sorted(self.root.glob("verdict-*.json")):
-            data = json.loads(path.read_text())
-            out.append((data["project"], data["clips"]))
-            path.unlink()
-        return out
-
-    def _studio(self, thumbs: Path) -> dict:
-        thumbs.mkdir(parents=True, exist_ok=True)
-        numbers = channel_numbers()
-        for n, video in enumerate(numbers["videos"]):
-            target = thumbs / f"{video['video_id']}.jpg"
-            if not target.exists():
-                colours = [("#EF4444", "#450A0A"), ("#8B5CF6", "#2E1065"), ("#14B8A6", "#042F2E"), ("#64748B", "#0F172A"), ("#F59E0B", "#451A03"),
-                           ("#06B6D4", "#083344")][n]
-                draw_thumbnail(target, colours, video["title"].split()[0].upper(), n + 50)
-        return numbers
-
-    def peer_status(self) -> dict:
-        return {"name": "laptop", "online": True, "last_seen": datetime.now().astimezone().isoformat(timespec="seconds"),
-                "last_sync": ago(minutes=4), "syncing": False, "conflicts": 0}
-
-    # ── Jobs ──────────────────────────────────────────────────────────────────
-
-    def command_for(self, job: dict) -> tuple[list[str], Path, dict, Optional[str]]:
-        spec = job["_spec"]
-        folder = self.projects_dir / job["project"] if job["project"] else self.projects_dir
-        argv = spec.get("argv") or []
-        what, args = "command", []
-        if spec["type"] == "claude":
-            what, args = "claude", [spec["task"], "answered" if job.get("_answer") else "first"]
-        elif spec.get("demo"):
-            what = spec["demo"]
-        elif argv[:2] == ["projects", "process"]:
-            what = "process"
-        elif argv[:2] == ["publish", "yt"]:
-            what = "upload"
-        elif argv[:2] == ["shorts", "status"]:
-            what, args = "verdict", [str(self.root), job["project"], *argv[3:]]
-        env = {"PATH": os.environ.get("PATH", ""), "PYTHONUNBUFFERED": "1", "HOME": str(self.root), "LANG": "C.UTF-8"}
-        return [sys.executable, "-P", "-m", "app.demo", "job", what, *args], folder, env, "" if what == "claude" else None
-
-    def prepare(self, engine: Any) -> None:
-        """Jobs in every state, put on disk before the engine starts."""
+    def _jobs(self) -> None:
+        """Jobs in every state, there before the engine starts."""
         spec = {"type": "command", "argv": []}
         base = {"progress": None, "progress_text": "", "result": "", "question": None, "error": None, "machine": "arch",
                 "_meta": {}, "_hidden": False, "_quiet": False, "_needs_pc": False, "_reported": True, "_spec": spec}
 
         def add(n: int, log: str, **job: Any) -> None:
             job = {**base, "id": f"demo-{n}", **job}
-            folder = engine.jobs.folder / job["id"]
+            folder = self.root / "data" / "jobs" / job["id"]
             folder.mkdir(parents=True)
             write_json_atomic(folder / "job.json", job)
             (folder / "log").write_text(log)
@@ -444,6 +368,39 @@ class Demo:
         add(4, "", kind="command", title="Edit the recording", project="How prompt caching works", status="queued", lane="heavy",
             command="phantom projects process --raw raw.mp4 -y", created=ago(minutes=2), started=None, finished=None,
             _spec={**spec, "argv": ["projects", "process", "--raw", "raw.mp4", "-y"], "demo": "slow"})
+
+
+# ── Stand-ins for the sheet and Studio ────────────────────────────────────────
+
+def sheet(root: Path, request: dict) -> dict:
+    time.sleep(0.6)   # as if it went to Google
+    tabs = json.loads((root / "sheet.json").read_text())
+    written = []
+    for edit in request["edits"]:
+        for row in tabs[edit["tab"]]:
+            if all(row.get(k) == v for k, v in edit["key"].items()):
+                row[edit["field"]] = edit["value"]
+                written.append(edit["id"])
+    for path in sorted(root.glob("verdict-*.json")):   # what demo approval jobs wrote down
+        said = json.loads(path.read_text())
+        for row in tabs["shorts"]:
+            if row["project"] == said["project"] and row["clip id"] in said["clips"]:
+                row["status"] = said["clips"][row["clip id"]]
+        path.unlink()
+    write_json_atomic(root / "sheet.json", tabs)
+    return {"written": written, "missing": [e["id"] for e in request["edits"] if e["id"] not in written], **tabs}
+
+
+def studio(thumbs: Path) -> dict:
+    thumbs.mkdir(parents=True, exist_ok=True)
+    numbers = channel_numbers()
+    for n, video in enumerate(numbers["videos"]):
+        target = thumbs / f"{video['video_id']}.jpg"
+        if not target.exists():
+            colours = [("#EF4444", "#450A0A"), ("#8B5CF6", "#2E1065"), ("#14B8A6", "#042F2E"), ("#64748B", "#0F172A"), ("#F59E0B", "#451A03"),
+                       ("#06B6D4", "#083344")][n]
+            draw_thumbnail(target, colours, video["title"].split()[0].upper(), n + 50)
+    return numbers
 
 
 # ── What demo jobs run ────────────────────────────────────────────────────────
@@ -505,8 +462,17 @@ def fake_verdict(root: str, project: str, *options: str) -> None:
     write_json_atomic(Path(root) / f"verdict-{time.time_ns()}.json", {"project": project, "clips": clips})
 
 
-def main() -> None:
-    what, args = sys.argv[2], sys.argv[3:]
+def build() -> None:
+    root = Path(tempfile.mkdtemp(prefix="phantom-demo-"))
+    try:
+        Demo(root).build()
+    except BaseException:
+        shutil.rmtree(root, ignore_errors=True)
+        raise
+    print(json.dumps({"root": str(root)}))
+
+
+def job(what: str, *args: str) -> None:
     if what in ("process", "slow"):
         fake_edit(3 if what == "process" else 45)
     elif what == "upload":
@@ -520,6 +486,18 @@ def main() -> None:
             print(f"Working... {n * 10}%")
             time.sleep(0.6)
         print("Finished. This was a demo, so nothing was changed.")
+
+
+def main() -> None:
+    what, args = sys.argv[1], sys.argv[2:]
+    if what == "build":
+        build()
+    elif what == "sheet":
+        print(json.dumps(sheet(Path(args[0]), json.load(sys.stdin))))
+    elif what == "studio":
+        print(json.dumps(studio(Path(args[1]))))
+    else:
+        job(*args)
 
 
 if __name__ == "__main__":
