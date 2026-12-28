@@ -1,0 +1,143 @@
+# Phantom app: plan
+
+A desktop app on top of the `phantom` commands. It shows what needs Hassan now, runs the work, and says when something is done. The commands stay: the app runs them, and Claude keeps using them.
+
+## Decisions (Hassan, 2026-12-28)
+
+| Topic | Decision |
+|---|---|
+| Machines | Used on both. Heavy work (renders, processing) runs only on the PC (`arch`) unless he says otherwise for that job. |
+| Files | Small files (outline, metadata, thumbnails, cuts...) sync both ways. The laptop gets small previews of finished videos and Shorts. Raw recordings go to the PC and stay there. |
+| App type | Small desktop window using the system's web engine, with tray icon and launcher entry. Closing the window frees its memory. |
+| First draft | Video pipeline, Shorts review, Ideas inbox, Channel stats. |
+| Claude jobs | The app runs Claude Code headless, on the plan login (never an API key), shows progress, and lets him answer questions. |
+| Google Sheets | Stay the shared store for ideas and Shorts (the phone app reads them). The app keeps a fast local copy. |
+| Notifications | Job finished / failed / needs an answer; time to upload; video underperforming; one daily "waiting on you" summary. |
+| Autopilot | On: refresh numbers, process recordings. Off: planning Shorts, fetching ideas. Nothing is published without a click. |
+| Publishing | One review screen: title, thumbnail, date, and every post/email with its own switch, all on by default. |
+| Home screen | Today: what needs him now, each with its action button. |
+| Look | Calm dark studio: near-black, thumbnails give the colour, one accent, keyboard-friendly. |
+
+## Shape
+
+```
+desktop window + tray (app/shell)  ->  engine (app/, http://127.0.0.1:8765, systemd user service)
+                                            |- reads project folders, watches for changes
+                                            |- job queue: runs `phantom ...` and `claude -p`
+                                            |- caches: sheets, channel numbers
+laptop engine  --ssh tunnel-->  PC engine   |- autopilot + notifications (PC decides, both show)
+```
+
+Rules that keep it light:
+
+1. The engine is Python standard library plus this repo's light modules. It never imports google, playwright, torch, cv2 or numpy. Anything needing those runs as a short-lived subprocess that prints JSON, so its memory is given back.
+2. No polling from the page. One event stream (`/api/events`) says what changed; the page refetches that part.
+3. No build step. The page is plain ES modules with Preact + htm vendored in `app/web/vendor/`.
+4. Targets: engine under 60 MB, idle CPU about 0%, any screen on screen in under 100 ms from local data.
+
+## Files
+
+| Path | What |
+|---|---|
+| `app/server.py`, `api.py` | HTTP server (ThreadingHTTPServer), static files, media with Range, event stream, routes |
+| `app/config.py` | Settings (`~/.config/phantom/app.json`), data dir (`~/.local/share/phantom-app/`), cache dir (`~/.cache/phantom-app/`); env overrides `PHANTOM_APP_CONFIG_DIR`, `_DATA_DIR`, `_CACHE_DIR`, `_PORT` |
+| `app/library.py` | Projects from `projects.current_pipeline`, project details, edits |
+| `app/jobs.py` | Job queue (also Claude jobs in `app/claude_jobs.py`) |
+| `app/sheets.py`, `sheets_worker.py` | Local copy of the Ideas / Short Videos tabs, write queue; the worker is the subprocess that talks to Google |
+| `app/channel.py`, `channel_worker.py` | Channel numbers, same pattern |
+| `app/attention.py`, `autopilot.py`, `notify.py` | Today list, scheduled work, desktop notifications |
+| `app/demo.py` | Demo mode: fake projects, sheets, numbers and jobs; touches nothing real |
+| `app/peer.py`, `app/sync.py`, `app/previews.py` | Laptop <-> PC: tunnel, gateway, file sync, small previews |
+| `app/shell/` | Window + tray, icon, launcher entry, systemd unit, `install-app.sh` |
+| `app/web/` | The page |
+
+## Commands
+
+`phantom app [open]` opens the window (starting the engine if needed), `phantom app serve [--demo] [--port N]` runs the engine in the foreground, `phantom app install` sets up service + launcher, `phantom app status`.
+
+## API
+
+JSON in and out. Errors: `{"error": "plain sentence"}` with 4xx/5xx. Security: listens on 127.0.0.1 only; rejects a Host header other than `127.0.0.1:<port>` / `localhost:<port>`; every non-GET must carry `X-Phantom: 1` (and a foreign `Origin` is rejected); no CORS headers. File paths from the client are always resolved and must stay inside the project folder.
+
+Project `id` = folder name (URL-encoded in paths). Times are ISO 8601 with offset.
+
+### Reads
+
+`GET /api/state` everything the shell needs at once:
+```json
+{"machine": {"role": "pc|laptop", "name": "arch", "demo": false,
+             "peer": {"name": "arch", "online": true, "last_seen": "...", "last_sync": "...", "syncing": false, "conflicts": 0}},
+ "today": [Attention], "jobs": [Job], "counts": {"today": 4, "videos": 12, "shorts": 7, "ideas": 23, "jobs": 1},
+ "channel": ChannelBrief, "settings": Settings}
+```
+`peer` is null on a machine with no peer. `counts.shorts` = Shorts waiting for a decision or approval; `counts.ideas` = undecided ideas.
+
+**Attention** `{"id", "kind", "priority": 1-3, "title", "detail", "project": id|null, "action": {"label", "type": "open|call|job", ...}, "secondary": action|null, "since"}`. Sorted. `open` has `"route"` (a page route), `call` has `"method","path","body"`, `job` has `"spec"` (a POST /api/jobs body). Kinds: `job_failed, claude_question, recording_unsorted, needs_cuts, approve_title, metadata_gaps, ready_to_upload, announce, repackage, shorts_pick, shorts_review, shorts_post, ideas_review, upload_window, schedule_gap, sheets_error, peer_offline`. Never more than one item per project per kind; the wording is plain and says what to do.
+
+`GET /api/projects` -> `{"projects": [Project]}`. **Project** = `current_pipeline.VideoProject.to_dict()` plus `id`, `next` (short next step in plain words, no command names), `action` (as above, or null), `thumb` (media URL or null), `duration` (sec|null), `has_mistakes`, `has_cuts`, `titles_count`, `updated`, `job` (running job id or null), `steps`: `[{"key","label","done","current"}]` for the 8 stages.
+
+`GET /api/projects/<id>` -> Project plus `outline` (text), `metadata` (raw object), `titles` (`[{rank,title,total}]`), `mistakes` (`[{"label","time"}]`), `cuts` (`[{"start","end"}]` seconds), `summary` (`{"review": [Flag], "repetition": [Flag], "review_note", "repetition_note", "runtime", "final_length"}`, Flag = `{"start","end","kind","text","original_start","original_end"}`), `files` (`[{name,size,mtime,kind}]`), `media` (`{"raw","final"}` URLs or null), `upload` (`{"ready": bool, "problems": [str], "publish_at", "thumbnail", "description_preview", "post_text"}`).
+
+`GET /api/shorts` -> `{"clips": [Clip], "synced_at", "pending_writes", "error"}`. **Clip** = `{"id" (clip id), "project", "rank", "score", "verdict", "duration", "decision", "status", "title", "hook_line", "scores": {"hook","alone","payoff","pull"}, "idea", "reason", "transcript", "source_times", "broll", "long_url", "posted_urls", "publish_date", "notes", "media" (short.mp4 URL or null), "source_media" (final.mp4 URL or null), "segments": [{"start","end"}]}`.
+
+`GET /api/ideas` -> `{"ideas": [Idea], "synced_at", "pending_writes", "error"}`. **Idea** = `{"id" (stable hash of idea+source), "idea", "source", "source_url", "source_type", "score", "formats": [], "decision", "reason"}`.
+
+`GET /api/channel` -> `{"fetched_at", "stale", "error", "totals": {"impressions","ctr","views","avg_view_duration_ms","watch_time_hours","subscribers"}, "previous": same|null, "daily": [{"date","views","impressions","ctr","subscribers"}], "videos": [{"video_id","title","thumb","published","scheduled","privacy","views","ctr","impressions","avg_view_pct","likes","comments","project", "check": {...}|null}], "next_upload": (studio next-upload JSON)|null, "comments": [{"id","author","text","video_id","video_title","published","url"}]}`. **ChannelBrief** = totals + previous + next_upload verdict + newest video. Unknown values are null, never made up.
+
+`GET /api/jobs` -> `{"jobs": [Job]}` newest first. **Job** = `{"id","kind": "command|claude","title","project","status": "queued|waiting_pc|running|done|failed|needs_answer|cancelled","lane": "heavy|light|publish|claude","command" (display string),"created","started","finished","progress" (0-1|null),"progress_text","result" (short text),"question" (text|null),"error","machine"}`.
+`GET /api/jobs/<id>/log?from=<byte>` -> `{"text","next","done"}`.
+
+`GET /api/commands` -> `{"commands": [{"group","name","usage","needs_args","lane","interactive","publishes"}]}` parsed from the COMMANDS table in `phantom`.
+`GET /api/settings` -> Settings.
+`GET /api/recordings` -> `{"recordings": [{"file","recorded_at","size","has_mistakes","writing"}], "candidates": [project ids without raw]}` (OBS files in ~/Videos, as in the organize-recordings skill).
+`GET /media/<id>/<path inside project>` file with Range. `GET /thumb/<id>/<path>?w=480` cached resized image.
+`GET /api/events` server-sent events: `event: change`, `data: {"what": ["projects","shorts","ideas","channel","jobs","today","settings","peer"], "id": optional}`; `event: job` with `{"id","progress","progress_text","status"}` (at most 2 per second per job); `event: toast` with `{"title","body","route","level"}`.
+
+### Writes
+
+| Call | Body | Does |
+|---|---|---|
+| `POST /api/projects` | `{name, idea_id?}` | New project folder with an outline.md template; an idea's text goes in as notes |
+| `PATCH /api/projects/<id>/metadata` | any of `title, description, tweetTemplate, publishDate, resources, timestamps` | Merges into metadata.json (atomic); a title sets `titleReviewed` true |
+| `PUT /api/projects/<id>/outline` | `{text, base_mtime}` | Saves outline.md; 409 if the file changed since `base_mtime` |
+| `PUT /api/projects/<id>/cuts` | `{cuts:[{start,end}], process: bool}` | Writes cuts.txt; `process` also starts processing |
+| `POST /api/projects/<id>/thumbnail` | raw image body, `?name=` | Saves as `thumbnail.<ext>` (an existing one is renamed, never overwritten) |
+| `POST /api/projects/<id>/skip-repackage` | | |
+| `POST /api/projects/<id>/upload` | `{keep_checks: bool, announce: {x: bool, substack: bool, email: bool}, publish_at: iso|null, playlist?}` | Starts the upload job; see Publishing |
+| `POST /api/announcements/<id>/<channel>` | `{action: "send|dismiss"}` | Sends or drops one pending post |
+| `POST /api/projects/<id>/open` | `{what: "folder|final|raw"}` | xdg-open on this machine |
+| `PATCH /api/shorts/<project>/<clip>` | any of `decision, status, title, notes` | `status` only Approved/Rejected. Local at once, sheet in the background |
+| `PATCH /api/ideas/<id>` | `{decision?, reason?}` | Same |
+| `POST /api/recordings/assign` | `{file, project}` | Moves the recording (and its .txt) into the project as raw.mp4 / mistakes.txt; never overwrites |
+| `POST /api/jobs` | Spec | `{"type":"command","argv":["projects","process","--raw","raw.mp4","-y"],"project":id?,"title"?,"where"?:"pc|local"}` or `{"type":"claude","task":"organize|shorts_plan|shorts_broll|long_broll|thumbnail|studio_analysis|custom","project"?,"prompt"?}` |
+| `POST /api/jobs/<id>/cancel`, `/retry`, `/answer` `{text}` , `DELETE /api/jobs/<id>` | | |
+| `PATCH /api/settings` | partial Settings | |
+| `POST /api/refresh` | `{what: "sheets|channel|status|sync"}` | |
+
+**Settings** `{"autopilot": {"refresh","process","plan_shorts","fetch_ideas"}, "notify": {"jobs","upload_window","underperforming","daily","daily_at": "10:30"}, "schedule_goal_per_week": 3, "claude": {"model": "", "permission_mode": "auto"}, "peer": {"role","ssh_host"}}`.
+
+## Behaviour
+
+**Jobs.** Lanes: heavy (1 at a time), publish (1), claude (1), light (3). Each job runs in its own session (`setsid`), stdin closed, output to a log file, and its exit code written to a file by a small wrapper, so a job survives an engine restart and is picked up again (pid + start time). Commands run as `<repo>/phantom <argv>` with no shell. Cancel ends the whole process group.
+
+**Claude jobs.** `claude -p --output-format stream-json --verbose --permission-mode <mode> --add-dir <projects dir>` from the repo, prompt on stdin, with `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` removed from the environment. The prompt names the skill to use, says no one is watching (run long commands in the foreground, publish nothing), and asks for a last line `PHANTOM: DONE` or `PHANTOM: QUESTION`. A question sets `needs_answer`; the reply continues the same session with `--resume`.
+
+**Processing.** Only a project with a raw recording that has stopped changing, no final.mp4 newer than it, and either no mistakes.txt or a cuts.txt. Same rules as the organize-recordings skill. A failed run is not retried on its own.
+
+**Publishing.** The upload job always runs `publish yt <final> --keep-title --skip-socials --skip-email`. The posts and email are then the app's: one pending announcement per switch that was on, sent as soon as the video is up when it's public now, or offered on Today (and by notification) once a scheduled video goes public. Never sent twice: an announcement is marked `sending` before its job starts, and a failed one asks him to check before retrying.
+
+**Refresh** (PC only, gentle): project files every 60 s by mtime and only while something listens or autopilot needs it; sheets every 10 min; channel every 3 h; `projects status` (48 h check + sheet sync) every 3 h. Nothing runs while a machine is on battery below 30%.
+
+**Two machines.** The laptop engine opens `ssh -N -L <port>:127.0.0.1:8765 <host>` and keeps it up. While the PC is reachable, the laptop page shows the PC's state and sends its actions there. While it isn't: last known state, edits go to the laptop's own copies of the small files and to the sheet, heavy jobs wait as `waiting_pc`. The laptop never runs `projects status` with sheet sync: without the videos its folders look unfinished and would write wrong stages to the sheet.
+
+**File sync.** Three-way, by content hash against the last synced version. Changed on one side: copied. Changed on both: newer wins, the other is kept next to it as `<name>.conflict-<machine>-<time>`. Deleted on one side: never brought back, never deleted on the other; listed for him. Files being written (mtime under 10 s old) wait. All writes are temp file + rename. Synced: files up to 20 MB, not video/audio, not `node_modules`, not hidden, not `broll/` builds. A `raw.mp4` that exists only on the laptop is sent to the PC.
+
+## Changed while building
+
+- Cuts saved without starting the edit are marked as a draft, and autopilot leaves them alone.
+- While the PC is off, the laptop refuses uploads and posts instead of queueing them.
+- A post that failed is only sent again after he says he checked it did not go out.
+
+## Not in the first draft
+
+Playing with music/volume per project, editing outlines with AI help, A/B thumbnail tests, LinkedIn / dev.to / Reddit research screens (reachable through All commands), TikTok / Reels, phone notifications, more than two machines.

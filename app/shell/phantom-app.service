@@ -1,0 +1,17 @@
+[Unit]
+Description=Phantom app engine
+
+[Service]
+ExecStart="@REPO@/phantom" app serve
+# Only the engine is stopped or restarted: jobs it started keep running and are picked up again.
+KillMode=process
+Restart=on-failure
+RestartSec=5
+Environment="PATH=%h/.local/bin:@PATH@"
+# A little behind the programs you are using when the machine is busy, full speed otherwise.
+# (Weights, not Nice or an idle I/O class, which every job would inherit and crawl with.)
+CPUWeight=60
+IOWeight=60
+
+[Install]
+WantedBy=default.target
