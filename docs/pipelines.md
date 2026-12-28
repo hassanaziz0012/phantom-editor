@@ -223,7 +223,7 @@ phantom projects process <raw_video> [options]
 
 | Option | Short | Type | Default | Description |
 | :--- | :--- | :--- | :--- | :--- |
-| `raw_video` | | Positional | | Path to the pre-composed recording. Can also be passed as `--raw <raw_video>` / `-r <raw_video>`. |
+| `raw_video` | | Positional | | Path to the pre-composed recording. Can also be passed as `--raw <raw_video>` / `-r <raw_video>`. A symlink is not followed: the outputs go next to the link, never into the project it points to. |
 | `--title` | `-t` | str | `None` | Optional custom title for the video project (defaults to folder name). |
 | `--bgm` | `--bgm-track` | str | `None` | Background music track name or file path. |
 | `--volume` | | int (0–100) | `10` | Volume percentage for background music. |
