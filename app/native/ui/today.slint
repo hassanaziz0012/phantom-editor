@@ -1,0 +1,130 @@
+import { C, Win, T, Body, Para, Strong, Title, Label, Section, Page } from "theme.slint";
+import { Ic, Layer, Ring, Press, Btn, Split, Do, Thumb, KindTile, Bar, Wave, Empty, Scroll } from "pieces.slint";
+import { Shell } from "shell.slint";
+
+export struct Need { id: string, kind: string, title: string, detail: string, first: string, second: string, icon: string, video: string, thumb: string }
+export struct Live { id: string, title: string, percent: string, note: string, progress: float, wave: bool }
+
+export global Today {
+    in property <bool> ready; in property <string> date; in property <bool> has-hero; in property <Need> hero; in property <[Need]> needs; in property <string> clear-text;
+    callback act(int, bool);        // -1 is the hero; true for the second button
+    in property <bool> has-numbers; in property <string> views; in property <string> views-note; in property <string> subs; in property <string> subs-note; in property <bool> subs-fell; in property <string> rate; in property <string> rate-note; in property <bool> rate-fell; in property <bool> views-short;
+    in property <[Live]> live;
+    in property <bool> has-last; in property <string> last-title; in property <string> last-ago; in property <string> last-thumb; in property <string> last-views; in property <string> last-rate; in property <string> last-watched; in property <string> last-route;
+    in property <string> verdict; in property <string> verdict-more;
+}
+
+export component Tile inherits Rectangle {
+    in property <string> label; in property <string> value; in property <string> note; in property <bool> fell; in property <length> pad: 24px;
+    property <color> ink: fell ? C.on-error-box : C.on-second; callback clicked;
+    height: 134px; border-radius: 32px; background: fell ? C.error-box : C.second; horizontal-stretch: 1; min-width: 0px;
+    Strong { x: root.pad; y: 24px; height: 20px; width: parent.width - 2 * self.x; text: root.label; color: root.ink; overflow: clip; }
+    T { x: root.pad; y: 44px; height: 46px; text: root.value; color: root.ink; font-family: "Phantom 750"; font-size: 38px; letter-spacing: -0.76px; line: 1.033; }
+    Strong { x: root.pad; y: 90px; height: 20px; text: root.note; color: root.ink; }
+    Layer { width: 100%; height: 100%; border-radius: 32px; ink: root.ink; hover: p.hover; press: p.down || p.focused; } Ring { on: p.focused; r: 32px; }
+    p := Press { width: 100%; height: 100%; name: root.label + " " + root.value; clicked => { root.clicked(); } }
+}
+component StatTile inherits Rectangle {
+    height: 168px; border-radius: 32px; background: C.stat; horizontal-stretch: 1; min-width: 0px;
+    Strong { x: 24px; y: 24px; height: 20px; text: "Views, last 28 days"; color: C.on-stat; }
+    T { x: 23px; y: 44px; height: 80px; text: Today.views; color: C.on-stat; font-family: "Phantom 800"; font-size: 76px; letter-spacing: -2.28px; line: 0.898; }
+    Strong { x: 24px; y: 124px; height: 20px; text: Today.views-note; color: C.on-stat; }
+    Layer { width: 100%; height: 100%; border-radius: 32px; ink: C.on-stat; hover: p.hover; press: p.down || p.focused; } Ring { on: p.focused; r: 32px; }
+    p := Press { width: 100%; height: 100%; name: "Views " + Today.views; clicked => { Do.go("/channel"); } }
+}
+component Card inherits Rectangle { border-radius: 32px; background: C.container; vertical-stretch: 0; }
+component PicOf inherits Rectangle { // a video's picture, or a tile that says what kind of thing this is
+    in property <Need> a; in property <length> r; in property <bool> hero;
+    if root.a.thumb != "": Thumb { width: 100%; height: 100%; url: root.a.thumb; r: root.r; }
+    if root.a.thumb == "": KindTile { width: 100%; height: 100%; kind: root.a.kind; r: root.r; on-hero: root.hero; s: root.hero ? 48px : 24px; }
+    if root.a.video != "": Rectangle { width: 100%; height: 100%; Layer { width: 100%; height: 100%; border-radius: root.r; ink: C.text; hover: t.has-hover; press: t.pressed; } t := TouchArea { mouse-cursor: pointer; clicked => { Do.go("/video/" + root.a.video); } } }
+}
+component Hero inherits Rectangle {
+    in property <length> w; property <Need> a: Today.hero; property <bool> bare: a.video == ""; property <bool> tight: w <= 720px;
+    property <length> gap: tight ? 20px : 28px; property <length> inner: w - 40px; property <length> pw: bare ? 168px : tight ? inner * 0.38 : max(200px, inner * 0.41);
+    background: C.hero; border-radius: 48px; height: max(hb.preferred-height, ph.height) + 40px;
+    ph := PicOf { x: 20px; y: (parent.height - self.height) / 2; width: root.pw; height: root.bare ? root.pw : root.pw * 9 / 16; a: root.a; r: 28px; hero: true; }
+    hb := VerticalLayout { x: 20px + root.pw + root.gap; y: (parent.height - self.preferred-height) / 2; width: root.w - self.x - 20px - (root.tight ? 8px : 20px); height: self.preferred-height; alignment: start;
+        T { text: root.a.title; color: C.on-hero; font-family: "Phantom 750"; font-size: 36px; letter-spacing: -0.36px; line: 0.948; wrap: word-wrap; min-width: 0px; }
+        Rectangle { height: 8px; }
+        T { text: root.a.detail; color: C.on-hero; font-size: 16px; line: 1.28; wrap: word-wrap; min-width: 0px; }
+        Rectangle { height: 20px; }
+        if root.a.first != "": Split { kind: "hero"; big: true; label: root.a.first; icon: root.a.icon; other: root.a.second; clicked => { Today.act(-1, false); } other-clicked => { Today.act(-1, true); } } }
+}
+component Row inherits Rectangle {
+    in property <Need> a; in property <bool> top; in property <bool> last; in property <length> w; in property <int> i;
+    property <bool> tight: w <= 720px; property <bool> two-lines: w <= 900px;
+    min-height: 84px; background: C.container; border-top-left-radius: top ? 28px : 6px; border-top-right-radius: top ? 28px : 6px; border-bottom-left-radius: last ? 28px : 6px; border-bottom-right-radius: last ? 28px : 6px;
+    HorizontalLayout { padding-left: 12px; padding-right: 16px; padding-top: root.tight ? 8px : 10px; padding-bottom: self.padding-top; spacing: 16px;
+        VerticalLayout { alignment: center; PicOf { width: 104px; height: 60px; a: root.a; r: 16px; } }
+        VerticalLayout { alignment: center; horizontal-stretch: 1;
+            if root.two-lines: Title { text: root.a.title; wrap: word-wrap; max-lines: 2; overflow: elide; line: 1.0667; min-width: 0px; }
+            if !root.two-lines: Title { text: root.a.title; overflow: elide; min-width: 0px; }
+            if root.a.detail != "": Body { text: root.a.detail; color: C.dim; wrap: word-wrap; max-lines: 2; overflow: elide; min-width: 0px; } }
+        if !root.tight: HorizontalLayout { spacing: 8px; horizontal-stretch: 0;
+            if root.a.second != "": VerticalLayout { alignment: center; Btn { kind: "plain"; label: root.a.second; clicked => { Today.act(root.i, true); } } }
+            if root.a.first != "": VerticalLayout { alignment: center; Btn { label: root.a.first; clicked => { Today.act(root.i, false); } } } }
+        if root.tight: VerticalLayout { alignment: center; spacing: 4px; horizontal-stretch: 0;
+            if root.a.first != "": Btn { h: root.a.second != "" ? 32px : 40px; label: root.a.first; clicked => { Today.act(root.i, false); } }
+            if root.a.second != "": Btn { h: 32px; kind: "plain"; label: root.a.second; clicked => { Today.act(root.i, true); } } } }
+}
+component Agenda inherits VerticalLayout {
+    in property <length> w; width: w; padding-top: 28px; padding-bottom: Win.thin ? 24px : 48px; alignment: start;
+    Rectangle { height: 72px; property <bool> small: root.w <= 720px;
+        h := Page { x: 0px; y: 0px; height: 52px; text: "Today"; }
+        Body { x: h.preferred-width + 12px; y: 25px; height: 20px; text: Today.date; color: C.dim; }
+        Rectangle { x: parent.width - self.width; y: 2px; width: parent.small ? 48px : 250px; height: 48px; border-radius: 24px; background: C.high;
+            Ic { x: parent.width == 48px ? 14px : 18px; n: "search"; ink: C.dim; }
+            if parent.width > 60px: Body { x: 50px; height: 100%; text: "Go to anything"; color: C.dim; }
+            if parent.width > 60px: ck := Body { x: parent.width - 18px - self.preferred-width; height: 100%; text: "Ctrl K"; color: C.dim; }
+            Layer { width: 100%; height: 100%; border-radius: 24px; ink: C.dim; hover: s.hover; press: s.down || s.focused; } Ring { on: s.focused; r: 24px; } s := Press { width: 100%; height: 100%; name: "Go to anything"; clicked => { Shell.find(); } } } }
+    if Today.has-hero: Hero { w: root.w; }
+    if !Today.has-hero && Today.ready: Empty { icon: "check"; title: "All clear"; text: Today.clear-text; button: "Look through ideas"; second: "All videos"; clicked => { Do.go("/ideas"); } second-clicked => { Do.go("/videos"); } }
+    if Today.needs.length > 0: Rectangle { height: 64px; Section { x: 4px; y: 24px; height: 28px; text: "Needs you"; } }
+    VerticalLayout { spacing: 3px; for a[i] in Today.needs: Row { a: a; i: i; w: root.w; top: i == 0; last: i == Today.needs.length - 1; } }
+}
+component LiveCard inherits Card {
+    lv := VerticalLayout { padding: 24px; alignment: start;
+        Strong { text: "Working on"; } Rectangle { height: 8px; }
+        VerticalLayout { spacing: 16px; for j in Today.live: Rectangle {
+            VerticalLayout { HorizontalLayout { spacing: 12px; Title { text: j.title; overflow: elide; horizontal-stretch: 1; min-width: 0px; } if j.percent != "": Title { text: j.percent; } } Body { text: j.note; color: C.dim; overflow: elide; min-width: 0px; }
+                if j.progress > -2: Rectangle { height: 10px; } if j.wave: Wave { v: j.progress; } if !j.wave && j.progress > -2: Bar { v: -1; } }
+            Layer { width: 100%; height: 100%; border-radius: 12px; ink: C.text; hover: p.hover; press: p.down || p.focused; } Ring { on: p.focused; r: 12px; } p := Press { width: 100%; height: 100%; name: j.title; clicked => { Do.go("/jobs/" + j.id); } } } } }
+}
+component LastCard inherits Card {
+    in property <length> w; property <length> inner: w - 48px;
+    VerticalLayout { padding: 24px; alignment: start;
+        HorizontalLayout { height: 28px; Strong { text: "Last video"; vertical-alignment: top; horizontal-stretch: 1; } Label { text: Today.last-ago; vertical-alignment: top; } }
+        Rectangle { height: root.inner * 9 / 16 + 12px + lt.preferred-height;
+            Thumb { y: 0px; width: root.inner; height: root.inner * 9 / 16; url: Today.last-thumb; r: 16px; }
+            lt := Title { y: root.inner * 9 / 16 + 12px; width: root.inner; text: Today.last-title; wrap: word-wrap; max-lines: 2; overflow: elide; vertical-alignment: top; }
+            Layer { width: 100%; height: 100%; border-radius: 16px; ink: C.text; hover: p.hover; press: p.down || p.focused; } Ring { on: p.focused; r: 16px; } p := Press { width: 100%; height: 100%; name: Today.last-title; clicked => { Do.go(Today.last-route); } } }
+        Rectangle { height: 8px; }
+        HorizontalLayout { spacing: 24px; alignment: start; for s in [{ k: "Views", v: Today.last-views }, { k: "Clicked", v: Today.last-rate }, { k: "Watched", v: Today.last-watched }]: VerticalLayout { Label { text: s.k; height: 16px; } Strong { text: s.v; height: 20px; } } } }
+}
+component NextCard inherits Card { VerticalLayout { padding: 24px; alignment: start; Strong { text: "Next upload"; } Rectangle { height: 8px; } if Today.verdict != "": Title { text: Today.verdict; wrap: word-wrap; min-width: 0px; } Para { text: Today.verdict-more; color: C.dim; } } }
+component Tiles inherits VerticalLayout { in property <bool> flat; spacing: 12px;
+    if !root.flat: StatTile { }
+    if !root.flat: HorizontalLayout { spacing: 12px; Tile { label: "Subscribers"; value: Today.subs; note: Today.subs-note; fell: Today.subs-fell; pad: Win.narrow ? 16px : 24px; clicked => { Do.go("/channel"); } } Tile { label: "Click rate"; value: Today.rate; note: Today.rate-note; fell: Today.rate-fell; pad: Win.narrow ? 16px : 24px; clicked => { Do.go("/channel"); } } }
+    if root.flat: HorizontalLayout { spacing: 12px; StatTile { horizontal-stretch: 2; preferred-width: 200px; } Tile { height: 168px; preferred-width: 100px; label: "Subscribers"; value: Today.subs; note: Today.subs-note; fell: Today.subs-fell; clicked => { Do.go("/channel"); } } Tile { height: 168px; preferred-width: 100px; label: "Click rate"; value: Today.rate; note: Today.rate-note; fell: Today.rate-fell; clicked => { Do.go("/channel"); } } }
+}
+component Brief inherits VerticalLayout {
+    in property <length> w; width: w; padding-top: 28px; padding-bottom: 24px; spacing: 12px; alignment: start;
+    if Today.has-numbers: Tiles { }
+    if Today.live.length > 0: LiveCard { }
+    if Today.has-last: LastCard { w: root.w; }
+    if Today.ready: NextCard { }
+}
+export component TodayPage inherits Rectangle {
+    property <length> page-w: min(1800px, root.width); property <length> left: (root.width - page-w) / 2; property <length> pane: Win.narrow ? 280px : 348px; property <length> w: page-w - 52px - 24px - pane;
+    if Today.ready && !Win.thin: Scroll { width: root.width; keys: true; content: a.preferred-height; a := Agenda { x: root.left + 28px; w: root.w; height: self.preferred-height; } }
+    if Today.ready && !Win.thin: Scroll { x: root.left + root.page-w - 24px - root.pane; width: root.pane; bar: false; content: b.preferred-height; b := Brief { w: root.pane; height: self.preferred-height; } }
+    if Today.ready && Win.thin: Scroll { width: root.width; keys: true; content: all.preferred-height; property <length> full: root.width - 52px; property <length> half: (full - 12px) / 2;
+        all := VerticalLayout { x: 28px; width: parent.width - 52px; height: self.preferred-height; padding-bottom: 32px; alignment: start;
+            Agenda { w: root.width - 52px; }
+            if Today.has-numbers: Tiles { flat: true; }
+            Rectangle { height: 12px; }
+            HorizontalLayout { spacing: 12px;
+                VerticalLayout { alignment: start; spacing: 12px; width: half; if Today.live.length > 0: LiveCard { } if Today.live.length == 0 && Today.has-last: LastCard { w: half; } if Today.live.length > 0: NextCard { } }
+                VerticalLayout { alignment: start; spacing: 12px; width: half; if Today.live.length > 0 && Today.has-last: LastCard { w: half; } if Today.live.length == 0: NextCard { } } } } }
+}

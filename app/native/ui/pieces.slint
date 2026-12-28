@@ -1,0 +1,353 @@
+// The shared parts every screen is made of.
+import { C, Win, T, Body, Para, Strong, Medium, Title, Label, LabelBold, Section, Work, Page, Mono } from "theme.slint";
+import { Icons } from "icons.slint";
+
+export struct TabItem { key: string, text: string, count: string }
+export struct Opt { key: string, text: string }
+export struct Pic { image: image, state: int }                      // state: 0 broken, 1 on its way, 2 there
+// Pictures come by address. The tick changes when one arrives, so whoever waits looks again.
+export global Pics { in property <int> tick; pure callback get(string, float, float, int) -> Pic; }
+export struct Act { label: string, id: string, icon: string }       // a button that Rust knows by its id
+export struct Step { label: string, done: bool, now: bool }
+
+// Things any part of the page may ask for. Rust does them.
+export global Do {
+    callback go(string);             // a route
+    callback act(string);            // an action button, by id
+    callback open-url(string); callback key(string, bool, bool, bool) -> bool;     // text, ctrl, alt, shift
+    in-out property <bool> modal;            // a dialog is open: Tab stays inside it
+    pure callback sel(string, string) -> bool;
+    in-out property <string> tip; in-out property <length> tip-x; in-out property <length> tip-y; in-out property <bool> tip-on;
+    in-out property <int> scroll-key;        // 1 page down, -1 page up, 2 end, -2 start: the page's main part follows it
+    in-out property <int> scroll-tick; in-out property <int> find-tick;
+}
+
+export component Ic inherits Image {
+    in property <string> n; in property <bool> fill; in property <length> s: 20px; in property <color> ink: C.text;
+    width: s; height: s; source: Icons.of(n, fill); colorize: ink; image-fit: contain;
+}
+// Hover and press: a thin layer of the text colour
+export component Layer inherits Rectangle {
+    in property <color> ink; in property <bool> hover; in property <bool> press;
+    background: ink; opacity: press ? 0.10 : hover ? 0.08 : 0; animate opacity { duration: 150ms; }
+}
+export component Ring inherits Rectangle { // focus from the keyboard
+    in property <bool> on; in property <length> r; in property <color> ink: C.text;
+    if root.on: Rectangle { x: -4px; y: -4px; width: root.width + 8px; height: root.height + 8px; border-width: 2px; border-color: root.ink; border-radius: root.r + 4px; }
+}
+// What makes something a button: mouse, keyboard, tooltip, name
+export component Press inherits Rectangle {
+    in property <bool> enabled: true; in property <string> tip; in property <string> name; in property <bool> tab: true;
+    out property <bool> hover: area.has-hover && enabled; out property <bool> down: area.pressed && enabled; out property <bool> focused: keys.has-focus;
+    callback clicked;
+    accessible-role: button; accessible-label: name; accessible-enabled: enabled; accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    property <bool> on-top: false; init => { self.on-top = Do.modal; }
+    public function grab() { keys.focus(); }
+    keys := FocusScope {
+        enabled: root.enabled; focus-on-click: false; focus-on-tab-navigation: root.tab && (!Do.modal || root.on-top);
+        key-pressed(e) => { if (e.text == " " || e.text == Key.Return) { root.clicked(); return accept; } return reject; }
+        area := TouchArea {
+            enabled: root.enabled; mouse-cursor: root.enabled ? pointer : default; clicked => { root.clicked(); }
+            changed has-hover => {
+                if (self.has-hover && root.tip != "") { Do.tip = root.tip; Do.tip-x = root.absolute-position.x + root.width / 2; Do.tip-y = root.absolute-position.y + root.height; Do.tip-on = true; }
+                else if (root.tip != "" && Do.tip == root.tip) { Do.tip-on = false; }
+            }
+        }
+    }
+}
+export component KeyCap inherits Rectangle {
+    in property <string> k; in property <color> ink: C.dim; in property <color> back: C.highest;
+    border-radius: 6px; background: back; height: 18px; min-width: 20px; horizontal-stretch: 0; vertical-stretch: 0;
+    HorizontalLayout { padding-left: 5px; padding-right: 5px; alignment: center; Label { text: root.k; color: root.ink; } }
+}
+export component Btn inherits Rectangle {
+    in property <string> kind;            // go, danger, plain, hero (on the blue card), or none for a quiet one
+    in property <string> label; in property <string> icon; in property <string> cap; in property <string> tip;
+    in property <bool> enabled: true; in property <bool> big; in property <bool> was; in property <bool> menu;
+    in property <length> h: big ? (Win.lower && false ? 48px : 56px) : 40px;
+    in property <bool> large-type; in property <bool> on-attention;
+    property <bool> square: label == "";
+    property <color> fill: !enabled ? (kind == "plain" ? transparent : on-attention ? C.surface : C.high) : kind == "go" ? C.primary : kind == "danger" ? C.error : kind == "hero" ? C.on-hero : kind == "plain" ? transparent : C.second;
+    property <color> ink: !enabled ? C.text : kind == "go" ? C.on-primary : kind == "danger" ? C.on-error : kind == "hero" ? C.hero : kind == "plain" ? (square ? C.dim : C.primary) : C.on-second;
+    callback clicked;
+    public function grab() { p.grab(); }
+    height: h; min-width: square ? h : row.min-width; horizontal-stretch: 0; vertical-stretch: 0;
+    background: fill; opacity: enabled ? 1 : 0.45; border-radius: p.down ? 12px : h / 2; animate border-radius { duration: 350ms; easing: cubic-bezier(0.42, 1.67, 0.21, 0.90); }
+    border-width: was ? 2px : 0px; border-color: C.outline;
+    row := HorizontalLayout {
+        padding-left: root.square ? 0px : root.big ? 24px : root.kind == "plain" ? 12px : 16px; padding-right: self.padding-left; spacing: 8px; alignment: center;
+        if root.icon != "": VerticalLayout { alignment: center; Ic { n: root.icon; ink: root.ink; } }
+        if !root.square && !root.large-type: Strong { text: root.label; color: root.ink; }
+        if !root.square && root.large-type: Title { text: root.label; color: root.ink; }
+        if root.cap != "": VerticalLayout { alignment: center; KeyCap { k: root.cap; ink: root.ink; back: root.ink.with-alpha(0.14); } }
+    }
+    Layer { width: 100%; height: 100%; border-radius: root.border-radius; ink: root.ink; hover: p.hover; press: p.down || p.focused; }
+    Ring { on: p.focused; r: root.h / 2; ink: root.kind == "hero" ? C.on-hero : C.text; }
+    p := Press { width: 100%; height: 100%; enabled: root.enabled; name: root.label == "" ? root.tip : root.label; tip: root.tip; clicked => { root.clicked(); } }
+}
+export component MenuBox inherits Rectangle { background: C.high; border-radius: 16px; drop-shadow-blur: 24px; drop-shadow-offset-y: 8px; drop-shadow-color: C.shadow; }
+export component MenuRow inherits Rectangle {
+    in property <string> text; in property <bool> on; callback clicked; callback over;
+    height: 40px; border-radius: 12px; background: on ? C.second : transparent;
+    HorizontalLayout { padding-left: 12px; padding-right: 12px; Body { text: root.text; color: root.on ? C.on-second : C.text; overflow: elide; } }
+    Layer { width: 100%; height: 100%; border-radius: 12px; ink: C.text; hover: a.has-hover; press: a.pressed; }
+    a := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } changed has-hover => { if (self.has-hover) { root.over(); } } }
+}
+// One button, plus an arrow with the other action
+export component Split inherits HorizontalLayout {
+    in property <string> kind; in property <string> label; in property <string> icon; in property <string> other; in property <bool> big;
+    callback clicked; callback other-clicked;
+    spacing: 3px; alignment: start;
+    if root.other == "": Btn { kind: root.kind; label: root.label; icon: root.icon; big: root.big; clicked => { root.clicked(); } }
+    if root.other != "": Rectangle {
+        property <length> h: root.big ? 56px : 40px; property <color> fill: root.kind == "hero" ? C.on-hero : C.second; property <color> ink: root.kind == "hero" ? C.hero : C.on-second;
+        height: h; min-width: r.min-width; background: fill; border-top-left-radius: h / 2; border-bottom-left-radius: h / 2; border-top-right-radius: 6px; border-bottom-right-radius: 6px; horizontal-stretch: 0;
+        r := HorizontalLayout { padding-left: 24px; padding-right: 24px; spacing: 8px; if root.icon != "": VerticalLayout { alignment: center; Ic { n: root.icon; ink: ink; } } Strong { text: root.label; color: ink; } }
+        Layer { width: 100%; height: 100%; border-radius: 6px; ink: ink; hover: a.hover; press: a.down || a.focused; }
+        Ring { on: a.focused; r: h / 2; ink: root.kind == "hero" ? C.on-hero : C.text; }
+        a := Press { width: 100%; height: 100%; name: root.label; clicked => { root.clicked(); } }
+    }
+    if root.other != "": Rectangle {
+        property <length> h: root.big ? 56px : 40px; property <color> fill: root.kind == "hero" ? C.on-hero : C.second; property <color> ink: root.kind == "hero" ? C.hero : C.on-second;
+        width: h; height: h; background: fill; border-top-right-radius: h / 2; border-bottom-right-radius: h / 2; border-top-left-radius: 6px; border-bottom-left-radius: 6px; horizontal-stretch: 0;
+        Ic { n: "down"; ink: ink; }
+        Layer { width: 100%; height: 100%; border-radius: 6px; ink: ink; hover: b.hover; press: b.down || b.focused; }
+        Ring { on: b.focused; r: h / 2; ink: root.kind == "hero" ? C.on-hero : C.text; }
+        b := Press { width: 100%; height: 100%; name: "More actions"; tip: "More actions"; clicked => { pop.show(); } }
+        pop := PopupWindow { x: parent.width - 200px; y: parent.height + 4px; width: 200px; height: 48px; close-policy: close-on-click;
+            MenuBox { width: 100%; height: 100%;
+                fs := FocusScope { init => { self.focus(); } key-pressed(e) => { if (e.text == Key.Return || e.text == " ") { root.other-clicked(); pop.close(); return accept; } if (e.text == Key.Escape) { pop.close(); return accept; } return reject; }
+                    VerticalLayout { padding: 4px; MenuRow { text: root.other; clicked => { root.other-clicked(); pop.close(); } } } } } }
+    }
+}
+
+export component Scroll inherits Rectangle { // a part that scrolls up and down, with a thin bar
+    in property <length> content; in-out property <length> at <=> f.content-y; in property <bool> bar: true; in property <bool> keys;
+    clip: true;
+    property <int> tick: keys ? Do.scroll-tick : 0; changed tick => { if (!root.keys) { return; } if (Do.scroll-key == 2) { root.to(root.content); } else if (Do.scroll-key == -2) { root.to(0px); } else { root.to(-root.at + (Do.scroll-key == 3 ? 60px : Do.scroll-key == -3 ? -60px : Do.scroll-key * root.height * 0.9)); } }
+    public function to(y: length) { f.content-y = min(0px, max(root.height - root.content, -y)); }
+    f := Flickable { width: 100%; height: 100%; mouse-drag-pan-enabled: false; content-width: root.width; content-height: max(root.height, root.content); @children }
+    if root.bar && root.content > root.height + 1px: Rectangle { x: parent.width - 8px; width: 8px; height: 100%;
+        thumb := Rectangle { x: ta.has-hover || ta.pressed ? 1px : 3px; width: ta.has-hover || ta.pressed ? 6px : 4px; border-radius: self.width / 2; background: ta.pressed ? C.outline : C.highest;
+            height: max(32px, root.height * (root.height / root.content)); y: (root.height - self.height) * (-root.at / (root.content - root.height)); }
+        ta := TouchArea { property <length> grab;
+            pointer-event(e) => { if (e.kind == PointerEventKind.down) { self.grab = self.mouse-y >= thumb.y && self.mouse-y <= thumb.y + thumb.height ? self.mouse-y - thumb.y : thumb.height / 2; self.moved(); } }
+            moved => { if (self.pressed) { root.to((self.mouse-y - self.grab) / (root.height - thumb.height) * (root.content - root.height)); } } } }
+}
+// ── Fields ─────────────────────────────────────────────────────────────────
+export component TextMenu inherits ContextMenuArea { // cut, copy and paste with the right button
+    in property <bool> read-only; in property <bool> picked; callback cut; callback copy; callback paste; callback all;
+    Menu {
+        if !root.read-only: MenuItem { title: "Cut"; enabled: root.picked; activated => { root.cut(); } }
+        MenuItem { title: "Copy"; enabled: root.picked; activated => { root.copy(); } }
+        if !root.read-only: MenuItem { title: "Paste"; activated => { root.paste(); } }
+        MenuItem { title: "Select all"; activated => { root.all(); } }
+    }
+}
+export component Field inherits Rectangle { // one line
+    in-out property <string> text <=> input.text; in property <string> hint; in property <bool> bad; in property <bool> search; in property <bool> mono; in property <bool> centre; in property <bool> bare; in property <bool> enabled: true;
+    in property <color> back: search || !bare ? C.high : transparent; in property <string> name; in property <int> most: 0; in property <bool> focus-now;
+    in property <length> size: 14px;
+    out property <bool> has-focus: input.has-focus;
+    callback edited(string); callback accepted; callback left; callback key(KeyEvent) -> EventResult;
+    public function grab() { input.focus(); }
+    public function select-all() { input.select-all(); }
+    height: search ? 48px : 40px; min-width: 40px; background: back; border-radius: search ? 24px : 12px; vertical-stretch: 0; opacity: enabled ? 1 : 0.5;
+    border-width: bare || (search && !input.has-focus) ? 0px : input.has-focus ? 2px : 1px; border-color: bad ? C.error : input.has-focus ? C.text : area.has-hover ? C.dim : C.outline;
+    accessible-role: text-input; accessible-label: name == "" ? hint : name; accessible-value: text;
+    init => { if (root.focus-now) { input.focus(); } }
+    area := TouchArea { mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
+    TextMenu { width: 100%; height: 100%; enabled: root.enabled; picked: input.has-selection; cut => { input.cut(); } copy => { input.copy(); } paste => { input.paste(); } all => { input.select-all(); }
+        Rectangle { x: root.bare ? 0px : root.search ? 20px : root.centre ? 6px : 12px; width: parent.width - 2 * self.x; height: 100%; clip: true;
+            if input.text == "" && input.preedit-text == "": T { width: 100%; height: 100%; text: root.hint; color: C.dim; font-family: root.mono ? Win.mono : "Phantom 400"; font-size: root.mono ? 12.5px : root.size; overflow: elide; horizontal-alignment: root.centre ? TextHorizontalAlignment.center : TextHorizontalAlignment.left; }
+            input := TextInput { accessible-role: none;
+                property <length> shift;
+                x: min(0px, max(parent.width - self.width - self.text-cursor-width, self.shift)); width: max(parent.width - self.text-cursor-width, self.preferred-width); height: 100%; vertical-alignment: center; horizontal-alignment: root.centre ? TextHorizontalAlignment.center : TextHorizontalAlignment.left;
+                color: C.text; font-family: root.mono ? Win.mono : "Phantom 400"; font-size: root.mono ? 12.5px : root.size; selection-background-color: C.attention; selection-foreground-color: C.on-attention; enabled: root.enabled; text-cursor-width: 1.5px;
+                cursor-position-changed(p) => { if (p.x + self.shift < 0px) { self.shift = -p.x; } else if (p.x + self.shift > parent.width - self.text-cursor-width) { self.shift = parent.width - p.x - self.text-cursor-width; } }
+                accepted => { root.accepted(); }
+                edited => { root.edited(self.text); }
+                changed has-focus => { if (!self.has-focus) { root.left(); } }
+                key-pressed(e) => { return root.key(e); }
+            }
+        }
+    }
+}
+export component Area inherits Rectangle { // many lines
+    in-out property <string> text <=> input.text; in property <string> hint; in property <bool> mono; in property <bool> large; in property <color> back: C.high; in property <length> r: 12px; in property <bool> edge: true; in property <bool> read-only; in property <string> name; in property <bool> focus-now;
+    in property <length> pad-x: 12px; in property <length> pad-y: 10px; in property <color> ink: C.text;
+    out property <bool> has-focus: input.has-focus; out property <length> text-height: input.preferred-height + 2 * pad-y;
+    callback edited(string); callback left; callback key(KeyEvent) -> EventResult; callback cursor(int);
+    public function grab() { input.focus(); }
+    background: back; border-radius: r; border-width: input.has-focus ? 2px : edge ? 1px : 0px; border-color: input.has-focus ? C.text : area.has-hover ? C.dim : C.outline;
+    accessible-role: text-input; accessible-label: name == "" ? hint : name; accessible-value: text;
+    init => { if (root.focus-now) { input.focus(); } }
+    area := TouchArea { mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
+    TextMenu { width: 100%; height: 100%; read-only: root.read-only; picked: input.has-selection; cut => { input.cut(); } copy => { input.copy(); } paste => { input.paste(); } all => { input.select-all(); }
+        Rectangle { x: 2px; y: 2px; width: parent.width - 4px; height: parent.height - 4px; border-radius: root.r - 2px; clip: true;
+            sc := Scroll { content: input.height + 2 * root.pad-y - 4px;
+                if input.text == "" && input.preedit-text == "": Para { x: root.pad-x - 2px; y: root.pad-y - 2px; width: sc.width - 2 * self.x; text: root.hint; color: C.dim; font-family: input.font-family; font-size: input.font-size; line-height-factor: input.line-height-factor; }
+                input := TextInput { accessible-role: none;
+                    x: root.pad-x - 2px; y: root.pad-y - 2px; width: sc.width - 2 * self.x; height: max(self.preferred-height, sc.height - 2 * self.y); single-line: false; wrap: word-wrap; read-only: root.read-only; text-cursor-width: 1.5px;
+                    color: root.ink; font-family: root.mono ? Win.mono : "Phantom 400"; font-size: root.mono ? 12.5px : root.large ? 16px : 14px; line-height-factor: root.mono ? 1.3745 : root.large ? 1.3867 : 1.219; selection-background-color: C.attention; selection-foreground-color: C.on-attention; page-height: sc.height;
+                    edited => { root.edited(self.text); root.cursor(self.cursor-position-byte-offset); }
+                    changed has-focus => { if (!self.has-focus) { root.left(); } }
+                    changed cursor-position-byte-offset => { root.cursor(self.cursor-position-byte-offset); }
+                    key-pressed(e) => { return root.key(e); }
+                    cursor-position-changed(p) => { if (p.y + sc.at < 0px) { sc.at = min(0px, -p.y); } else if (p.y + 26px + self.y + sc.at > sc.height) { sc.at = sc.height - p.y - 26px - self.y; } }
+                }
+            }
+        }
+    }
+}
+export component Drop inherits Rectangle { // a list to pick from
+    in property <[Opt]> options; in-out property <string> value; in property <string> hint; in property <bool> bare; in property <string> name;
+    in property <string> shown; callback picked(string);
+    height: 40px; min-width: 60px; vertical-stretch: 0; background: bare ? transparent : C.high; border-radius: 12px; border-width: bare ? 0px : 1px; border-color: p.hover ? C.dim : C.outline;
+    property <length> list-h: min(8 * 40px + 8px, options.length * 40px + 8px);
+    accessible-role: combobox; accessible-label: name; accessible-value: shown;
+    Body { x: 12px; width: parent.width - 44px; height: 100%; text: root.shown == "" ? root.hint : root.shown; overflow: elide; color: root.bare ? C.text : C.text; }
+    Ic { x: parent.width - 30px; n: "down"; ink: C.dim; }
+    Ring { on: p.focused; r: 12px; }
+    p := Press { width: 100%; height: 100%; name: root.name; clicked => { pop.show(); } }
+    pop := PopupWindow {
+        property <bool> up: root.absolute-position.y + root.height + root.list-h + 12px > Win.h && root.absolute-position.y > root.list-h;
+        x: 0px; y: up ? -root.list-h - 4px : root.height + 4px; width: max(root.width, 120px); height: root.list-h; close-policy: close-on-click-outside;
+        MenuBox { width: 100%; height: 100%; clip: true;
+            fs := FocusScope {
+                property <int> at: -1;
+                init => { self.focus(); }
+                key-pressed(e) => {
+                    if (e.text == Key.Escape) { pop.close(); return accept; }
+                    if (e.text == Key.DownArrow) { self.at = min(root.options.length - 1, self.at + 1); if ((self.at + 1) * 40px + li.at > li.height - 8px) { li.at = li.height - 8px - (self.at + 1) * 40px; } return accept; }
+                    if (e.text == Key.UpArrow) { self.at = max(0, self.at - 1); if (self.at * 40px + li.at < 0px) { li.at = -self.at * 40px; } return accept; }
+                    if (e.text == Key.Return && self.at >= 0) { root.picked(root.options[self.at].key); pop.close(); return accept; }
+                    return reject; }
+                li := Scroll { content: root.options.length * 40px + 8px;
+                    for o[i] in root.options: MenuRow { x: 4px; y: 4px + i * 40px; width: parent.width - 8px; text: o.text; on: o.key == root.value || i == fs.at; clicked => { root.picked(o.key); pop.close(); } } } } }
+    }
+}
+export component Switch inherits HorizontalLayout {
+    in property <bool> on; in property <string> label; in property <string> note; in property <bool> enabled: true; callback flip(bool);
+    spacing: 16px; padding-top: 8px; padding-bottom: 8px;
+    VerticalLayout { alignment: start; horizontal-stretch: 0;
+        Rectangle { width: 52px; height: 32px; border-radius: 16px; background: root.on ? C.second : C.highest; border-width: root.on ? 0px : 2px; border-color: C.outline; animate background { duration: 150ms; }
+            Rectangle { x: root.on ? 24px : 8px; width: root.on ? 24px : 16px; height: self.width; y: (parent.height - self.height) / 2; border-radius: self.width / 2; background: root.on ? (p.hover ? C.text : C.on-second) : p.hover ? C.dim : C.outline; animate x, width { duration: 350ms; easing: cubic-bezier(0.42, 1.67, 0.21, 0.90); } }
+            Ring { on: p.focused; r: 16px; }
+            p := Press { width: 100%; height: 100%; enabled: root.enabled; name: root.label; accessible-role: switch; accessible-checked: root.on; clicked => { root.flip(!root.on); } } } }
+    TouchArea { mouse-cursor: pointer; clicked => { root.flip(!root.on); }
+        VerticalLayout { alignment: center; Medium { text: root.label; } if root.note != "": Label { text: root.note; wrap: word-wrap; min-width: 0px; } } }
+}
+export component Check inherits HorizontalLayout {
+    in property <bool> on; in property <string> label; callback flip(bool);
+    spacing: 10px; alignment: start;
+    VerticalLayout { alignment: center; Rectangle { width: 18px; height: 18px; border-radius: 3px; background: root.on ? C.on-second : transparent; border-width: root.on ? 0px : 2px; border-color: C.outline;
+        if root.on: Ic { n: "check"; s: 16px; ink: C.surface; }
+        Ring { on: p.focused; r: 3px; }
+        p := Press { width: 100%; height: 100%; name: root.label; accessible-role: checkbox; accessible-checked: root.on; clicked => { root.flip(!root.on); } } } }
+    TouchArea { horizontal-stretch: 0; mouse-cursor: pointer; clicked => { root.flip(!root.on); } HorizontalLayout { Body { text: root.label; } } }
+}
+export component Radio inherits HorizontalLayout {
+    in property <bool> on; in property <string> label; callback pick;
+    spacing: 10px; padding-top: 6px; padding-bottom: 6px; alignment: start;
+    VerticalLayout { alignment: center; Rectangle { width: 18px; height: 18px; border-radius: 9px; border-width: 2px; border-color: root.on ? C.on-second : C.outline;
+        if root.on: Rectangle { width: 10px; height: 10px; border-radius: 5px; background: C.on-second; }
+        Ring { on: p.focused; r: 9px; }
+        p := Press { width: 100%; height: 100%; name: root.label; accessible-role: radio-button; accessible-checked: root.on; clicked => { root.pick(); } } } }
+    TouchArea { horizontal-stretch: 0; mouse-cursor: pointer; clicked => { root.pick(); } HorizontalLayout { Body { text: root.label; } } }
+}
+// Tabs and view switches: one connected group
+export component Tabs inherits FlexboxLayout {
+    in property <[TabItem]> items; in property <string> value; callback picked(string);
+    spacing: 2px; flex-wrap: wrap;
+    for t[i] in root.items: Rectangle {
+        property <bool> on: t.key == root.value; property <bool> last: i == root.items.length - 1;
+        height: 40px; min-width: r.min-width; background: on ? C.second : C.container;
+        border-top-left-radius: on || i == 0 ? 20px : 8px; border-bottom-left-radius: self.border-top-left-radius; border-top-right-radius: on || last ? 20px : 8px; border-bottom-right-radius: self.border-top-right-radius;
+        r := HorizontalLayout { padding-left: 16px; padding-right: 16px; spacing: 8px; alignment: center; Strong { text: t.text; color: on ? C.on-second : C.dim; } if t.count != "": Body { text: t.count; color: on ? C.on-second : C.dim; } }
+        Layer { width: 100%; height: 100%; border-radius: on ? 20px : 8px; ink: C.dim; hover: p.hover; press: p.down || p.focused; }
+        Ring { on: p.focused; r: 18px; }
+        p := Press { width: 100%; height: 100%; name: t.text; accessible-role: tab; accessible-item-selected: on; clicked => { root.picked(t.key); } }
+        FocusScope { width: 0px; height: 0px; enabled: false; }
+    }
+}
+
+// ── Showing things ─────────────────────────────────────────────────────────
+export component Thumb inherits Rectangle { // a picture by its address on the engine; the space is there before the picture is
+    in property <string> url; in property <string> icon: "image"; in property <string> dur; in property <length> icon-size: 20px; in property <length> r: 16px;
+    property <Pic> pic: url == "" || self.width < 8px ? { state: 0 } : Pics.get(url, self.width / 1px, self.height / 1px, Pics.tick);
+    border-radius: r; clip: true; background: C.highest;
+    if root.pic.state == 2: Image { width: 100%; height: 100%; source: root.pic.image; image-fit: cover; }
+    if root.pic.state == 0: Ic { n: root.icon; ink: C.dim; s: root.icon-size; }
+    if root.dur != "": Rectangle { x: parent.width - self.width - 6px; y: parent.height - self.height - 6px; width: d.preferred-width + 12px; height: 18px; border-radius: 8px; background: C.surface.with-alpha(0.85); d := Label { x: 6px; height: 100%; text: root.dur; color: C.text; } }
+}
+export component KindTile inherits Rectangle { // what kind of thing this is, when there's no picture
+    in property <string> kind; in property <length> s: 24px; in property <bool> on-hero; in property <length> r: 16px;
+    property <bool> bad: kind == "job_failed" || kind == "sheets_error";
+    border-radius: r; background: on-hero ? C.on-hero.with-alpha(0.10) : kind == "recording_unsorted" ? C.tertiary-box : kind == "claude_question" ? C.attention : bad ? C.error-box : C.highest;
+    Ic { s: root.s; fill: true; ink: root.on-hero ? C.on-hero : root.kind == "recording_unsorted" ? C.on-tertiary-box : root.kind == "claude_question" ? C.on-attention : root.bad ? C.on-error-box : C.dim;
+        n: root.bad ? "warn" : root.kind == "claude_question" ? "ask" : root.kind == "recording_unsorted" ? "recording" : root.kind == "shorts_pick" || root.kind == "shorts_review" || root.kind == "shorts_post" ? "shorts" : root.kind == "ideas_review" ? "ideas" : root.kind == "upload_window" || root.kind == "schedule_gap" ? "channel" : root.kind == "peer_offline" ? "offline" : "today"; }
+}
+export component Chip inherits Rectangle {
+    in property <string> text; in property <string> look; in property <string> link;
+    height: 28px; border-radius: 14px; horizontal-stretch: 0; vertical-stretch: 0; background: look == "done" ? C.tertiary-box : look == "failed" ? C.error-box : look == "needs_answer" ? C.attention : C.highest;
+    HorizontalLayout { padding-left: 12px; padding-right: 12px; spacing: 4px; Label { text: root.text; color: root.link != "" ? C.primary : root.look == "done" ? C.on-tertiary-box : root.look == "failed" ? C.on-error-box : root.look == "needs_answer" ? C.on-attention : C.text; }
+        if root.link != "": VerticalLayout { alignment: center; Ic { n: "out"; s: 16px; ink: C.primary; } } }
+    if root.link != "": TouchArea { mouse-cursor: pointer; clicked => { Do.open-url(root.link); } }
+}
+export component Bar inherits Rectangle { // v below 0: no number
+    in property <float> v: -1; in property <color> back: C.line;
+    height: 4px; border-radius: 2px; background: back; clip: true; vertical-stretch: 0;
+    if root.v >= 0: Rectangle { x: 0px; width: parent.width * root.v; height: 100%; border-radius: 2px; background: C.primary; animate width { duration: 400ms; } }
+    if root.v < 0: Rectangle { width: parent.width * 0.3; height: 100%; background: C.primary; property <float> t: mod(animation-tick() / 1ms, 1800) / 1800; x: -self.width + (parent.width + 1.32 * self.width) * t; }
+}
+export component Wave inherits Rectangle { // drawn by Rust to the width it has
+    in property <float> v; property <length> end: max(4px, min(root.width - 2px, root.width * root.v));
+    height: 16px; vertical-stretch: 0; clip: true;
+    pure callback line(float) -> string;
+    line(w) => { return Draw.wave(w); }
+    if root.v > 0: Path { width: 100%; height: 100%; viewbox-width: root.width / 1px; viewbox-height: 16; fit: fill; stroke: C.primary; stroke-width: 4px; stroke-line-cap: round; stroke-line-join: round; commands: root.line(root.end / 1px); }
+    if root.end + 10px < root.width: Rectangle { x: root.v > 0 ? root.end + 6px : 0px; width: root.width - self.x; y: 6px; height: 4px; border-radius: 2px; background: C.second; }
+}
+export global Draw { pure callback wave(float) -> string; }
+export component Track inherits HorizontalLayout { // the 8 stages, 13 wide each
+    in property <[Step]> steps; spacing: 3px; alignment: start;
+    for s in root.steps: VerticalLayout { alignment: center; Rectangle { width: 13px; height: 4px; border-radius: 2px; background: s.now ? C.primary : s.done ? C.outline : C.line; } }
+}
+export component WideTrack inherits HorizontalLayout {
+    in property <[Step]> steps; spacing: 6px;
+    for s in root.steps: VerticalLayout { horizontal-stretch: 1; min-width: 10px; preferred-width: 100px; Rectangle { height: 4px; border-radius: 2px; background: s.now ? C.primary : s.done ? C.outline : C.line; }
+        Rectangle { height: 7px; }
+        if s.now: LabelBold { text: s.label; height: 16px; overflow: elide; min-width: 0px; } if !s.now: Label { text: Win.narrow ? "" : s.label; height: 16px; overflow: elide; min-width: 0px; } }
+}
+export component Problem inherits Rectangle {
+    in property <string> text; in property <string> strong; in property <string> button; in property <string> icon: "warn"; callback clicked;
+    background: C.error-box; border-radius: 16px; min-height: 40px; vertical-stretch: 0;
+    HorizontalLayout { padding: 10px; padding-left: 16px; padding-right: 16px; spacing: 12px;
+        if root.icon != "": VerticalLayout { alignment: center; Ic { n: root.icon; ink: C.on-error-box; } }
+        VerticalLayout { alignment: center; horizontal-stretch: 1; if root.strong != "": Strong { text: root.strong; color: C.on-error-box; wrap: word-wrap; min-width: 0px; } Para { text: root.text; color: C.on-error-box; } }
+        if root.button != "": VerticalLayout { alignment: center; Btn { label: root.button; clicked => { root.clicked(); } } } }
+}
+export component Empty inherits VerticalLayout {
+    in property <string> icon; in property <string> title; in property <string> text; in property <string> button; in property <string> second; in property <bool> go; callback clicked; callback second-clicked;
+    padding-top: 32px; padding-bottom: 32px; alignment: start;
+    if root.icon != "": HorizontalLayout { alignment: start; Rectangle { width: 56px; height: 56px; border-radius: 16px; background: C.highest; Ic { n: root.icon; fill: true; s: 24px; ink: C.dim; } } }
+    if root.icon != "": Rectangle { height: 16px; }
+    Section { text: root.title; }
+    Rectangle { height: 8px; }
+    HorizontalLayout { alignment: start; if root.text != "": Para { text: root.text; color: C.dim; width: min(460px, root.width); } }
+    Rectangle { height: 20px; }
+    if root.button != "": HorizontalLayout { spacing: 8px; alignment: start; Btn { label: root.button; kind: root.go ? "go" : ""; clicked => { root.clicked(); } } if root.second != "": Btn { kind: "plain"; label: root.second; clicked => { root.second-clicked(); } } }
+}
+export component LinkText inherits TouchArea { // underlined while the mouse is on it
+    in property <string> text; in property <bool> strong; in property <color> ink: C.text; in property <bool> out; in property <bool> small; in property <bool> line-always;
+    mouse-cursor: pointer; horizontal-stretch: 0; vertical-stretch: 0;
+    HorizontalLayout { spacing: 4px;
+        Rectangle { min-width: 0px; VerticalLayout { t := T { text: root.text; color: root.ink; font-family: root.strong ? "Phantom 650" : root.small ? "Phantom 500" : "Phantom 400"; font-size: root.small ? 12px : 14px; line: root.small ? 1.138 : 1.219; overflow: elide; min-width: 0px; } }
+            if root.has-hover || root.line-always: Rectangle { y: parent.height - 2px; height: 1px; width: min(parent.width, t.preferred-width); x: 0px; background: root.ink; } }
+        if root.out: VerticalLayout { alignment: center; Ic { n: "out"; s: 16px; ink: root.ink; } } }
+}
+export component Head inherits VerticalLayout { // a small heading, 14/20
+    in property <string> text; in property <string> count; in property <string> note; in property <color> ink: C.dim;
+    HorizontalLayout { spacing: 8px; alignment: start; Strong { text: root.text; color: root.ink; } if root.count != "": Medium { text: root.count; color: C.dim; } if root.note != "": Body { text: root.note; color: C.dim; } }
+}

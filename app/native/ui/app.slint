@@ -1,0 +1,36 @@
+import { C, Win } from "theme.slint";
+import { Do, Draw, Pics, Thumb, Opt, Step, TabItem, Act, Pic } from "pieces.slint";
+import { Shell, Rail, Strips, Toasts, Tip, Confirm, NewVideo, Palette, KeySheet } from "shell.slint";
+import { Problem } from "pieces.slint";
+import { Today, TodayPage } from "today.slint";
+import { Videos, VideosPage } from "videos.slint";
+import { Play, FullPlayer } from "player.slint";
+export { C, Win, Do, Draw, Pics, Shell, Today, Videos, Play, Opt, Step, TabItem, Act, Pic }
+
+export component App inherits Window {
+    in property <string> heading: "Phantom"; title: heading; preferred-width: 1280px; preferred-height: 820px; min-width: 640px; min-height: 480px; background: C.surface; icon: @image-url("phantom.svg");
+    default-font-family: "Phantom 400"; default-font-size: 14px;
+    property <length> ww: self.width; property <length> hh: self.height; changed ww => { Win.w = root.width; } changed hh => { Win.h = root.height; } init => { Win.w = root.width; Win.h = root.height; keys.focus(); }
+    public function refocus() { keys.focus(); }
+    public function copy(t: string) { clip.text = t; clip.select-all(); clip.copy(); clip.text = ""; }
+    clip := TextInput { x: -100px; width: 10px; height: 10px; single-line: false; }
+    keys := FocusScope { focus-on-tab-navigation: false; focus-on-click: true;
+        key-pressed(e) => { return Do.key(e.text, e.modifiers.control || e.modifiers.meta, e.modifiers.alt, e.modifiers.shift) ? accept : reject; }
+        page := VerticalLayout { x: Win.rail; width: root.width - Win.rail; height: root.height;
+            Strips { }
+            Rectangle { clip: true; vertical-stretch: 1;
+                if Shell.trouble != "": Problem { x: 28px; y: 28px; width: parent.width - 52px; height: self.preferred-height; text: Shell.trouble; button: "Try again"; clicked => { Shell.retry(); } }
+                if Shell.trouble == "" && Shell.page == "today": TodayPage { width: 100%; height: 100%; }
+                if Shell.trouble == "" && Shell.page == "videos": VideosPage { width: 100%; height: 100%; }
+            }
+        }
+        Rail { x: 0; height: 100%; }
+        Toasts { x: root.width - self.width - 24px; y: root.height - self.height - 24px; height: self.preferred-height; }
+        if Play.full: FullPlayer { width: 100%; height: 100%; }
+        if Shell.over == "confirm": Confirm { width: 100%; height: 100%; }
+        if Shell.over == "new": NewVideo { width: 100%; height: 100%; }
+        if Shell.over == "palette": Palette { width: 100%; height: 100%; }
+        if Shell.over == "keys": KeySheet { width: 100%; height: 100%; }
+        Tip { }
+    }
+}

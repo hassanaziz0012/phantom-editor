@@ -1,0 +1,171 @@
+// The rail, the strips above a page, toasts, tooltips and dialogs.
+import { C, Win, T, Body, Para, Strong, Medium, Title, Label, LabelBold, Section, Mono } from "theme.slint";
+import { Ic, Layer, Ring, Press, Btn, Bar, Do, Field, KeyCap, Scroll, Thumb, MenuBox, Opt, Head } from "pieces.slint";
+
+export struct NavItem { key: string, label: string, tip: string, count: int, hot: bool }
+export struct RunningJob { id: string, title: string, progress: float }
+export struct Toast { id: int, title: string, body: string, error: bool, undo: bool, route: string }
+export struct Hit { text: string, kind: string, icon: string, video: bool, thumb: string, key1: string, key2: string }
+export struct SheetRow { k1: string, k2: string, text: string }
+export struct SheetPart { title: string, rows: [SheetRow] }
+
+export global Shell {
+    in property <string> page: "today"; in property <[NavItem]> top; in property <[NavItem]> bottom; in property <[RunningJob]> running;
+    in property <string> machine; in property <string> machine-note; in property <bool> away; in property <bool> has-machine;
+    in property <bool> lost; in property <string> peer-name; in property <string> peer-note; in property <bool> peer-off;
+    in property <[Toast]> toasts; callback toast-undo(int); callback toast-open(int); callback toast-close(int);
+    callback nav(string); callback new-video; callback find; callback look-for-peer; callback retry;
+    in property <string> trouble;            // the engine doesn't answer at all
+    in property <bool> starting: true;
+    // what lies over the page
+    in-out property <string> over;           // "", palette, keys, new, confirm, batch
+    callback closed;
+    // confirm
+    in property <string> ask-title; in property <string> ask-body; in property <[string]> ask-list; in property <string> ask-yes: "OK"; in property <string> ask-no: "Cancel"; in property <bool> ask-danger; callback answer(bool);
+    // new video
+    in-out property <string> new-name; in property <string> new-error; in property <bool> new-from-idea; callback create;
+    // palette
+    in-out property <string> query; in property <[Hit]> hits; in-out property <int> hit-at; callback searched(string); callback pick(int);
+    in property <[SheetPart]> keys;
+}
+
+component Badge inherits Rectangle {
+    in property <int> n; in property <bool> hot;
+    width: max(20px, num.preferred-width + 10px); height: 16px; border-radius: 8px; background: hot ? C.hero : C.tertiary;
+    num := LabelBold { text: root.n; color: root.hot ? C.on-hero : C.on-tertiary; horizontal-alignment: center; width: 100%; height: 100%; }
+}
+component Nav inherits Rectangle {
+    in property <NavItem> item; in property <bool> here; in property <string> icon: item.key; callback clicked;
+    height: Win.wide ? 48px : Win.low ? 52px : 64px;
+    property <length> pill-h: Win.low ? 28px : 32px;
+    accessible-role: tab; accessible-label: item.label;
+    if !Win.wide: Rectangle { width: 100%; height: 100%;
+        Rectangle { x: (parent.width - 56px) / 2; y: Win.low ? 2px : 4px; width: 56px; height: root.pill-h; border-radius: 16px; background: root.here ? C.second : transparent;
+            Ic { s: 24px; n: root.icon; fill: root.here; ink: root.here ? C.on-second : C.dim; }
+            Layer { width: 100%; height: 100%; border-radius: 16px; ink: C.dim; hover: p.hover; press: p.down || p.focused; }
+            Ring { on: p.focused; r: 16px; } }
+        if !root.here: Label { y: Win.low ? 31px : 40px; height: 16px; width: 100%; text: root.item.label; horizontal-alignment: center; }
+        if root.here: LabelBold { y: Win.low ? 31px : 40px; height: 16px; width: 100%; text: root.item.label; horizontal-alignment: center; }
+        if root.item.count > 0: Badge { x: parent.width / 2 + 6px; y: Win.low ? -2px : 0px; n: root.item.count; hot: root.item.hot; } }
+    if Win.wide: Rectangle { width: 100%; height: 100%; border-radius: 28px; background: root.here ? C.second : transparent;
+        Ic { x: 16px; s: 24px; n: root.icon; fill: root.here; ink: root.here ? C.on-second : C.dim; }
+        Strong { x: 52px; height: 100%; text: root.item.label; color: root.here ? C.on-second : C.dim; }
+        if root.item.count > 0: Badge { x: parent.width - self.width - 16px; n: root.item.count; hot: root.item.hot; }
+        Layer { width: 100%; height: 100%; border-radius: 28px; ink: C.dim; hover: p.hover; press: p.down || p.focused; }
+        Ring { on: p.focused; r: 24px; } }
+    p := Press { width: 100%; height: 100%; name: root.item.label; tip: Win.wide ? "" : root.item.tip; clicked => { root.clicked(); } }
+}
+export component Rail inherits Rectangle {
+    width: Win.rail; background: C.container;
+    property <length> pad: Win.wide ? 16px : 8px; property <length> item-h: Win.wide ? 52px : Win.low ? 52px : 64px; property <length> fab-h: Win.low ? 56px : 64px;
+    Rectangle { x: Win.wide ? 16px : 16px; y: Win.low ? 12px : 24px; width: Win.wide ? fl.preferred-width + 82px : 64px; height: root.fab-h; border-radius: f.down ? 12px : 20px; background: C.hero; animate border-radius { duration: 350ms; easing: cubic-bezier(0.42, 1.67, 0.21, 0.90); }
+        Ic { x: 18px; s: 28px; n: "newvideo"; fill: true; ink: C.on-hero; }
+        fl := Title { x: 58px; height: 100%; visible: Win.wide; text: "New video"; color: C.on-hero; }
+        Layer { width: 100%; height: 100%; border-radius: parent.border-radius; ink: C.on-hero; hover: f.hover; press: f.down || f.focused; }
+        Ring { on: f.focused; r: 20px; }
+        f := Press { width: 100%; height: 100%; name: "New video"; tip: Win.wide ? "" : "New video"; clicked => { Shell.new-video(); } } }
+    for n[i] in Shell.top: Nav { x: root.pad; y: (Win.low ? 12px + root.fab-h + 12px : 24px + root.fab-h + 24px) + i * root.item-h; width: root.width - 2 * root.pad; item: n; here: n.key == Shell.page || (n.key == "videos" && (Shell.page == "video" || Shell.page == "upload")); clicked => { Shell.nav(n.key); } }
+    VerticalLayout { x: root.pad; width: root.width - 2 * root.pad; height: root.height - (Win.low ? 8px : 16px); alignment: end;
+        if Shell.page != "today": Nav { item: { key: "search", label: "Go to anything", tip: "Go to anything (Ctrl K)", count: 0, hot: false }; clicked => { Shell.find(); } }
+        if Win.wide && Shell.page != "today": Rectangle { height: 4px; }
+        for n in Shell.bottom: VerticalLayout { Nav { item: n; here: n.key == Shell.page; clicked => { Shell.nav(n.key); } } if Win.wide: Rectangle { height: 4px; } }
+        for j in Shell.running: Rectangle { height: Win.lower ? 0px : 38px; visible: !Win.lower; border-radius: 12px;
+            Label { x: Win.wide ? 16px : 8px; y: 8px; width: parent.width - 2 * self.x; height: 16px; text: j.title; overflow: elide; }
+            Bar { x: Win.wide ? 16px : 8px; y: 30px; width: parent.width - 2 * self.x; v: j.progress; }
+            Layer { width: 100%; height: 100%; border-radius: 12px; ink: C.dim; hover: jp.hover; press: jp.down || jp.focused; } Ring { on: jp.focused; r: 12px; }
+            jp := Press { width: 100%; height: 100%; name: j.title; tip: j.title; clicked => { Do.go("/jobs/" + j.id); } } }
+        if Shell.has-machine: Rectangle { height: Win.wide ? 52px : 32px; border-radius: 12px;
+            HorizontalLayout { alignment: Win.wide ? start : center; spacing: Win.wide ? 12px : 5px; padding-left: Win.wide ? 16px : 2px; padding-right: 2px;
+                VerticalLayout { alignment: center; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: Shell.away ? transparent : C.tertiary; border-width: Shell.away ? 2px : 0px; border-color: C.outline; } }
+                VerticalLayout { alignment: center; if !Win.wide: Label { text: Shell.machine; overflow: elide; min-width: 0px; } if Win.wide: Strong { text: Shell.machine; color: C.dim; overflow: elide; min-width: 0px; } if Win.wide: Label { text: Shell.machine-note; overflow: elide; min-width: 0px; } } }
+            Layer { width: 100%; height: 100%; border-radius: 12px; ink: C.dim; hover: mp.hover; press: mp.down || mp.focused; } Ring { on: mp.focused; r: 12px; }
+            mp := Press { width: 100%; height: 100%; name: Shell.machine; tip: Shell.machine + ", " + Shell.machine-note; clicked => { Shell.nav("settings"); } } }
+    }
+}
+export component Strips inherits VerticalLayout { // what's wrong with the connection, always in view
+    if Shell.lost: Rectangle { background: C.error-box; HorizontalLayout { padding: 8px; padding-left: 28px; padding-right: 24px; spacing: 12px; min-height: 40px;
+        VerticalLayout { alignment: center; Ic { n: "offline"; ink: C.on-error-box; } } VerticalLayout { alignment: center; Strong { text: "Lost the engine."; color: C.on-error-box; } } VerticalLayout { alignment: center; horizontal-stretch: 1; Para { text: "This is the last data it sent. Reconnecting on its own."; color: C.on-error-box; } } } }
+    if Shell.peer-off && !Shell.lost: Rectangle { background: C.high; HorizontalLayout { padding: 8px; padding-left: 28px; padding-right: 24px; spacing: 12px;
+        VerticalLayout { alignment: center; Ic { n: "offline"; ink: C.dim; } } VerticalLayout { alignment: center; horizontal-stretch: 1; Strong { text: Shell.peer-name + " is offline"; } Para { text: Shell.peer-note; color: C.dim; } } VerticalLayout { alignment: center; Btn { label: "Check now"; clicked => { Shell.look-for-peer(); } } } } }
+}
+export component Toasts inherits VerticalLayout {
+    spacing: 8px; alignment: end; width: min(400px, Win.w - 48px);
+    for t in Shell.toasts: MenuBox { HorizontalLayout { padding: 10px; padding-left: 20px; padding-right: 8px; spacing: 4px; min-height: 60px;
+        VerticalLayout { alignment: center; horizontal-stretch: 1; Strong { text: t.title; color: t.error ? C.error : C.text; wrap: word-wrap; min-width: 0px; } if t.body != "": Para { text: t.body; color: C.dim; } }
+        if t.undo: VerticalLayout { alignment: center; Btn { kind: "plain"; label: "Undo"; clicked => { Shell.toast-undo(t.id); } } }
+        if t.route != "": VerticalLayout { alignment: center; Btn { kind: "plain"; label: "Open"; clicked => { Shell.toast-open(t.id); } } }
+        VerticalLayout { alignment: center; Btn { kind: "plain"; icon: "x"; tip: "Dismiss"; clicked => { Shell.toast-close(t.id); } } } } }
+}
+export component Tip inherits Rectangle {
+    property <bool> show: false; property <string> held: Do.tip;
+    visible: show && Do.tip-on; background: C.highest; border-radius: 8px; width: t.preferred-width + 20px; height: 24px; x: max(4px, min(Win.w - self.width - 4px, Do.tip-x - self.width / 2)); y: Do.tip-y + 30px > Win.h ? Do.tip-y - 70px : Do.tip-y + 6px;
+    drop-shadow-blur: 8px; drop-shadow-color: C.shadow;
+    t := Label { x: 10px; height: 100%; text: Do.tip; color: C.text; }
+    Timer { interval: 600ms; running: Do.tip-on && !root.show; triggered => { root.show = true; } }
+    property <bool> on: Do.tip-on; changed on => { if (!root.on) { root.show = false; } }
+    changed held => { root.show = false; }
+}
+
+// ── Dialogs ────────────────────────────────────────────────────────────────
+export component Sheet inherits Rectangle { // the dim layer and the box on it
+    in property <string> title; in property <length> w: 480px; in property <bool> top; callback close; in property <length> body-h; in property <bool> plain;
+    background: C.scrim; TouchArea { clicked => { root.close(); } scroll-event(e) => { accept } }
+    FocusScope { focus-on-click: false; focus-on-tab-navigation: false; key-pressed(e) => { if (e.text == Key.Escape) { root.close(); return accept; } return reject; }
+        box := Rectangle { width: min(root.w, root.width - 32px); height: min(root.body-h + (root.plain ? 0px : 48px) + (root.title != "" ? 50px : 0px), root.height - 48px); y: root.top ? root.height * 0.12 : (parent.height - self.height) / 2; background: C.high; border-radius: 28px; clip: true; drop-shadow-blur: 24px; drop-shadow-offset-y: 8px; drop-shadow-color: C.shadow;
+            TouchArea { }
+            if root.title != "": Section { x: 24px; y: 26px; height: 28px; width: parent.width - 90px; text: root.title; overflow: elide; }
+            if root.title != "": Btn { x: parent.width - 56px; y: 20px; width: 40px; kind: "plain"; icon: "x"; tip: "Close"; clicked => { root.close(); } }
+            Rectangle { x: root.plain ? 0px : 24px; y: root.title != "" ? 74px : root.plain ? 0px : 24px; width: parent.width - 2 * self.x; height: parent.height - self.y - (root.plain ? 0px : 24px); @children } } }
+}
+export component WillList inherits VerticalLayout { // exactly what will happen
+    in property <[Opt]> items; spacing: 3px;
+    for x[i] in root.items: Rectangle { background: C.highest; border-top-left-radius: i == 0 ? 16px : 6px; border-top-right-radius: self.border-top-left-radius; border-bottom-left-radius: i == root.items.length - 1 ? 16px : 6px; border-bottom-right-radius: self.border-bottom-left-radius;
+        HorizontalLayout { padding: 10px; padding-left: 14px; padding-right: 14px; spacing: 16px; Para { text: x.key; horizontal-stretch: 1; } if x.text != "": Label { text: x.text; } } }
+}
+export component Confirm inherits Sheet {
+    title: Shell.ask-title; body-h: cl.preferred-height; close => { Shell.answer(false); }
+    cl := VerticalLayout { width: 100%; height: 100%; alignment: start;
+        if Shell.ask-body != "": Para { text: Shell.ask-body; color: C.dim; }
+        if Shell.ask-list.length > 0: Rectangle { height: 12px; }
+        VerticalLayout { spacing: 3px; for x[i] in Shell.ask-list: Rectangle { background: C.highest; border-top-left-radius: i == 0 ? 16px : 6px; border-top-right-radius: self.border-top-left-radius; border-bottom-left-radius: i == Shell.ask-list.length - 1 ? 16px : 6px; border-bottom-right-radius: self.border-bottom-left-radius; VerticalLayout { padding: 10px; padding-left: 14px; padding-right: 14px; Para { text: x; } } } }
+        Rectangle { height: 24px; }
+        HorizontalLayout { alignment: end; spacing: 8px; Btn { label: Shell.ask-no; clicked => { Shell.answer(false); } } yes := Btn { kind: Shell.ask-danger ? "danger" : "go"; label: Shell.ask-yes; clicked => { Shell.answer(true); } init => { self.grab(); } } } }
+}
+export component NewVideo inherits Sheet {
+    title: "New video"; body-h: nl.preferred-height; close => { Shell.closed(); }
+    nl := VerticalLayout { width: 100%; height: 100%; alignment: start;
+        Head { text: "Name"; } Rectangle { height: 6px; }
+        f := Field { text <=> Shell.new-name; name: "Name"; most: 120; bad: Shell.new-error != ""; focus-now: true; accepted => { Shell.create(); } }
+        Rectangle { height: 8px; }
+        Para { text: Shell.new-error != "" ? Shell.new-error : Shell.new-from-idea ? "Makes the project folder and puts the idea into the outline as notes." : "Makes the project folder with an empty outline. You can change the title later."; color: Shell.new-error != "" ? C.error : C.dim; }
+        Rectangle { height: 24px; }
+        HorizontalLayout { alignment: end; spacing: 8px; Btn { label: "Cancel"; clicked => { Shell.closed(); } } Btn { kind: "go"; label: "Create video"; clicked => { Shell.create(); } } } }
+}
+export component Palette inherits Sheet {
+    w: 620px; top: true; plain: true; property <length> list-h: min(min(420px, Win.h * 0.56), Shell.hits.length == 0 ? 72px : Shell.hits.length * 40px + 16px); body-h: 57px + list-h; close => { Shell.closed(); }
+    function show() { if (Shell.hit-at * 40px + 8px + li.at < 0px) { li.at = -Shell.hit-at * 40px; } else if ((Shell.hit-at + 1) * 40px + 8px + li.at > li.height) { li.at = li.height - (Shell.hit-at + 1) * 40px - 16px; } }
+    Ic { x: 20px; y: 18px; n: "search"; ink: C.dim; }
+    Field { x: 52px; y: 8px; width: parent.width - 72px; bare: true; size: 16px; hint: "Go to a video, screen or action"; text <=> Shell.query; focus-now: true; name: "Search";
+        edited(t) => { Shell.hit-at = 0; Shell.searched(t); li.at = 0px; }
+        accepted => { Shell.pick(Shell.hit-at); }
+        key(e) => { if (Shell.hits.length > 0 && e.text == Key.DownArrow) { Shell.hit-at = mod(Shell.hit-at + 1, Shell.hits.length); root.show(); return accept; } if (Shell.hits.length > 0 && e.text == Key.UpArrow) { Shell.hit-at = mod(Shell.hit-at + Shell.hits.length - 1, Shell.hits.length); root.show(); return accept; }
+            if (e.text == "k" && e.modifiers.control) { Shell.closed(); return accept; } return reject; } }
+    Rectangle { y: 56px; height: 1px; background: C.line; }
+    li := Scroll { y: 57px; height: root.list-h; content: Shell.hits.length * 40px + 16px;
+        for h[i] in Shell.hits: Rectangle { x: 8px; y: 8px + i * 40px; width: parent.width - 16px; height: 40px; border-radius: 12px; property <bool> on: i == Shell.hit-at; property <color> ink: on ? C.on-second : C.text; background: on ? C.second : transparent;
+            if h.video: Thumb { x: 12px; width: 48px; height: 27px; r: 6px; url: h.thumb; }
+            if !h.video: Ic { x: 26px; n: h.icon; ink: on ? C.on-second : C.dim; }
+            Body { x: 72px; height: 100%; width: parent.width - 84px - hr.preferred-width - 12px; text: h.text; color: ink; overflow: elide; }
+            hr := HorizontalLayout { x: parent.width - self.preferred-width - 12px; width: self.preferred-width; height: 100%; spacing: 4px; Label { text: h.kind; color: on ? C.on-second : C.dim; } if h.key1 != "": Rectangle { width: 2px; } if h.key1 != "": VerticalLayout { alignment: center; KeyCap { k: h.key1; } } if h.key2 != "": VerticalLayout { alignment: center; KeyCap { k: h.key2; } } }
+            TouchArea { mouse-cursor: pointer; clicked => { Shell.pick(i); } moved => { Shell.hit-at = i; } } }
+        if Shell.hits.length == 0: Body { x: 24px; y: 24px; height: 20px; text: "Nothing matches \"" + Shell.query + "\"."; color: C.dim; } }
+}
+export component KeySheet inherits Sheet {
+    title: "Keyboard shortcuts"; w: 760px; body-h: 460px; close => { Shell.closed(); }
+    FocusScope { width: 0px; height: 0px; init => { self.focus(); } }
+    Scroll { content: kl.preferred-height;
+        kl := HorizontalLayout { width: parent.width; spacing: 32px;
+            for c in [[0, 2], [1, -1], [3, 4]]: VerticalLayout { horizontal-stretch: 1; spacing: 20px; alignment: start;
+                for n in c: VerticalLayout { if n >= 0 && n < Shell.keys.length: Head { text: Shell.keys[n].title; } if n >= 0: Rectangle { height: 6px; }
+                    if n >= 0 && n < Shell.keys.length: VerticalLayout { for r in Shell.keys[n].rows: HorizontalLayout { height: 26px; spacing: 10px; HorizontalLayout { width: 66px; spacing: 3px; alignment: start; VerticalLayout { alignment: center; KeyCap { k: r.k1; } } if r.k2 != "": VerticalLayout { alignment: center; KeyCap { k: r.k2; } } } Body { text: r.text; color: C.dim; } } } } } } }
+}
