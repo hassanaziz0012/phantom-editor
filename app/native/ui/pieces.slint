@@ -22,6 +22,9 @@ export global Do {
     in-out property <int> scroll-tick; in-out property <int> find-tick;
 }
 
+// Small sums that need more than this language has
+export global Draw { pure callback wave(float) -> string; pure callback day-of(string) -> string; pure callback time-of(string) -> string; pure callback day-name(string) -> string; pure callback days(string, string) -> [Opt]; pure callback time(string) -> string; pure callback long(string) -> bool; }
+
 export component Ic inherits Image {
     in property <string> n; in property <bool> fill; in property <length> s: 20px; in property <color> ink: C.text;
     width: s; height: s; source: Icons.of(n, fill); colorize: ink; image-fit: contain;
@@ -144,7 +147,8 @@ export component TextMenu inherits ContextMenuArea { // cut, copy and paste with
         MenuItem { title: "Select all"; activated => { root.all(); } }
     }
 }
-export component Field inherits Rectangle { // one line
+export component Field inherits Rectangle { // one line; `value` puts new text in it, also when it's one of a list
+    in property <string> value; changed value => { if (input.text != root.value) { input.text = root.value; } }
     in-out property <string> text <=> input.text; in property <string> hint; in property <bool> bad; in property <bool> search; in property <bool> mono; in property <bool> centre; in property <bool> bare; in property <bool> enabled: true;
     in property <color> back: search || !bare ? C.high : transparent; in property <string> name; in property <int> most: 0; in property <bool> focus-now;
     in property <length> size: 14px;
@@ -155,7 +159,7 @@ export component Field inherits Rectangle { // one line
     height: search ? 48px : 40px; min-width: 40px; background: back; border-radius: search ? 24px : 12px; vertical-stretch: 0; opacity: enabled ? 1 : 0.5;
     border-width: bare || (search && !input.has-focus) ? 0px : input.has-focus ? 2px : 1px; border-color: bad ? C.error : input.has-focus ? C.text : area.has-hover ? C.dim : C.outline;
     accessible-role: text-input; accessible-label: name == "" ? hint : name; accessible-value: text;
-    init => { if (root.focus-now) { input.focus(); } }
+    init => { if (root.value != "") { input.text = root.value; } if (root.focus-now) { input.focus(); } }
     area := TouchArea { mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
     TextMenu { width: 100%; height: 100%; enabled: root.enabled; picked: input.has-selection; cut => { input.cut(); } copy => { input.copy(); } paste => { input.paste(); } all => { input.select-all(); }
         Rectangle { x: root.bare ? 0px : root.search ? 20px : root.centre ? 6px : 12px; width: parent.width - 2 * self.x; height: 100%; clip: true;
@@ -226,6 +230,16 @@ export component Drop inherits Rectangle { // a list to pick from
                 li := Scroll { content: root.options.length * 40px + 8px;
                     for o[i] in root.options: MenuRow { x: 4px; y: 4px + i * 40px; width: parent.width - 8px; text: o.text; on: o.key == root.value || i == fs.at; clicked => { root.picked(o.key); pop.close(); } } } } }
     }
+}
+export component Time inherits Field { width: 76px; centre: true; bad: self.text != self.value && Draw.time(self.text) == ""; callback changed-to(string); in property <string> now: self.value;
+    edited(t) => { if (Draw.time(t) != "" && Draw.long(t)) { root.changed-to(Draw.time(t)); } }
+    left => { if (self.text != self.value) { if (Draw.time(self.text) != "") { root.changed-to(Draw.time(self.text)); } else { self.text = self.value; } } } }
+// A day from a list and a 24 h time. `value` is local "YYYY-MM-DDTHH:MM" or empty.
+export component When inherits HorizontalLayout {
+    in property <string> value; in property <string> empty; in property <string> name; callback changed-to(string);
+    property <string> day: Draw.day-of(value); spacing: 8px; alignment: start;
+    Drop { width: min(260px, Win.narrow ? 170px : 260px); name: root.name + ", day"; hint: root.empty == "" ? "Pick a day" : root.empty; value: root.day; shown: Draw.day-name(root.value); options: Draw.days(root.value, root.empty); picked(k) => { root.changed-to(k == "" ? "" : k + "T" + (root.day == "" ? "22:30" : Draw.time-of(root.value))); } }
+    if root.day != "": Time { value: Draw.time-of(root.value); name: root.name + ", time"; changed-to(t) => { root.changed-to(root.day + "T" + t); } }
 }
 export component Switch inherits HorizontalLayout {
     in property <bool> on; in property <string> label; in property <string> note; in property <bool> enabled: true; callback flip(bool);
@@ -309,7 +323,6 @@ export component Wave inherits Rectangle { // drawn by Rust to the width it has
     if root.v > 0: Path { width: 100%; height: 100%; viewbox-width: root.width / 1px; viewbox-height: 16; fit: fill; stroke: C.primary; stroke-width: 4px; stroke-line-cap: round; stroke-line-join: round; commands: root.line(root.end / 1px); }
     if root.end + 10px < root.width: Rectangle { x: root.v > 0 ? root.end + 6px : 0px; width: root.width - self.x; y: 6px; height: 4px; border-radius: 2px; background: C.second; }
 }
-export global Draw { pure callback wave(float) -> string; }
 export component Track inherits HorizontalLayout { // the 8 stages, 13 wide each
     in property <[Step]> steps; spacing: 3px; alignment: start;
     for s in root.steps: VerticalLayout { alignment: center; Rectangle { width: 13px; height: 4px; border-radius: 2px; background: s.now ? C.primary : s.done ? C.outline : C.line; } }

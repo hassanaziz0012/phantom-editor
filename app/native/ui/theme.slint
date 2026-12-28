@@ -25,6 +25,7 @@ export global Win {
     out property <bool> low: h <= 800px; out property <bool> lower: h <= 700px;
     out property <length> rail: wide ? 240px : 96px;
     out property <length> main-w: w - rail;
+    out property <length> page-w: min(w >= 1900px ? 1560px : 1360px, main-w);
     out property <length> pane: narrow ? 300px : 412px;       // the pane beside a form or player
     in property <string> mono: "monospace";
 }

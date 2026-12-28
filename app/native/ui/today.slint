@@ -117,10 +117,10 @@ component Brief inherits VerticalLayout {
 }
 export component TodayPage inherits Rectangle {
     property <length> page-w: min(1800px, root.width); property <length> left: (root.width - page-w) / 2; property <length> pane: Win.narrow ? 280px : 348px; property <length> w: page-w - 52px - 24px - pane;
-    if Today.ready && !Win.thin: Scroll { width: root.width; keys: true; content: a.preferred-height; a := Agenda { x: root.left + 28px; w: root.w; height: self.preferred-height; } }
-    if Today.ready && !Win.thin: Scroll { x: root.left + root.page-w - 24px - root.pane; width: root.pane; bar: false; content: b.preferred-height; b := Brief { w: root.pane; height: self.preferred-height; } }
+    if Today.ready && !Win.thin: Scroll { width: root.width; keys: true; content: a.preferred-height; a := Agenda { y: 0px; x: root.left + 28px; w: root.w; height: self.preferred-height; } }
+    if Today.ready && !Win.thin: Scroll { x: root.left + root.page-w - 24px - root.pane; width: root.pane; bar: false; content: b.preferred-height; b := Brief { y: 0px; w: root.pane; height: self.preferred-height; } }
     if Today.ready && Win.thin: Scroll { width: root.width; keys: true; content: all.preferred-height; property <length> full: root.width - 52px; property <length> half: (full - 12px) / 2;
-        all := VerticalLayout { x: 28px; width: parent.width - 52px; height: self.preferred-height; padding-bottom: 32px; alignment: start;
+        all := VerticalLayout { y: 0px; x: 28px; width: parent.width - 52px; height: self.preferred-height; padding-bottom: 32px; alignment: start;
             Agenda { w: root.width - 52px; }
             if Today.has-numbers: Tiles { flat: true; }
             Rectangle { height: 12px; }

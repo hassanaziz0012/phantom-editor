@@ -49,9 +49,9 @@ component Top inherits HorizontalLayout {
     Rectangle { }
 }
 export component VideosPage inherits Rectangle {
-    property <length> page-w: Videos.view == "board" ? root.width : min(1360px, root.width); property <length> w: page-w - 52px;
+    property <length> page-w: Videos.view == "board" ? root.width : Win.page-w; property <length> w: page-w - 52px;
     if Videos.view != "board" || Videos.none || Videos.no-match: s := Scroll { width: root.width; keys: true; content: l.preferred-height;
-        l := VerticalLayout { x: (root.width - root.page-w) / 2 + 28px; width: root.w; height: self.preferred-height; padding-top: 28px; padding-bottom: 20px; alignment: start;
+        l := VerticalLayout { y: 0px; x: (root.width - root.page-w) / 2 + 28px; width: root.w; height: self.preferred-height; padding-top: 28px; padding-bottom: 20px; alignment: start;
             Top { }
             if Videos.trouble != "": Problem { text: Videos.trouble; button: "Try again"; clicked => { Videos.retry(); } }
             if Videos.view != "board" && Videos.query == "" && Videos.recordings.length > 0 && Videos.ready: RecordingsPart { }

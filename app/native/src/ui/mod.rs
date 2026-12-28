@@ -1,5 +1,5 @@
 //! The window and the tray icon. They show what the engine knows and hold nothing of their own but what's being typed.
-pub mod format; pub mod store; pub mod pics; pub mod player; pub mod shell; pub mod today; pub mod videos;
+pub mod format; pub mod store; pub mod pics; pub mod player; pub mod shell; pub mod today; pub mod videos; pub mod video; mod portal;
 use crate::json::J;
 use crate::net::{self, Fail};
 use serde_json::{Value, json};
@@ -99,16 +99,28 @@ fn choices() -> std::path::PathBuf { std::env::var_os("XDG_STATE_HOME").map_or_e
 pub fn settings(k: &str) -> String { std::fs::read(choices()).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).map_or(String::new(), |v| v.s(k).into()) }
 pub fn set_setting(k: &str, v: &str) { let f = choices(); let mut all = std::fs::read(&f).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).filter(Value::is_object).unwrap_or_else(|| json!({})); all[k] = v.into(); if let Some(d) = f.parent() { let _ = std::fs::create_dir_all(d); } let _ = std::fs::write(f, all.to_string()); }
 
+/// A picture from the clipboard, or picture files copied in a file manager.
+fn paste() {
+    aside(|| {
+        let mut c = arboard::Clipboard::new().ok()?;
+        if let Ok(i) = c.get_image() { let mut png = vec![]; let (w, h) = (i.width as u32, i.height as u32); image::ImageEncoder::write_image(image::codecs::png::PngEncoder::new(&mut png), &i.bytes, w, h, image::ExtendedColorType::Rgba8).ok()?; return Some((vec![("pasted.png".to_string(), png)], vec![])) }
+        Some((vec![], c.get_text().ok()?.lines().filter_map(|l| Some(std::path::PathBuf::from(net::dec(l.trim().strip_prefix("file://")?)))).collect::<Vec<_>>()))
+    }, |r| if let Some((pics, files)) = r { if pics.is_empty() { video::add_files(files) } else { video::add_pictures(pics) } })
+}
+
 // ── Opening and closing ────────────────────────────────────────────────────
 pub fn open() {
     if let Some(a) = app() { let _ = a.show(); a.window().set_minimized(false); return refresh() }
-    let a = App::new().expect("window"); pics::hook(&a); shell::hook(&a); player::hook(&a); today::hook(&a); videos::hook(&a);
+    let a = App::new().expect("window"); pics::hook(&a); shell::hook(&a); player::hook(&a); today::hook(&a); videos::hook(&a); video::hook(&a);
+    #[allow(deprecated)] { use slint::winit_030::{WinitWindowAccessor, EventResult, winit::event::WindowEvent}; a.window().on_winit_window_event(|_, e| { match e { WindowEvent::HoveredFile(_) => over(true), WindowEvent::HoveredFileCancelled => over(false), WindowEvent::DroppedFile(f) => { over(false); video::add_files(vec![f.clone()]) } _ => {} } EventResult::Propagate }); }
     // Closing the window drops everything it holds; the tray stays
     a.window().on_close_requested(|| { later(0, close); slint::CloseRequestResponse::HideWindow });
     APP.with_borrow_mut(|x| *x = Some(a.clone_strong())); if let Some((w, h)) = std::env::args().skip_while(|x| x != "--size").nth(1).and_then(|s| { let (w, h) = s.split_once('x')?; Some((w.parse().ok()?, h.parse().ok()?)) }) { a.window().set_size(slint::PhysicalSize::new(w, h)) }
-    if shell::route().is_empty() { shell::go("/today") } shell::fill(&a); a.show().expect("show"); shell::give_back();
+    if shell::route().is_empty() { shell::go("/today") } shell::enter_now(); shell::fill(&a); a.show().expect("show"); shell::give_back();
 }
+fn over(on: bool) { if let Some(a) = app() { a.global::<Video>().set_over(on && video::takes_pictures()) } }
 pub fn close() {
+    if matches!(shell::part(0).as_str(), "video") { video::leave() }
     player::close(); let old = APP.with_borrow_mut(|a| a.take()); if let Some(a) = &old { let _ = a.hide(); } drop(old);
     ROWS.with_borrow_mut(|r| r.clear()); store::forget(); pics::forget(); shell::give_back();
 }

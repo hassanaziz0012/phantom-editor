@@ -4,8 +4,9 @@ import { Shell, Rail, Strips, Toasts, Tip, Confirm, NewVideo, Palette, KeySheet 
 import { Problem } from "pieces.slint";
 import { Today, TodayPage } from "today.slint";
 import { Videos, VideosPage } from "videos.slint";
+import { Video, Upload, VideoPage, UploadPage } from "video.slint";
 import { Play, FullPlayer } from "player.slint";
-export { C, Win, Do, Draw, Pics, Shell, Today, Videos, Play, Opt, Step, TabItem, Act, Pic }
+export { C, Win, Do, Draw, Pics, Shell, Today, Videos, Video, Upload, Play, Opt, Step, TabItem, Act, Pic }
 
 export component App inherits Window {
     in property <string> heading: "Phantom"; title: heading; preferred-width: 1280px; preferred-height: 820px; min-width: 640px; min-height: 480px; background: C.surface; icon: @image-url("phantom.svg");
@@ -22,6 +23,8 @@ export component App inherits Window {
                 if Shell.trouble != "": Problem { x: 28px; y: 28px; width: parent.width - 52px; height: self.preferred-height; text: Shell.trouble; button: "Try again"; clicked => { Shell.retry(); } }
                 if Shell.trouble == "" && Shell.page == "today": TodayPage { width: 100%; height: 100%; }
                 if Shell.trouble == "" && Shell.page == "videos": VideosPage { width: 100%; height: 100%; }
+                if Shell.trouble == "" && Shell.page == "video": VideoPage { width: 100%; height: 100%; }
+                if Shell.trouble == "" && Shell.page == "upload": UploadPage { width: 100%; height: 100%; }
             }
         }
         Rail { x: 0; height: 100%; }
