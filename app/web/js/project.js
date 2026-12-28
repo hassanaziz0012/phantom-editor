@@ -45,7 +45,7 @@ function Watch({ p }) {
     : [];
   const marks = which === 'final' ? flags.map((f) => ({ at: f.start, end: f.end, kind: f.k, text: f.text })) : mistakeMarks(p);
   const src = p.media?.[which];
-  if (!p.media?.final && !p.media?.raw) return html`<${Empty} title="Nothing to watch yet">Record this video, then file the recording from the Videos screen.<//>`;
+  if (!p.media?.final && !p.media?.raw) return html`<${Empty} icon="videos" title="Nothing to watch yet">Record this video, then file the recording from the Videos screen.<//>`;
   return html`<div class="watch"><div>
       ${p.media.final && p.media.raw && html`<${Tabs} class="seg" label="Which video" value=${which} onChange=${setWhich} items=${[['final', 'Finished video'], ['raw', 'Recording']]} />`}
       <${Player} key=${which} src=${src} marks=${marks} length=${which === 'final' ? p.duration : p.raw_duration} control=${ctl} />
@@ -96,7 +96,7 @@ function Cuts({ p }) {
   };
   const process = async () => { if (good.length || !p.has_mistakes || await confirm({ title: 'Process without cuts?', body: 'You marked mistakes in this recording. They would stay in the video.', yes: 'Process anyway' })) await save(true); };
   const total = good.reduce((a, c) => a + c.end - c.start, 0);
-  if (!p.media?.raw) return html`<${Empty} title="No recording here">${p.raw_files?.length ? 'The recording is on the PC. You can cut it when the PC is connected.' : 'Cuts are made on the recording. File one from the Videos screen first.'}<//>`;
+  if (!p.media?.raw) return html`<${Empty} icon="videos" title="No recording here">${p.raw_files?.length ? 'The recording is on the PC. You can cut it when the PC is connected.' : 'Cuts are made on the recording. File one from the Videos screen first.'}<//>`;
   const edit = (i, k, v) => setRows(rows.map((r, n) => (n === i ? { ...r, [k]: v } : r)));
   return html`<div class="watch"><div>
       <${Player} src=${p.media.raw} marks=${mistakeMarks(p)} length=${p.raw_duration} cuts=${good} pending=${from} control=${ctl} skipCuts=${skip} />
@@ -143,7 +143,7 @@ function Package({ p }) {
       <form class="own" onSubmit=${(e) => { e.preventDefault(); if (own.trim() && own.trim().length <= LIMIT) pick(own).catch(oops); }}>
         <label class="field"><span>Your own</span><input value=${own} placeholder=${now || 'Type a title'} onInput=${(e) => setOwn(e.target.value)} aria-invalid=${own.trim().length > LIMIT} /></label>
         <small class=${cls('count', own.trim().length > LIMIT && 'err')}>${own.trim().length}/${LIMIT}</small><${Btn} type="submit" disabled=${!own.trim() || own.trim().length > LIMIT}>Use it<//></form>
-      ${titles.length ? html`<ul class="titles" role="radiogroup" aria-label="Title ideas">${titles.map((t) => html`<li key=${t.title}><button type="button" role="radio" aria-checked=${t.title === now} onClick=${() => pick(t.title).catch(oops)}><i>${t.title === now ? html`<${Icon} n="check" />` : t.rank}</i><span>${t.title}</span><small>${t.title.length > LIMIT ? html`<em class="err">too long</em>` : ''}</small><b title="Score">${t.total ?? ''}</b></button></li>`)}</ul>`
+      ${titles.length ? html`<ul class="titles rows" role="radiogroup" aria-label="Title ideas">${titles.map((t) => html`<li key=${t.title}><button type="button" role="radio" aria-checked=${t.title === now} onClick=${() => pick(t.title).catch(oops)}><i>${t.title === now ? html`<${Icon} n="check" />` : t.rank}</i><span>${t.title}</span><small>${t.title.length > LIMIT ? html`<em class="err">too long</em>` : ''}</small><b title="Score">${t.total ?? ''}</b></button></li>`)}</ul>`
         : html`<p class="dim">Title ideas show up here once the video is processed.</p>`}
       ${p.title_reviewed === false && now && html`<${Btn} kind="go" onClick=${() => pick(now)}>Keep "${now.length > 40 ? now.slice(0, 40) + '…' : now}"<//>`}
     </section>
@@ -234,7 +234,7 @@ function Posts({ p }) {
   if (!list.some((a) => a.state !== 'sent')) return null;
   const call = async (a, body) => { await api('POST', `/api/announcements/${encodeURIComponent(p.id)}/${a.channel}`, body); load(projectPath(p.id)); load('/api/state'); };
   const send = async (a) => { const again = a.state === 'failed'; if (await confirm({ title: `Send to ${a.label}${again ? ' again' : ''}?`, body: again ? `Look at ${a.label} first. It may already be out, and this would send it twice.` : 'This goes out right away.', list: a.text ? [a.text] : null, yes: again ? 'I looked, send it' : 'Send now' })) await call(a, { action: 'send', ...(again ? { checked: true } : {}) }); };
-  return html`<ul class="posts" aria-label="Posts for this video">${list.map((a) => html`<li key=${a.channel}><b>${a.label}</b><span class=${a.state === 'failed' ? 'err' : 'dim'}>${POST[a.state] || a.state}${a.state === 'sent' && a.at ? ` ${ago(a.at)}` : ''}${a.error ? `: ${a.error}` : ''}</span>
+  return html`<ul class="posts rows small" aria-label="Posts for this video">${list.map((a) => html`<li key=${a.channel}><b>${a.label}</b><span class=${a.state === 'failed' ? 'err' : 'dim'}>${POST[a.state] || a.state}${a.state === 'sent' && a.at ? ` ${ago(a.at)}` : ''}${a.error ? `: ${a.error}` : ''}</span>
     ${a.can_send && html`<${Btn} onClick=${() => send(a)}>${a.state === 'failed' ? 'Send again' : 'Send'}<//>`}${['waiting', 'pending', 'failed'].includes(a.state) && html`<${Btn} kind="plain" onClick=${() => call(a, { action: 'dismiss' })}>Don't send<//>`}</li>`)}</ul>`;
 }
 
@@ -254,10 +254,10 @@ export default function Project({ route: [, id, tab], state }) {
   const act = p.action;
   const here = act?.type === 'open' && full.data && act.route?.replace(/^#?\/?/, '/') === videoRoute(id, at); // already looking at it
   return html`<div class="page project"><header class="phead"><${Link} class="back" to="/videos"><${Icon} n="left" />Videos<//>
-      <h1>${p.title || p.name}</h1><p class="dim">${p.title && p.title !== p.name ? p.name : p.stage_name}${p.scheduled_date ? `, public ${when(pubDate(p.scheduled_date))}` : ''}${p.yt_url && html` <${Out} to=${p.yt_url}>YouTube<//>`}</p></header>
-    <${Track} steps=${p.steps} wide />
+      <h1>${p.title || p.name}</h1><p class="dim">${p.title && p.title !== p.name ? html`<span>${p.name}</span>` : html`<span class="chip">${p.stage_name}</span>`}${p.scheduled_date && html`<span>public ${when(pubDate(p.scheduled_date))}</span>`}${p.yt_url && html` <${Out} to=${p.yt_url}>YouTube<//>`}</p></header>
     <div class="next">${job ? html`<div class="grow"><b>${job.title}</b><${Bar} v=${job.progress} /><small class="dim">${job.status === 'waiting_pc' ? 'Waiting for the PC' : job.status === 'queued' ? 'In line' : job.progress_text || 'Working on it'}</small></div><${Link} class="btn" to=${'/jobs/' + job.id}>See progress<//>`
       : html`<div class="grow"><small>Next step</small><b>${p.next || 'Nothing left to do'}</b></div>${act && !here && html`<${Btn} kind=${at === 'cuts' || (at === 'package' && p.title_reviewed === false) ? '' : 'go'} onClick=${() => run(act, p).catch(oops)}>${act.label}<//>`}`}</div>
+    <${Track} steps=${p.steps} wide />
     ${full.data && html`<${Posts} p=${full.data} />`}
     <${Tabs} class="line" label="Parts of this video" value=${at} onChange=${(k) => go(videoRoute(id, k))} items=${TABS} />
     ${full.data && html`<${View} key=${at} p=${full.data} />`}</div>`;

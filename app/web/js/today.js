@@ -63,7 +63,7 @@ export default function Today({ state: st, find }) {
       <header class="top"><h1>Today</h1><p>${longDate(new Date())}</p><button type="button" class="find" onClick=${find}><${Icon} n="search" /><span>Go to anything</span><small>Ctrl K</small></button></header>
       ${first ? html`<${Hero} key=${first.id} a=${first} thumbs=${thumbs} />`
         : html`<${Empty} title="All clear" icon="check" action=${html`<div class="row"><${Link} class="btn" to="/ideas">Look through ideas<//><${Link} class="btn plain" to="/videos">All videos<//></div>`}>Nothing needs you right now.${live.length ? ` ${plural(live.length, 'job')} still going.` : ''}${c?.next_upload?.suggested_slot ? ` Next good upload slot: ${when(c.next_upload.suggested_slot)}.` : ''}<//>`}
-      ${list.length > 0 && html`<h2 id="needs">Needs you</h2><ul class="needs" aria-labelledby="needs">${list.map((a) => html`<${Item} key=${a.id} a=${a} thumbs=${thumbs} />`)}</ul>`}
+      ${list.length > 0 && html`<h2 id="needs">Needs you</h2><ul class="rows" aria-labelledby="needs">${list.map((a) => html`<${Item} key=${a.id} a=${a} thumbs=${thumbs} />`)}</ul>`}
     </section>
     <aside class="brief">
       ${t?.views != null && html`<section class="tiles" aria-label="Channel, last 28 days">
