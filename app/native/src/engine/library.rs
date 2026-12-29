@@ -33,6 +33,11 @@ pub fn metadata(folder: &Path) -> Res<Value> {
     let p = folder.join("metadata.json"); if !p.is_file() { return Ok(json!({})) }
     match fs::read(&p).map_err(|e| e.to_string()).and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|e| e.to_string())) { Err(e) => clash(format!("metadata.json can't be read: {e}")), Ok(v) if v.is_object() => Ok(v), Ok(_) => clash("metadata.json isn't in the right format.") }
 }
+/// Every title the video had stays in `previousTitles`, the latest last. The same as keep_title in metadata/approve_title.py.
+fn keep_title(d: &mut Value, new: &str) {
+    let old = text(&d["title"]).trim().to_string(); if old.is_empty() || old == new { return }
+    let mut all: Vec<Value> = d.a("previousTitles").iter().filter(|t| **t != old && **t != new).cloned().collect(); all.push(old.into()); d["previousTitles"] = all.into()
+}
 fn mistakes(text: &str) -> Vec<Value> { lines(text).into_iter().filter_map(|l| { let m = re!(r"^\s*(.*?)\s*[:\-]?\s*(\d{1,2}(?::\d{2}){1,2}(?:\.\d+)?)\s*$").captures(l)?; let label = m[1].trim_end_matches([':', '-', ' ']); Some(json!({"label": if label.is_empty() { "Mistake" } else { label }, "time": parse_time(&m[2])?})) }).collect() }
 /// The ranges of cuts.txt, sorted and merged. None if a line can't be read.
 fn load_cuts(text: &str) -> Option<Vec<(f64, f64)>> {
@@ -158,11 +163,11 @@ impl Library {
     }
     pub fn edit_metadata(&self, id: &str, changes: &Value) -> Res<()> {
         let dir = folder(id)?; let Some(c) = changes.as_object().filter(|c| !c.is_empty()) else { return no("Nothing to change.") };
-        for (k, v) in c { let ok = match k.as_str() { "title" | "description" | "tweetTemplate" | "publishDate" => v.is_string(), "resources" | "timestamps" => v.is_array(), _ => return no(format!("{k} can't be changed here.")) }; if !ok && !v.is_null() { return no(format!("{k} has the wrong kind of value.")) } }
+        for (k, v) in c { let ok = match k.as_str() { "title" | "description" | "tweetTemplate" | "publishDate" => v.is_string(), "resources" | "timestamps" => v.is_array(), "titleReviewed" => v.is_boolean() && c.contains_key("title"), _ => return no(format!("{k} can't be changed here.")) }; if !ok && !v.is_null() { return no(format!("{k} has the wrong kind of value.")) } }
         let title = c.get("title").map(|t| t.as_str().unwrap_or("").trim().to_string()); if let Some(t) = &title { if t.is_empty() { return no("The title can't be empty.") } let n = t.chars().count(); if n > MAX_TITLE { return no(format!("That title has {n} characters. YouTube allows {MAX_TITLE}.")) } }
         if !changes.s("publishDate").is_empty() && project::publish_date(changes.s("publishDate")).is_none() { return no("That date can't be read.") }
         for k in ["resources", "timestamps"] { if !changes.a(k).iter().all(|i| i.is_object() || (k == "timestamps" && i.is_string())) { return no(format!("{k} has the wrong kind of value.")) } }
-        { let _one = lock(&self.edit); let mut d = metadata(&dir)?; let m = d.as_object_mut().unwrap(); for (k, v) in c { if v.is_null() || (k == "publishDate" && v == "") { m.shift_remove(k); } else { m.insert(k.clone(), v.clone()); } } if let Some(t) = title { d["title"] = t.into(); d["titleReviewed"] = true.into() } write_metadata(&dir.join("metadata.json"), &d)? }
+        { let _one = lock(&self.edit); let mut d = metadata(&dir)?; if let Some(t) = &title { keep_title(&mut d, t) } let m = d.as_object_mut().unwrap(); for (k, v) in c { if v.is_null() || (k == "publishDate" && v == "") { m.shift_remove(k); } else { m.insert(k.clone(), v.clone()); } } if let Some(t) = title { d["title"] = t.into(); d["titleReviewed"] = (c.get("titleReviewed") != Some(&Value::Bool(false))).into() } write_metadata(&dir.join("metadata.json"), &d)? }
         self.written(id); Ok(())
     }
     pub fn set_publish_date(&self, id: &str, at: Option<&str>) -> Res<()> { let dir = folder(id)?; { let _one = lock(&self.edit); let mut d = metadata(&dir)?; let m: &mut Map<_, _> = d.as_object_mut().unwrap(); match at { Some(a) => { m.insert("publishDate".into(), a.into()); } None => { m.shift_remove("publishDate"); m.shift_remove("publish_date"); } } write_metadata(&dir.join("metadata.json"), &d)? } self.written(id); Ok(()) }

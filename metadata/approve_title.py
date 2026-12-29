@@ -93,11 +93,22 @@ def resolve_choice(metadata: Any, choice: str) -> str:
     return str(match["title"]).strip()
 
 
+def keep_title(metadata: Any, new: str) -> None:
+    """Keep the title that ``new`` replaces in `previousTitles`, the latest last.
+
+    The app shows them again. The same as keep_title in app/native/src/engine/library.rs.
+    """
+    old = str(metadata.get("title") or "").strip()
+    if old and old != new:
+        metadata["previousTitles"] = [t for t in metadata.get("previousTitles") or [] if t not in (old, new)] + [old]
+
+
 def approve_title(project: str, choice: str) -> str:
     """Sets metadata.json's title from a rank number or custom text and marks it reviewed."""
     _, meta_path, metadata = load_project_metadata(project)
     new_title = resolve_choice(metadata, choice)
 
+    keep_title(metadata, new_title)
     metadata["title"] = new_title
     metadata["titleReviewed"] = True
     write_metadata_json(meta_path, metadata)

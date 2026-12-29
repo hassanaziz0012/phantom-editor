@@ -27,7 +27,7 @@ from shared.jsonio import write_text_atomic
 import config
 from metadata.read_metadata import DEFAULT_CATEGORY_ID, DEFAULT_TWEET_TEMPLATE, read_metadata, VideoMetadata
 from metadata.check_resource_links import blank_resources
-from metadata.approve_title import format_candidates, resolve_choice
+from metadata.approve_title import format_candidates, keep_title, resolve_choice
 from projects.current_pipeline import is_thumbnail_file
 from shared.lazy import lazy
 
@@ -381,10 +381,12 @@ def confirm_title(metadata: VideoMetadata, choice: Optional[str], keep: bool) ->
                 print(f"   {e}")
     if choice is not None:
         try:
-            metadata["title"] = resolve_choice(metadata, choice)
+            new_title = resolve_choice(metadata, choice)
         except ValueError as e:
             print(f"\n❌ Error: {e}\n", file=sys.stderr)
             sys.exit(1)
+        keep_title(metadata, new_title)
+        metadata["title"] = new_title
     metadata["titleReviewed"] = True
     metadata.save()
     print(f"✅ Title: {metadata.get('title')}")
