@@ -27,7 +27,7 @@ impl Drop for Raw { fn drop(&mut self) { unsafe { pl_close(self.p); drop(Box::fr
 
 /// What to play and what's drawn on its line.
 #[derive(Clone, Default, PartialEq)] pub struct Film { pub url: String, pub length: f64, pub marks: Vec<Mark>, pub cuts: Vec<Cut>, pub pending: Option<f64>, pub skip_cuts: bool, pub parts: Vec<(f64, f64)>, pub cover: bool, pub play: bool } // parts: only these seconds, one after the other
-#[derive(Default)] struct State { raw: Option<Raw>, film: Film, size: (i32, i32), playing: bool, muted: bool, rate: f64, part: usize, tick: Option<Timer>, start: f64, light: bool, failed: Option<Box<dyn Fn()>> }
+#[derive(Default)] struct State { raw: Option<Raw>, film: Film, size: (i32, i32), room: (f32, f32), playing: bool, muted: bool, rate: f64, part: usize, tick: Option<Timer>, start: f64, light: bool, failed: Option<Box<dyn Fn()>> }
 thread_local! { static S: RefCell<State> = RefCell::default(); }
 
 /// Show this film. The same one again only updates the marks; None closes the player.
@@ -58,7 +58,7 @@ fn open_url() {
 fn drop_raw() { if let Some(r) = S.with_borrow_mut(|s| s.raw.take()) { let _ = std::thread::Builder::new().stack_size(128 << 10).spawn(move || drop(r)); } }
 pub fn close() {
     NOW.store(0, Ordering::Relaxed); drop_raw(); let muted = S.with_borrow(|s| s.muted); S.set(State { muted, rate: 1., ..Default::default() }); drop_rows("play/");
-    if let Some(a) = app() { let p = a.global::<Play>(); if !p.get_open() { return } p.set_open(false); p.set_playing(false); p.set_full(false); p.set_frame(Image::default()); p.set_marks(Default::default()); p.set_cuts(Default::default()); p.set_rate("1".into()) }
+    if let Some(a) = app() { let p = a.global::<Play>(); if !p.get_open() { return } p.set_open(false); p.set_playing(false); if p.get_full() { p.set_full(false); shell::fill_screen(&a, false) } p.set_frame(Image::default()); p.set_marks(Default::default()); p.set_cuts(Default::default()); p.set_rate("1".into()) }
 }
 pub fn pause() { set_playing(false) }
 fn set_playing(on: bool) { S.with_borrow_mut(|s| if let Some(r) = &s.raw { s.playing = on; unsafe { pl_play(r.p, on as c_int) } }); tick() }
@@ -107,7 +107,7 @@ pub fn seek_part(t: f64) {
 pub fn at_part() -> f64 { app().map_or(0., |a| a.global::<Play>().get_at() as f64) }
 fn hop(d: i32) { let mut m: Vec<f64> = S.with_borrow(|s| s.film.marks.iter().map(|m| m.at as f64).collect()); m.sort_by(f64::total_cmp); let t = at(); if let Some(x) = if d > 0 { m.into_iter().find(|x| *x > t + 0.3) } else { m.into_iter().rev().find(|x| *x < t - 1.2) } { seek(x) } }
 fn mute() { let on = S.with_borrow_mut(|s| { s.muted = !s.muted; if let Some(r) = &s.raw { unsafe { pl_mute(r.p, s.muted as c_int) } } s.muted }); if let Some(a) = app() { a.global::<Play>().set_muted(on) } }
-fn full() { if let Some(a) = app() { let p = a.global::<Play>(); let on = !p.get_full(); p.set_full(on); a.window().set_fullscreen(on) } }
+fn full() { if let Some(a) = app() { let p = a.global::<Play>(); let on = !p.get_full(); p.set_full(on); shell::fill_screen(&a, on) } }
 pub fn key(k: &str) -> bool {
     if !app().is_some_and(|a| a.global::<Play>().get_open()) { return false }
     match k { " " | "k" => toggle(), "ArrowLeft" => seek(at() - 5.), "ArrowRight" => seek(at() + 5.), "j" => seek(at() - 10.), "l" => seek(at() + 10.), "," => { pause(); seek(at() - 1. / 30.) } "." => { pause(); seek(at() + 1. / 30.) } "n" => hop(1), "p" => hop(-1), "m" => mute(), "f" => full(), "Escape" if app().is_some_and(|a| a.global::<Play>().get_full()) => full(), _ => return false }
@@ -120,5 +120,11 @@ fn hint(t: f32) -> String {
 pub fn hook(a: &App) {
     let p = a.global::<Play>(); p.on_toggle(toggle); p.on_seek(|t| seek(t as f64)); p.on_hop(hop); p.on_mute(mute); p.on_set_full(full); p.on_hint(|t| hint(t).into());
     p.on_set_rate(|r| { let x: f64 = r.parse().unwrap_or(1.); S.with_borrow_mut(|s| { s.rate = x; if let Some(p) = &s.raw { unsafe { pl_rate(p.p, x) } } }); if let Some(a) = app() { a.global::<Play>().set_rate(r) } });
-    p.on_sized(|w, h| { let k = app().map_or(1., |a| a.window().scale_factor()); let size = ((w * k).round() as i32, (h * k).round() as i32); let first = S.with_borrow_mut(|s| { let first = s.raw.is_none(); s.size = size; if let Some(r) = &s.raw && size.0 >= 16 { unsafe { pl_resize(r.p, size.0, size.1) } } first }); if first && size.0 >= 16 { later(0, || if S.with_borrow(|s| s.raw.is_none() && !s.film.url.is_empty()) { open_url() }) } });
+    p.on_sized(sized);
 }
+/// The box it's shown in: its size on the page.
+fn sized(w: f32, h: f32) {
+    let Some(a) = app() else { return }; let size = zoom::film(&a, w, h); S.with_borrow_mut(|s| s.room = (w, h)); let first = S.with_borrow_mut(|s| { let first = s.raw.is_none(); s.size = size; if let Some(r) = &s.raw && size.0 >= 16 { unsafe { pl_resize(r.p, size.0, size.1) } } first }); if first && size.0 >= 16 { later(0, || if S.with_borrow(|s| s.raw.is_none() && !s.film.url.is_empty()) { open_url() }) }
+}
+/// The zoom came to rest.
+pub fn sharpen(a: &App) { let (w, h) = S.with_borrow(|s| s.room); if w > 0. && S.with_borrow(|s| s.raw.is_some()) && zoom::film(a, w, h) != S.with_borrow(|s| s.size) { sized(w, h) } }

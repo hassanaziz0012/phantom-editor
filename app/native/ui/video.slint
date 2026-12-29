@@ -2,6 +2,7 @@
 import { C, Win, T, Body, Para, Strong, Medium, Title, Label, Section, Work, Mono } from "theme.slint";
 import { Ic, Layer, Ring, Press, Btn, Do, Thumb, Bar, WideTrack, Step, Tabs, TabItem, Field, Area, When, Switch, Check, Radio, Chip, Empty, Problem, Scroll, LinkText, Head } from "pieces.slint";
 import { Player, Play } from "player.slint";
+import { Read } from "read.slint";
 
 export struct Flag { at: string, kind: string, text: string, note: string, cut: bool }
 export struct CutRow { a: string, b: string, len: string, bad: string }
@@ -162,7 +163,7 @@ component Details inherits HorizontalLayout {
 component Outline inherits VerticalLayout {
     in property <length> w; width: w; alignment: start; property <int> cursor;
     if Video.clash: VerticalLayout { padding-bottom: 12px; Rectangle { background: C.attention; border-radius: 28px; HorizontalLayout { padding: 16px; padding-left: 24px; spacing: 8px; VerticalLayout { horizontal-stretch: 1; alignment: center; Strong { text: "This outline was changed somewhere else while you were writing."; color: C.on-attention; wrap: word-wrap; min-width: 0px; } Para { color: C.on-attention; text: "Your text is below, the other version is next to it. Pick one, nothing is lost until you do."; } } VerticalLayout { alignment: center; Btn { kind: "go"; label: "Keep mine"; clicked => { Video.settle(true); } } } VerticalLayout { alignment: center; Btn { label: "Use the other"; clicked => { Video.settle(false); } } } } } }
-    HorizontalLayout { height: 48px; padding-bottom: 8px; padding-left: 4px; spacing: 8px; Label { text: Video.words; } Label { text: Video.outline-saved; color: Video.outline-saved == "Saved" || Video.outline-saved == "Saving" ? C.dim : C.error; horizontal-stretch: 1; } if Video.missing != "": Label { text: Video.missing; } if Video.no-cta: Btn { kind: "plain"; label: "Insert [LIKE / SUBSCRIBE]"; clicked => { Video.insert-cta(root.cursor); } } }
+    HorizontalLayout { height: 48px; padding-bottom: 8px; padding-left: 4px; spacing: 8px; Label { text: Video.words; } Label { text: Video.outline-saved; color: Video.outline-saved == "Saved" || Video.outline-saved == "Saving" ? C.dim : C.error; horizontal-stretch: 1; } if Video.missing != "": Label { text: Video.missing; } if Video.no-cta: Btn { kind: "plain"; label: "Insert [LIKE / SUBSCRIBE]"; clicked => { Video.insert-cta(root.cursor); } } Btn { icon: "full"; label: "Read full screen"; tip: "Big words for recording (Ctrl R)"; clicked => { Read.open(); } } }
     HorizontalLayout { spacing: 24px; height: max(560px, Win.h - 440px);
         Area { horizontal-stretch: 1; preferred-width: 100px; back: C.container; edge: false; r: 28px; pad-x: 28px; pad-y: 24px; large: true; name: "Outline"; hint: "# Hook\n\n# Outline\n"; text <=> Video.outline; edited(t) => { Video.edited("outline", t); } left => { Video.left("outline"); } cursor(c) => { root.cursor = c; } }
         if Video.clash: Area { horizontal-stretch: 1; preferred-width: 100px; back: C.container; edge: false; r: 28px; pad-x: 28px; pad-y: 24px; large: true; read-only: true; ink: C.dim; name: "The other version"; text: Video.theirs; } }

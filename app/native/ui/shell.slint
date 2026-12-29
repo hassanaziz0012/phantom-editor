@@ -1,5 +1,5 @@
 // The rail, the strips above a page, toasts, tooltips and dialogs.
-import { C, Win, T, Body, Para, Strong, Medium, Title, Label, LabelBold, Section, Mono } from "theme.slint";
+import { C, Win, View, T, Body, Para, Strong, Medium, Title, Label, LabelBold, Section, Mono } from "theme.slint";
 import { Ic, Layer, Ring, Press, Btn, Bar, Do, Field, KeyCap, Scroll, Thumb, MenuBox, Opt, Head } from "pieces.slint";
 
 export struct NavItem { key: string, label: string, tip: string, count: int, hot: bool }
@@ -98,12 +98,33 @@ export component Toasts inherits VerticalLayout {
 }
 export component Tip inherits Rectangle {
     property <bool> show: false; property <string> held: Do.tip;
-    visible: show && Do.tip-on; background: C.highest; border-radius: 8px; width: t.preferred-width + 20px; height: 24px; x: max(4px, min(Win.w - self.width - 4px, Do.tip-x - self.width / 2)); y: Do.tip-y + 30px > Win.h ? Do.tip-y - 70px : Do.tip-y + 6px;
+    visible: show && Do.tip-on; background: C.highest; border-radius: 8px; width: t.preferred-width + 20px; height: 24px; x: max(4px, min(Win.seen-w - self.width - 4px, Do.tip-x - self.width / 2)); y: Do.tip-y + 30px > Win.seen-h ? Do.tip-y - 70px : Do.tip-y + 6px;
     drop-shadow-blur: 8px; drop-shadow-color: C.shadow;
     t := Label { x: 10px; height: 100%; text: Do.tip; color: C.text; }
     Timer { interval: 600ms; running: Do.tip-on && !root.show; triggered => { root.show = true; } }
     property <bool> on: Do.tip-on; changed on => { if (!root.on) { root.show = false; } }
     changed held => { root.show = false; }
+}
+
+// How far it's zoomed and the way back, always the same size on the screen
+export component ZoomChip inherits Rectangle {
+    property <length> u: 1px / View.z; width: 152 * u; height: 48 * u; border-radius: 24 * u; background: C.high; drop-shadow-blur: 24 * u; drop-shadow-offset-y: 8 * u; drop-shadow-color: C.shadow;
+    TouchArea { }
+    for b[i] in [{ icon: "minus", name: "Smaller", by: -1 }, { icon: "", name: "Back to normal size", by: 0 }, { icon: "plus", name: "Bigger", by: 1 }]: Rectangle { x: (i == 0 ? 4 : i == 1 ? 44 : 108) * root.u; y: 4 * root.u; width: (i == 1 ? 64 : 40) * root.u; height: 40 * root.u; border-radius: 20 * root.u;
+        if b.icon != "": Ic { s: 20 * root.u; n: b.icon; ink: C.dim; }
+        if b.icon == "": Strong { width: 100%; height: 100%; text: round(View.z * 100) + "%"; font-size: 14 * root.u; horizontal-alignment: center; }
+        Layer { width: 100%; height: 100%; border-radius: parent.border-radius; ink: C.text; hover: p.hover; press: p.down || p.focused; }
+        p := Press { width: 100%; height: 100%; name: b.name; clicked => { View.step(b.by); } } }
+}
+
+// Zoomed, a toast would cover the window: only the newest one's title then, at the usual size
+export component ToastChip inherits Rectangle {
+    property <length> u: 1px / View.z; property <Toast> t: Shell.toasts[Shell.toasts.length - 1]; property <string> does: t.undo ? "Undo" : t.route != "" ? "Open" : "";
+    height: 48 * u; width: min(520 * u, l.preferred-width + (does == "" ? 0px : d.preferred-width + 12 * u) + 40 * u); border-radius: 24 * u; background: C.high; drop-shadow-blur: 24 * u; drop-shadow-offset-y: 8 * u; drop-shadow-color: C.shadow;
+    l := Strong { x: 20 * root.u; width: parent.width - 40 * root.u - (root.does == "" ? 0px : d.preferred-width + 12 * root.u); height: 100%; text: root.t.title; font-size: 14 * root.u; color: root.t.error ? C.error : C.text; overflow: elide; }
+    d := Strong { x: parent.width - self.preferred-width - 20 * root.u; width: self.preferred-width; height: 100%; text: root.does; font-size: 14 * root.u; color: C.primary; }
+    Layer { width: 100%; height: 100%; border-radius: parent.border-radius; ink: C.text; hover: p.hover; press: p.down || p.focused; }
+    p := Press { width: 100%; height: 100%; name: root.t.title + " " + root.does; clicked => { if (root.t.undo) { Shell.toast-undo(root.t.id); } else if (root.t.route != "") { Shell.toast-open(root.t.id); } else { Shell.toast-close(root.t.id); } } }
 }
 
 // ── Dialogs ────────────────────────────────────────────────────────────────
@@ -161,11 +182,11 @@ export component Palette inherits Sheet {
         if Shell.hits.length == 0: Body { x: 24px; y: 24px; height: 20px; text: "Nothing matches \"" + Shell.query + "\"."; color: C.dim; } }
 }
 export component KeySheet inherits Sheet {
-    title: "Keyboard shortcuts"; w: 760px; body-h: 330px; close => { Shell.closed(); }
+    title: "Keyboard shortcuts"; w: 820px; body-h: 400px; close => { Shell.closed(); }
     FocusScope { width: 0px; height: 0px; init => { self.focus(); } }
     Scroll { content: kl.preferred-height;
         kl := HorizontalLayout { width: parent.width; spacing: 32px;
-            for c in [[0, 2], [1, -1], [3, 4]]: VerticalLayout { horizontal-stretch: 1; spacing: 20px; alignment: start;
+            for c in [[0, 2], [1, 5], [3, 4]]: VerticalLayout { horizontal-stretch: 1; spacing: 20px; alignment: start;
                 for n in c: VerticalLayout { if n >= 0 && n < Shell.keys.length: Head { text: Shell.keys[n].title; } if n >= 0: Rectangle { height: 6px; }
                     if n >= 0 && n < Shell.keys.length: VerticalLayout { for r in Shell.keys[n].rows: HorizontalLayout { height: 26px; spacing: 10px; HorizontalLayout { width: 66px; spacing: 3px; alignment: start; VerticalLayout { alignment: center; KeyCap { k: r.k1; } } if r.k2 != "": VerticalLayout { alignment: center; KeyCap { k: r.k2; } } } Body { text: r.text; color: C.dim; } } } } } } }
 }

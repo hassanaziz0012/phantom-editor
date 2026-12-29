@@ -39,7 +39,7 @@ component Controls inherits HorizontalLayout {
 export component Screen inherits Rectangle { // the picture, already the size it's shown at
     background: C.screen; clip: true; property <length> w: self.width; property <length> h: self.height;
     init => { Play.sized(self.width, self.height); } changed w => { Play.sized(self.width, self.height); } changed h => { Play.sized(self.width, self.height); }
-    Image { source: Play.frame; width: self.source.width * 1phx; height: self.source.height * 1phx; image-rendering: pixelated; }
+    Image { source: Play.frame; property <bool> exact: abs(self.source.width * 1phx - root.width) < 1phx; width: exact ? self.source.width * 1phx : root.width; height: exact ? self.source.height * 1phx : root.height; image-fit: fill; image-rendering: pixelated; }   // stretched only while the zoom changes, or past what's worth making
     if Play.bad: Rectangle { background: C.container; VerticalLayout { alignment: center; spacing: 4px; Strong { text: "This video doesn't play here"; horizontal-alignment: center; } HorizontalLayout { alignment: center; Para { width: 300px; text: "The format isn't supported in this window. Open it in your video player instead."; color: C.dim; horizontal-alignment: center; } } } }
     if Play.heavy && !Play.bad: Rectangle { x: 12px; y: 12px; height: 28px; width: hl.preferred-width + 24px; border-radius: 14px; background: C.surface.with-alpha(0.85); hl := Label { x: 12px; height: 100%; color: C.text; text: "Making a lighter copy. It jumps until that's ready."; } }
 }

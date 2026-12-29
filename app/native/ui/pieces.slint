@@ -1,5 +1,5 @@
 // The shared parts every screen is made of.
-import { C, Win, T, Body, Para, Strong, Medium, Title, Label, LabelBold, Section, Work, Page, Mono } from "theme.slint";
+import { C, Win, View, T, Body, Para, Strong, Medium, Title, Label, LabelBold, Section, Work, Page, Mono } from "theme.slint";
 import { Icons } from "icons.slint";
 
 export struct TabItem { key: string, text: string, count: string }
@@ -15,7 +15,7 @@ export global Do {
     callback go(string);             // a route
     callback blur;                   // give the keys back to the page
     callback act(string);            // an action button, by id
-    callback open-url(string); callback key(string, bool, bool, bool) -> bool;     // text, ctrl, alt, shift
+    callback close-over; callback open-url(string); callback key(string, bool, bool, bool) -> bool;     // text, ctrl, alt, shift
     in-out property <bool> modal;            // a dialog is open: Tab stays inside it
     pure callback sel(string, string) -> bool;
     in-out property <string> tip; in-out property <length> tip-x; in-out property <length> tip-y; in-out property <bool> tip-on;
@@ -43,7 +43,7 @@ export component Ring inherits Rectangle { // focus from the keyboard
 export component Press inherits Rectangle {
     in property <bool> enabled: true; in property <string> tip; in property <string> name; in property <bool> tab: true;
     out property <bool> hover: area.has-hover && enabled; out property <bool> down: area.pressed && enabled; out property <bool> focused: keys.has-focus;
-    callback clicked;
+    callback clicked; changed focused => { if (root.focused) { View.look(root.absolute-position.x, root.absolute-position.y, root.width, root.height); } }
     accessible-role: button; accessible-label: name; accessible-enabled: enabled; accessible-action-default => { if (root.enabled) { root.clicked(); } }
     property <bool> on-top: false; init => { self.on-top = Do.modal; }
     public function grab() { keys.focus(); }
@@ -168,8 +168,8 @@ export component Field inherits Rectangle { // one line; `value` puts new text i
             input := TextInput { accessible-role: none;
                 property <length> shift;
                 x: min(0px, max(parent.width - self.width - self.text-cursor-width, self.shift)); width: max(parent.width - self.text-cursor-width, self.preferred-width); height: 100%; vertical-alignment: center; horizontal-alignment: root.centre ? TextHorizontalAlignment.center : TextHorizontalAlignment.left;
-                color: C.text; font-family: root.mono ? Win.mono : "Phantom 400"; font-size: root.mono ? 12.5px : root.size; selection-background-color: C.attention; selection-foreground-color: C.on-attention; enabled: root.enabled; text-cursor-width: 1.5px;
-                cursor-position-changed(p) => { if (p.x + self.shift < 0px) { self.shift = -p.x; } else if (p.x + self.shift > parent.width - self.text-cursor-width) { self.shift = parent.width - p.x - self.text-cursor-width; } }
+                color: C.text; font-family: root.mono ? Win.mono : "Phantom 400"; font-size: root.mono ? 12.5px : root.size; selection-background-color: C.attention; selection-foreground-color: C.on-attention; enabled: root.enabled && !View.held; text-cursor-width: 1.5px;
+                cursor-position-changed(p) => { if (self.has-focus && !View.still) { View.look(self.absolute-position.x + p.x, root.absolute-position.y, 2px, root.height); } if (p.x + self.shift < 0px) { self.shift = -p.x; } else if (p.x + self.shift > parent.width - self.text-cursor-width) { self.shift = parent.width - p.x - self.text-cursor-width; } }
                 accepted => { root.accepted(); }
                 edited => { root.edited(self.text); }
                 changed has-focus => { if (!self.has-focus) { root.left(); } }
@@ -194,13 +194,13 @@ export component Area inherits Rectangle { // many lines; `stick` keeps the end 
             sc := Scroll { content: input.height + 2 * root.pad-y - 4px; property <bool> at-end: true; property <length> long: self.content; changed long => { if (root.stick && self.at-end) { self.to(self.content); } } property <length> y0: self.at; changed y0 => { if (self.height > 40px) { self.at-end = self.content + self.at - self.height < 40px; } } changed height => { if (root.stick && self.at-end) { self.to(self.content); } } init => { if (root.stick) { self.to(self.content); } }
                 if input.text == "" && input.preedit-text == "": Para { x: root.pad-x - 2px; y: root.pad-y - 2px; width: sc.width - 2 * self.x; text: root.hint; color: C.dim; font-family: input.font-family; font-size: input.font-size; line-height-factor: input.line-height-factor; }
                 input := TextInput { accessible-role: none;
-                    x: root.pad-x - 2px; y: root.pad-y - 2px; width: sc.width - 2 * self.x; height: max(self.preferred-height, sc.height - 2 * self.y); single-line: false; wrap: word-wrap; read-only: root.read-only; text-cursor-width: 1.5px;
+                    x: root.pad-x - 2px; y: root.pad-y - 2px; width: sc.width - 2 * self.x; height: max(self.preferred-height, sc.height - 2 * self.y); single-line: false; wrap: word-wrap; read-only: root.read-only; enabled: !View.held; text-cursor-width: 1.5px;
                     color: root.ink; font-family: root.mono ? Win.mono : root.big ? "Phantom 650" : "Phantom 400"; font-size: root.mono ? 12.5px : root.big ? 22px : root.large ? 16px : 14px; line-height-factor: root.mono ? 1.3745 : root.big ? 1.086 : root.large ? 1.3866 : 1.219; selection-background-color: C.attention; selection-foreground-color: C.on-attention; page-height: sc.height;
                     edited => { root.edited(self.text); root.cursor(self.cursor-position-byte-offset); }
                     changed has-focus => { if (!self.has-focus) { root.left(); } }
                     changed cursor-position-byte-offset => { root.cursor(self.cursor-position-byte-offset); }
                     key-pressed(e) => { return root.key(e); }
-                    cursor-position-changed(p) => { if (!self.has-focus) { return; } if (p.y + sc.at < 0px) { sc.at = min(0px, -p.y); } else if (p.y + 26px + self.y + sc.at > sc.height) { sc.at = sc.height - p.y - 26px - self.y; } }
+                    cursor-position-changed(p) => { if (!self.has-focus || View.still) { return; } if (p.y + sc.at < 0px) { sc.at = min(0px, -p.y); } else if (p.y + 26px + self.y + sc.at > sc.height) { sc.at = sc.height - p.y - 26px - self.y; } View.look(self.absolute-position.x + p.x, self.absolute-position.y + p.y, 2px, 26px); }
                 }
             }
         }
@@ -217,7 +217,7 @@ export component Drop inherits Rectangle { // a list to pick from
     Ring { on: p.focused; r: 12px; }
     p := Press { width: 100%; height: 100%; name: root.name; clicked => { pop.show(); } }
     pop := PopupWindow {
-        property <bool> up: root.absolute-position.y + root.height + root.list-h + 12px > Win.h && root.absolute-position.y > root.list-h;
+        property <bool> up: root.absolute-position.y + root.height + root.list-h + 12px > Win.seen-h && root.absolute-position.y > root.list-h;
         x: 0px; y: up ? -root.list-h - 4px : root.height + 4px; width: max(root.width, 120px); height: root.list-h; close-policy: close-on-click-outside;
         MenuBox { width: 100%; height: 100%; clip: true;
             fs := FocusScope {

@@ -24,7 +24,7 @@ pub fn go(to: &str) {
 pub fn back() { if let Some(r) = S.with_borrow_mut(|s| s.before.pop()) { turn(r) } }
 fn turn(r: Vec<String>) {
     let Some(a) = app() else { return S.with_borrow_mut(|s| s.route = r) }; let old = route(); let (was, now) = (page_of(&old), page_of(&r)); let other = was != now || (matches!(now, "video" | "upload") && old.get(1) != r.get(1));
-    if other { leave(was); store::turn(); pics::turn(); }
+    if other { if a.global::<Shell>().get_over() == "script" { over("") } leave(was); store::turn(); pics::turn(); zoom::turn(&a); }
     S.with_borrow_mut(|s| s.route = r.clone());
     if other { enter(now); let d = a.global::<Do>(); d.set_scroll_key(-2); d.set_scroll_tick(d.get_scroll_tick().wrapping_add(1)); d.set_tip_on(false); a.invoke_refocus() }
     fill(&a); if other { later(900, give_back) }
@@ -84,7 +84,7 @@ pub fn confirm(q: Ask, done: impl FnOnce(bool) + 'static) {
 }
 pub fn over(what: &str) {
     let Some(a) = app() else { return }; a.global::<Do>().set_modal(!what.is_empty()); let sh = a.global::<Shell>();
-    if sh.get_over() == what { return } sh.set_over(what.into()); if what.is_empty() { a.invoke_refocus() }
+    let was = sh.get_over(); if was == what { return } sh.set_over(what.into()); if was == "script" { read::closed_now(&a) } zoom::aside_for(&a, !what.is_empty()); if what.is_empty() { a.invoke_refocus() }
     if what == "palette" { sh.set_query("".into()); sh.set_hit_at(0); search(&a) }
 }
 pub fn new_video(idea: Option<Value>) {
@@ -117,6 +117,12 @@ fn pick(i: i32) {
     match to { Some(Goes::Route(r)) => go(&r), Some(Goes::Over("new")) => new_video(None), Some(Goes::Over(o)) => over(o), Some(Goes::Refresh(w, say)) => tell("POST", "/api/refresh", json!({ "what": w }), move |_| note(say, "")), None => {} }
 }
 
+// ── Full screen ────────────────────────────────────────────────────────────
+// F11 is for the whole app. The script and the video fill the screen while they're open; after them the window is as it was, unless F11 made it small meanwhile.
+thread_local! { static WAS_FULL: Cell<bool> = const { Cell::new(false) }; }
+pub fn full_screen() { if let Some(a) = app() { a.window().set_fullscreen(!a.window().is_fullscreen()) } }
+pub fn fill_screen(a: &App, on: bool) { let w = a.window(); if on { WAS_FULL.set(w.is_fullscreen()); w.set_fullscreen(true) } else { w.set_fullscreen(WAS_FULL.get() && w.is_fullscreen()) } }
+
 // ── Keys ───────────────────────────────────────────────────────────────────
 fn name_of(t: &str) -> String {
     use slint::platform::Key::*;
@@ -126,6 +132,7 @@ fn name_of(t: &str) -> String {
 /// The dialog first, then a pending "g", then the screen, then what works anywhere.
 fn key(a: &App, text: &str, ctrl: bool, alt: bool) -> bool {
     let k = name_of(text); let sh = a.global::<Shell>(); let over_now = sh.get_over();
+    if ctrl && let Some(by) = match k.as_str() { "+" | "=" => Some(1), "-" | "_" => Some(-1), "0" => Some(0), _ => None } { zoom::step(by); return true }
     if ctrl && k == "k" { over(if over_now == "palette" { "" } else { "palette" }); return true }
     if !over_now.is_empty() { return false }
     if alt { if k == "ArrowLeft" { back(); return true } return false }
@@ -138,6 +145,7 @@ fn key(a: &App, text: &str, ctrl: bool, alt: bool) -> bool {
         match k.as_str() { "?" => over("keys"), "g" => S.with_borrow_mut(|s| s.g = Some(Instant::now())), "/" => { let d = a.global::<Do>(); d.set_find_tick(d.get_find_tick().wrapping_add(1)) } _ => return false }
         return true
     }
+    if k == "r" && video::reads() { read::open(&part(1)); return true }
     if k == "v" && video::takes_pictures() { super::paste(); return true }
     if k == "z" { match page_of(&route()) { "shorts" => { shorts::back(); return true } "ideas" => { ideas::back(); return true } _ => {} } }
     if k == "q" { super::quit(); return true } if k == "w" { super::close(); return true }
@@ -149,14 +157,14 @@ pub fn wave(w: f32) -> String { let mut d = String::new(); let mut x = 2f32; whi
 fn sheet() -> ModelRc<SheetPart> {
     let part = |i: usize, title: &str, r: &[(&str, &str)]| SheetPart { title: title.into(), rows: rows(&format!("keys/{i}"), r.iter().map(|(k, t)| { let (a, b) = k.split_once(' ').unwrap_or((k, "")); SheetRow { k1: a.into(), k2: b.into(), text: (*t).into() } }).collect()) };
     let nav: Vec<(String, &str)> = NAV.iter().map(|n| (format!("G {}", n.2.to_uppercase()), n.1)).collect(); let nav: Vec<(&str, &str)> = nav.iter().map(|(k, t)| (k.as_str(), *t)).collect();
-    rows("keys", vec![part(0, "Anywhere", &[("Ctrl K", "Go to anything"), ("?", "This list"), ("/", "Search on this screen"), ("Esc", "Close or leave")]), part(1, "Go to", &nav),
+    rows("keys", vec![part(0, "Anywhere", &[("Ctrl K", "Go to anything"), ("?", "This list"), ("/", "Search on this screen"), ("Esc", "Close or leave"), ("Ctrl +−", "Zoom, also with the wheel"), ("Ctrl 0", "Back to normal size"), ("F11", "Full screen"), ("Ctrl R", "Read the outline, big")]), part(1, "Go to", &nav),
         part(2, "Player", &[("Space", "Play or pause"), ("← →", "Back or forward 5 s"), (", .", "One frame"), ("N P", "Next or previous mark"), ("I O", "Start or end a cut (Cuts)")]),
-        part(3, "Shorts", &[("S", "Select or approve"), ("D", "Discard or reject"), ("J K", "Next or previous"), ("E", "Edit the title"), ("Z", "Undo")]), part(4, "Ideas", &[("Y N", "Yes or no"), ("M", "Maybe"), ("R", "Add a reason"), ("J K", "Next or previous"), ("Z", "Undo")])])
+        part(3, "Shorts", &[("S", "Select or approve"), ("D", "Discard or reject"), ("J K", "Next or previous"), ("E", "Edit the title"), ("Z", "Undo")]), part(4, "Ideas", &[("Y N", "Yes or no"), ("M", "Maybe"), ("R", "Add a reason"), ("J K", "Next or previous"), ("Z", "Undo")]), part(5, "Reading an outline", &[("Space ↑", "Next or last line"), ("+ −", "Bigger or smaller words"), ("F", "Light up one line or all")])])
 }
 pub fn hook(a: &App) {
     // Which font "monospace" is on this computer; the toolkit doesn't ask
     aside(|| std::process::Command::new("fc-match").args(["-f", "%{family[0]}", "monospace"]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default(), |f| if let Some(a) = app() && !f.is_empty() { a.global::<Win>().set_mono(f.into()) });
-    let d = a.global::<Do>(); d.on_go(|r| go(&r)); d.on_open_url(|u| open_url(&u)); d.on_blur(|| if let Some(a) = app() { a.invoke_refocus() }); let g = a.global::<Draw>(); g.on_wave(|w| wave(w).into()); let half = |v: &str, n: usize| SharedString::from(v.split('T').nth(n).unwrap_or(""));
+    let d = a.global::<Do>(); d.on_go(|r| go(&r)); d.on_close_over(|| over("")); d.on_open_url(|u| open_url(&u)); d.on_blur(|| if let Some(a) = app() { a.invoke_refocus() }); let g = a.global::<Draw>(); g.on_wave(|w| wave(w).into()); let half = |v: &str, n: usize| SharedString::from(v.split('T').nth(n).unwrap_or(""));
     g.on_day_of(move |v| half(&v, 0)); g.on_time_of(move |v| half(&v, 1)); g.on_time(|t| format::hhmm(&t).unwrap_or_default().into()); g.on_long(|t| t.chars().count() > 3); g.on_day_name(|v| { let d = v.split('T').next().unwrap_or("").to_string(); format::days(&d).into_iter().find(|x| x.0 == d).map_or("".into(), |x| x.1.into()) });
     g.on_days(|v, empty| { let d = v.split('T').next().unwrap_or("").to_string(); let first = (!empty.is_empty()).then(|| (String::new(), empty.to_string())); options("days", first.into_iter().chain(format::days(&d))) });
     let w = a.as_weak(); d.on_key(move |t, c, alt, _| w.upgrade().is_some_and(|a| key(&a, &t, c, alt)));

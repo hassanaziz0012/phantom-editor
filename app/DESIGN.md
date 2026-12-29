@@ -137,6 +137,8 @@ Keep the existing reduced-motion rule.
 - **Player timeline marks:** `--mark-sound` for sound and picture flags, `--mark-repeat` for repeats,
   `--mark-mistake` for mistakes he marked while recording. Never green or red: those mean good and failed.
 - **Dialogs, palette, menus:** `--container-high`. **Toasts:** bottom right, with Undo where possible.
+- **Zoom bar** (only while zoomed): bottom center on `--container-high`, 48 high, the same size on the screen at any zoom. Toasts shrink
+  to one line at the top then, so they don't cover the window.
 - **Empty states:** one icon tile, one sentence, one button.
 
 ## Screens
@@ -152,10 +154,21 @@ Keep the existing reduced-motion rule.
 | Channel | Number tiles, chart, tables | One `--stat` number |
 | Jobs | List, plus the log | The question or error, if any |
 | All commands | List, plus the form | Run button |
+| Reading an outline | The words alone, full screen | The line he's on |
 | Settings | Sections in one 900-wide column | Nothing |
 
 Under 1100 wide, side panes narrow first, then drop below the main content. Smallest window to
 support: 960x600.
+
+## Reading an outline
+
+He reads it from where he records, without glasses, so it breaks the type table on purpose: words are 40 at 100%, weight 650
+(points of the list and headings 800), lines at most 21 times the size wide, buttons 72 high with 22 text.
+
+- The line he's on is `--on-surface` with a `--hero` bar beside it, 30% down the screen, close to the camera. Every other line is at 36%.
+- Section names in `--primary` at 62% of the size. The like and subscribe marker is a card in `--attention-container`.
+- A 6px `--primary` line at the top shows how far he is. Everything else hides 3 seconds after the last movement.
+- Lines glide and light up as they arrive. Nothing bounces.
 
 ## Keyboard
 

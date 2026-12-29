@@ -1,0 +1,73 @@
+// The script, full screen: see ../src/ui/read.rs. Sizes hang on `em`, the size of the words.
+import { C, T, Section, Body } from "theme.slint";
+import { Ic, Layer, Ring, Press, Do } from "pieces.slint";
+
+export struct Line { kind: int, lead: string, space: bool, deep: int, near: bool, text: string }   // near: goes with the line above
+export global Read {
+    in property <[Line]> before; in property <Line> last; in property <bool> has-last; in property <Line> now; in property <[Line]> after; in property <bool> none;
+    in property <length> shift; in property <float> size: 1.5; in property <bool> focus: true; in property <bool> bare;
+    in property <float> done; in property <string> part; in property <string> left;
+    callback open; callback step(int); callback pick(int); callback bigger(int); callback flip; callback stir;
+}
+component Row inherits Rectangle {
+    in property <Line> l; in property <length> em; in property <float> lit; in property <bool> on; callback clicked;
+    out property <length> gap: l.kind == 1 ? em * 1.1 : l.kind == 3 ? em * 0.9 : l.near ? em * 0.28 : em * 0.72;
+    out property <length> words: t.height + 2 * box;
+    property <length> in: min(em, self.width * 0.055);   // very big words need the width more than the list does
+    property <length> start: l.kind == 3 ? 0px : l.deep * in * 0.8 + (l.space ? in * (l.lead.character-count > 1 ? 1.5 : 1.1) : 0px); property <length> box: l.kind == 3 ? em * 0.45 : 0px;
+    property <color> ink: (l.kind == 1 ? C.primary : l.kind == 3 ? C.on-attention : C.text).mix(C.surface, 0.36 + 0.64 * lit);
+    height: gap + words; clip: false;
+    if l.kind == 3: Rectangle { y: root.gap; height: root.words; border-radius: min(28px, root.em * 0.7); background: C.attention.mix(C.surface, 0.4 + 0.6 * root.lit); }
+    if l.lead != "": Text { x: root.start - self.width; y: root.gap; height: root.em * 1.3125; width: root.in * (l.lead.character-count > 1 ? 1.5 : 1.1); vertical-alignment: center; text: l.lead; color: C.primary.mix(C.surface, 0.36 + 0.64 * root.lit); font-family: "Phantom 750"; font-size: root.in; }
+    t := Text { x: root.start + root.box; y: root.gap + root.box; width: root.width - root.start - 2 * root.box; height: self.preferred-height; text: l.text; wrap: word-wrap; color: root.ink; line-height-factor: 1.12;
+        font-family: l.kind == 1 || l.kind == 2 ? "Phantom 800" : "Phantom 650"; font-size: l.kind == 1 ? root.em * 0.62 : root.em; }
+    TouchArea { enabled: root.on; mouse-cursor: Read.bare ? MouseCursor.none : pointer; clicked => { root.clicked(); } }
+}
+component Big inherits Rectangle { // a button he can find without his glasses
+    in property <string> icon; in property <string> label; in property <string> tip; in property <bool> on; callback clicked; property <color> ink: on ? C.on-second : C.text;
+    height: 72px; min-width: icon != "" ? 72px : l.preferred-width + 56px; horizontal-stretch: 0; border-radius: p.down ? 20px : 36px; background: on ? C.second : transparent; animate border-radius { duration: 350ms; easing: cubic-bezier(0.42, 1.67, 0.21, 0.90); }
+    if root.icon != "": Ic { s: 34px; n: root.icon; ink: root.ink; } l := Section { width: 100%; height: 100%; text: root.label; color: root.ink; horizontal-alignment: center; }
+    Layer { width: 100%; height: 100%; border-radius: root.border-radius; ink: root.ink; hover: p.hover; press: p.down || p.focused; } Ring { on: p.focused; r: 32px; }
+    p := Press { tab: false; width: 100%; height: 100%; name: root.label == "" ? root.tip : root.label; tip: root.tip; clicked => { root.clicked(); } }
+}
+export component Reading inherits Rectangle {
+    in property <bool> on; background: C.surface; clip: true;
+    property <length> em: 40px * Read.size; property <length> side: max(28px, self.width * 0.06); property <length> wide: min(self.width - 2 * side, em * 21); property <length> left: (self.width - wide) / 2;
+    property <float> calm: Read.focus ? 0 : 1; property <float> come: max(0, min(1, Read.shift / (em * 1.6)));   // the next line lights up as it gets here
+    // The line he's on starts here: high up, where the camera is
+    out property <length> line: max(56px, self.height * 0.3 - em * 0.5); out property <length> room: self.height - line;
+    out property <length> now-high: now.height; out property <length> now-gap: now.gap; out property <length> last-high: last.height; out property <length> last-gap: last.gap;
+    public function grab() { keys.focus(); }
+    keys := FocusScope { focus-on-click: false; focus-on-tab-navigation: false; enabled: root.on;
+        key-pressed(e) => {
+            if (e.text == Key.Escape) { Do.close-over(); return accept; }
+            if (e.text == " " || e.text == Key.DownArrow || e.text == Key.RightArrow || e.text == Key.PageDown || e.text == Key.Return || e.text == "j" || e.text == "n") { Read.step(1); return accept; }
+            if (e.text == Key.UpArrow || e.text == Key.LeftArrow || e.text == Key.PageUp || e.text == Key.Backspace || e.text == "k" || e.text == "p") { if (e.modifiers.control) { return reject; } Read.step(-1); return accept; }
+            if (e.text == Key.Home) { Read.step(-2); return accept; } if (e.text == Key.End) { Read.step(2); return accept; }
+            if (e.text == "+" || e.text == "=") { Read.bigger(1); return accept; } if (e.text == "-" || e.text == "_") { Read.bigger(-1); return accept; } if (e.text == "0") { Read.bigger(0); return accept; }
+            if (e.text == "f") { Read.flip(); return accept; }
+            return reject; }
+        TouchArea { enabled: root.on; mouse-cursor: Read.bare ? MouseCursor.none : default; clicked => { Read.step(1); } }
+        if Read.none: Body { width: 100%; height: 100%; text: "There's nothing in this outline yet."; font-size: 28px; color: C.dim; horizontal-alignment: center; }
+        VerticalLayout { x: root.left; width: root.wide; height: self.preferred-height; y: last.y - self.height; for l[i] in Read.before: Row { l: l; em: root.em; lit: root.calm; on: root.on; clicked => { Read.pick(i - Read.before.length - 1); } } }
+        last := Row { x: root.left; width: root.wide; y: now.y - self.height; visible: Read.has-last; l: Read.last; em: root.em; lit: max(root.calm, root.come); on: root.on && Read.has-last; clicked => { Read.pick(-1); } }
+        now := Row { x: root.left; width: root.wide; y: root.line + Read.shift - self.gap; visible: !Read.none; l: Read.now; em: root.em; lit: max(root.calm, 1 - root.come); on: root.on; clicked => { Read.step(1); } }
+        VerticalLayout { x: root.left; width: root.wide; height: self.preferred-height; y: now.y + now.height; for l[i] in Read.after: Row { l: l; em: root.em; lit: root.calm; on: root.on; clicked => { Read.pick(i + 1); } } }
+        if !Read.none && Read.focus: Rectangle { x: max(8px, root.left - max(20px, root.em * 0.5)); y: now.y + now.gap; width: max(5px, min(12px, root.em * 0.12)); height: now.words; border-radius: self.width / 2; background: C.hero; opacity: 1 - root.come; }
+        // The words come out of the dark at the top and go into it at the bottom
+        Rectangle { y: 0px; height: min(root.line * 0.6, 160px); background: @linear-gradient(180deg, C.surface 0%, C.surface 20%, C.surface.transparentize(1) 100%); }
+        Rectangle { y: parent.height - self.height; height: 140px; background: @linear-gradient(0deg, C.surface 0%, C.surface.transparentize(1) 100%); }
+        Rectangle { y: 0px; height: 6px; background: C.container; Rectangle { x: 0px; width: parent.width * Read.done; background: C.primary; border-top-right-radius: 3px; border-bottom-right-radius: 3px; animate width { duration: 350ms; easing: cubic-bezier(0.27, 1.06, 0.18, 1); } } }
+        Rectangle { opacity: Read.bare ? 0 : 1; visible: self.opacity > 0.01; animate opacity { duration: 200ms; }
+            if Read.part != "": Rectangle { x: 28px; y: 30px; height: 52px; width: min(p.preferred-width + 48px, root.width * 0.5); border-radius: 26px; background: C.second; p := Section { x: 24px; width: parent.width - 48px; height: 100%; text: Read.part; color: C.on-second; overflow: elide; } }
+            Section { x: parent.width - self.width - 36px; y: 30px; height: 52px; text: Read.left; color: C.dim; }
+            Rectangle { y: parent.height - 88px - 32px; height: 88px; width: bar.preferred-width; border-radius: 44px; background: C.high; drop-shadow-blur: 24px; drop-shadow-offset-y: 8px; drop-shadow-color: C.shadow; TouchArea { }
+                bar := HorizontalLayout { padding: 8px; spacing: 4px;
+                    Big { icon: "minus"; tip: "Smaller words (−)"; clicked => { Read.bigger(-1); } }
+                    Big { min-width: 112px; label: round(Read.size * 100) + "%"; tip: "Back to 100% (0)"; clicked => { Read.bigger(0); } }
+                    Big { icon: "plus"; tip: "Bigger words (+)"; clicked => { Read.bigger(1); } }
+                    Rectangle { width: 8px; }
+                    Big { label: "Focus"; on: Read.focus; tip: Read.focus ? "Light up every line (F)" : "Light up only the line you're on (F)"; clicked => { Read.flip(); } }
+                    Rectangle { width: 8px; }
+                    Big { icon: "x"; tip: "Close (Esc)"; clicked => { Do.close-over(); } } } } } }
+}
