@@ -1,6 +1,6 @@
-import { C, Win } from "theme.slint";
+import { C, Win, View } from "theme.slint";
 import { Do, Draw, Pics, Thumb, Opt, Step, TabItem, Act, Pic } from "pieces.slint";
-import { Shell, Rail, Strips, Toasts, Tip, Confirm, NewVideo, Palette, KeySheet } from "shell.slint";
+import { Shell, Rail, Strips, Toasts, Tip, ZoomChip, ToastChip, Confirm, NewVideo, Palette, KeySheet } from "shell.slint";
 import { Problem } from "pieces.slint";
 import { Palette as Std } from "std-widgets.slint";
 import { Today, TodayPage } from "today.slint";
@@ -12,41 +12,53 @@ import { Channel, ChannelPage } from "channel.slint";
 import { Jobs, Commands, JobsPage, CommandsPage } from "jobs.slint";
 import { Settings, SettingsPage } from "settings.slint";
 import { Play, FullPlayer } from "player.slint";
-export { C, Win, Do, Draw, Pics, Shell, Today, Videos, Video, Upload, Shorts, Ideas, Channel, Jobs, Commands, Settings, Play, Opt, Step, TabItem, Act, Pic }
+import { Read, Reading } from "read.slint";
+export { C, Win, View, Read, Do, Draw, Pics, Shell, Today, Videos, Video, Upload, Shorts, Ideas, Channel, Jobs, Commands, Settings, Play, Opt, Step, TabItem, Act, Pic }
 
 export component App inherits Window {
-    in property <string> heading: "Phantom"; title: heading; preferred-width: 1280px; preferred-height: 820px; min-width: 640px; min-height: 480px; background: C.surface; icon: @image-url("phantom.svg");
+    in property <string> heading: "Phantom"; title: heading; preferred-width: 1280px; preferred-height: 820px; min-width: 640px / View.z; min-height: 480px / View.z; background: C.surface; icon: @image-url("phantom.svg");
     default-font-family: "Phantom 400"; default-font-size: 14px;
-    property <length> ww: self.width; property <length> hh: self.height; changed ww => { Win.w = root.width; } changed hh => { Win.h = root.height; } init => { Std.color-scheme = ColorScheme.dark; Win.w = root.width; Win.h = root.height; keys.focus(); }
+    // The page's own size. Zoomed, the window shows a part of it: see zoom.rs
+    property <length> ww: View.z == 1 ? self.width : round(self.width * View.z / 0.02px) * 0.02px; property <length> hh: View.z == 1 ? self.height : round(self.height * View.z / 0.02px) * 0.02px; property <length> sw: self.width; property <length> sh: self.height;
+    changed ww => { Win.w = root.ww; } changed hh => { Win.h = root.hh; } changed sw => { Win.seen-w = root.sw; } changed sh => { Win.seen-h = root.sh; }
+    init => { Std.color-scheme = ColorScheme.dark; Win.w = root.ww; Win.h = root.hh; Win.seen-w = root.sw; Win.seen-h = root.sh; keys.focus(); }
     public function refocus() { keys.focus(); }
+    public function fit(w: length, h: length) { root.width = w; root.height = h; }
+    out property <length> read-now-high: read.now-high; out property <length> read-now-gap: read.now-gap; out property <length> read-last-high: read.last-high; out property <length> read-last-gap: read.last-gap; out property <length> read-line: read.line; out property <length> read-room: read.room; out property <length> read-tall: read.height;
+    public function read-keys() { read.grab(); }
     public function copy(t: string) { clip.text = t; clip.select-all(); clip.copy(); clip.text = ""; }
     clip := TextInput { x: -100px; width: 10px; height: 10px; single-line: false; }
     keys := FocusScope { focus-on-tab-navigation: false; focus-on-click: true;
         key-pressed(e) => { return Do.key(e.text, e.modifiers.control || e.modifiers.meta, e.modifiers.alt, e.modifiers.shift) ? accept : reject; }
-        page := VerticalLayout { x: Win.rail; width: root.width - Win.rail; height: root.height;
-            Strips { }
-            Rectangle { clip: true; vertical-stretch: 1;
-                if Shell.trouble != "": Problem { x: 28px; y: 28px; width: parent.width - 52px; height: self.preferred-height; text: Shell.trouble; button: "Try again"; clicked => { Shell.retry(); } }
-                if Shell.trouble == "" && Shell.page == "today": TodayPage { width: 100%; height: 100%; }
-                if Shell.trouble == "" && Shell.page == "videos": VideosPage { width: 100%; height: 100%; }
-                if Shell.trouble == "" && Shell.page == "video": VideoPage { width: 100%; height: 100%; }
-                if Shell.trouble == "" && Shell.page == "upload": UploadPage { width: 100%; height: 100%; }
-                if Shell.trouble == "" && Shell.page == "shorts": ShortsPage { width: 100%; height: 100%; }
-                if Shell.trouble == "" && Shell.page == "ideas": IdeasPage { width: 100%; height: 100%; }
-                if Shell.trouble == "" && Shell.page == "channel": ChannelPage { width: 100%; height: 100%; }
-                if Shell.trouble == "" && Shell.page == "jobs": JobsPage { width: 100%; height: 100%; }
-                if Shell.trouble == "" && Shell.page == "commands": CommandsPage { width: 100%; height: 100%; }
-                if Shell.trouble == "" && Shell.page == "settings": SettingsPage { width: 100%; height: 100%; }
+        canvas := Rectangle { x: -View.x; y: -View.y; width: root.ww; height: root.hh;
+            page := VerticalLayout { x: Win.rail; width: canvas.width - Win.rail; height: canvas.height;
+                Strips { }
+                Rectangle { clip: true; vertical-stretch: 1;
+                    if Shell.trouble != "": Problem { x: 28px; y: 28px; width: parent.width - 52px; height: self.preferred-height; text: Shell.trouble; button: "Try again"; clicked => { Shell.retry(); } }
+                    if Shell.trouble == "" && Shell.page == "today": TodayPage { width: 100%; height: 100%; }
+                    if Shell.trouble == "" && Shell.page == "videos": VideosPage { width: 100%; height: 100%; }
+                    if Shell.trouble == "" && Shell.page == "video": VideoPage { width: 100%; height: 100%; }
+                    if Shell.trouble == "" && Shell.page == "upload": UploadPage { width: 100%; height: 100%; }
+                    if Shell.trouble == "" && Shell.page == "shorts": ShortsPage { width: 100%; height: 100%; }
+                    if Shell.trouble == "" && Shell.page == "ideas": IdeasPage { width: 100%; height: 100%; }
+                    if Shell.trouble == "" && Shell.page == "channel": ChannelPage { width: 100%; height: 100%; }
+                    if Shell.trouble == "" && Shell.page == "jobs": JobsPage { width: 100%; height: 100%; }
+                    if Shell.trouble == "" && Shell.page == "commands": CommandsPage { width: 100%; height: 100%; }
+                    if Shell.trouble == "" && Shell.page == "settings": SettingsPage { width: 100%; height: 100%; }
+                }
             }
+            Rail { x: 0; height: 100%; }
+            if View.z == 1: Toasts { x: canvas.width - self.width - 24px; y: canvas.height - self.height - 24px; height: self.preferred-height; }
+            if Play.full: FullPlayer { width: 100%; height: 100%; }
+            if Shell.over == "confirm": Confirm { width: 100%; height: 100%; }
+            if Shell.over == "new": NewVideo { width: 100%; height: 100%; }
+            if Shell.over == "palette": Palette { width: 100%; height: 100%; }
+            if Shell.over == "batch": Batch { width: 100%; height: 100%; }
+            if Shell.over == "keys": KeySheet { width: 100%; height: 100%; }
         }
-        Rail { x: 0; height: 100%; }
-        Toasts { x: root.width - self.width - 24px; y: root.height - self.height - 24px; height: self.preferred-height; }
-        if Play.full: FullPlayer { width: 100%; height: 100%; }
-        if Shell.over == "confirm": Confirm { width: 100%; height: 100%; }
-        if Shell.over == "new": NewVideo { width: 100%; height: 100%; }
-        if Shell.over == "palette": Palette { width: 100%; height: 100%; }
-        if Shell.over == "batch": Batch { width: 100%; height: 100%; }
-        if Shell.over == "keys": KeySheet { width: 100%; height: 100%; }
+        read := Reading { width: root.width; height: root.height; visible: Shell.over == "script"; on: Shell.over == "script"; }
+        if View.z != 1 && Shell.toasts.length > 0: ToastChip { x: (root.width - self.width) / 2; y: 20px / View.z; }
+        if View.z != 1 && Shell.over == "": ZoomChip { x: (root.width - self.width) / 2; y: root.height - self.height - 20px / View.z; }
         Tip { }
     }
 }

@@ -1,5 +1,5 @@
 //! The window and the tray icon. They show what the engine knows and hold nothing of their own but what's being typed.
-pub mod format; pub mod store; pub mod pics; pub mod player; pub mod shell; pub mod today; pub mod videos; pub mod video; pub mod shorts; pub mod ideas; pub mod channel; pub mod jobs; pub mod commands; pub mod setup; mod portal;
+pub mod format; pub mod store; pub mod pics; pub mod player; pub mod shell; pub mod today; pub mod videos; pub mod video; pub mod shorts; pub mod ideas; pub mod channel; pub mod jobs; pub mod commands; pub mod setup; pub mod zoom; pub mod read; mod portal;
 use crate::json::J;
 use crate::net::{self, Fail};
 use serde_json::{Value, json};
@@ -115,8 +115,8 @@ fn over(on: bool) { if let Some(a) = app() { a.global::<Video>().set_over(on && 
 pub fn open(route: &str) {
     let new = route == "/new"; if !route.is_empty() && !new { shell::go(route) }
     if let Some(a) = app() { a.window().set_minimized(false); let _ = a.show(); use slint::winit_030::WinitWindowAccessor; a.window().with_winit_window(|w| w.focus_window()); if new { shell::new_video(None) } return refresh() }
-    let a = App::new().unwrap_or_else(|x| { eprintln!("The window can't open here: {x}"); std::process::exit(1) }); pics::hook(&a); shell::hook(&a); player::hook(&a); today::hook(&a); videos::hook(&a); video::hook(&a); shorts::hook(&a); ideas::hook(&a); channel::hook(&a); jobs::hook(&a); commands::hook(&a); setup::hook(&a);
-    { use slint::winit_030::{WinitWindowAccessor, EventResult, winit::event::WindowEvent}; a.window().on_winit_window_event(|_, e| { match e { WindowEvent::HoveredFile(_) => over(true), WindowEvent::HoveredFileCancelled => over(false), WindowEvent::DroppedFile(f) => { over(false); video::add_files(vec![f.clone()]) } _ => {} } EventResult::Propagate }); }
+    let a = App::new().unwrap_or_else(|x| { eprintln!("The window can't open here: {x}"); std::process::exit(1) }); zoom::hook(&a); read::hook(&a); pics::hook(&a); shell::hook(&a); player::hook(&a); today::hook(&a); videos::hook(&a); video::hook(&a); shorts::hook(&a); ideas::hook(&a); channel::hook(&a); jobs::hook(&a); commands::hook(&a); setup::hook(&a);
+    { use slint::winit_030::{WinitWindowAccessor, EventResult, winit::event::WindowEvent}; let me = a.as_weak(); a.window().on_winit_window_event(move |_, e| { match e { WindowEvent::HoveredFile(_) => over(true), WindowEvent::HoveredFileCancelled => over(false), WindowEvent::DroppedFile(f) => { over(false); video::add_files(vec![f.clone()]) } _ => {} } me.upgrade().map_or(EventResult::Propagate, |a| zoom::event(&a, e)) }); }
     let r = remembered(); let (w, h) = arg("--size").and_then(|s| { let (w, h) = s.split_once('x')?; Some((w.parse().ok()?, h.parse().ok()?)) }).unwrap_or((r.f("width").unwrap_or(1280.) as f32, r.f("height").unwrap_or(820.) as f32)); a.window().set_size(slint::LogicalSize::new(w.max(640.), h.max(480.))); if r.b("maximized") { a.window().set_maximized(true) }
     // Closing the window drops everything it holds; the tray stays
     a.window().on_close_requested(|| { later(0, close); slint::CloseRequestResponse::HideWindow });
@@ -125,10 +125,10 @@ pub fn open(route: &str) {
     aside(|| { let up = || net::raw("GET", "/api/state", "", None).is_ok(); if up() { return true } let _ = std::process::Command::new("systemctl").args(["--user", "start", "phantom-app.service"]).output(); for _ in 0..40 { if up() { return true } std::thread::sleep(std::time::Duration::from_millis(500)) } false }, |up| if up { store::load("/api/state") });
 }
 pub fn close() {
-    let Some(a) = app() else { return }; let (max, s) = (a.window().is_maximized(), a.window().size().to_logical(a.window().scale_factor())); if arg("--size").is_none() { remember(|r| { if !max { r["width"] = s.width.round().into(); r["height"] = s.height.round().into() } r["maximized"] = max.into() }) }
+    let Some(a) = app() else { return }; let (max, s) = (a.window().is_maximized(), a.window().size().to_logical(zoom::base(&a))); if arg("--size").is_none() && !a.window().is_fullscreen() { remember(|r| { if !max { r["width"] = s.width.round().into(); r["height"] = s.height.round().into() } r["maximized"] = max.into() }) }
     if matches!(shell::part(0).as_str(), "video") { video::leave() }
     player::close(); let _ = a.hide(); drop(a); APP.with_borrow_mut(|a| a.take()); shell::closed();
-    ROWS.with_borrow_mut(|r| r.clear()); store::forget(); pics::forget(); shell::give_back(); later(1500, || { shell::give_back(); if app().is_none() { shell::give_back_code() } })
+    ROWS.with_borrow_mut(|r| r.clear()); store::forget(); pics::forget(); zoom::forget(); shell::give_back(); later(1500, || { shell::give_back(); if app().is_none() { shell::give_back_code() } })
 }
 pub fn quit() { close(); let _ = slint::quit_event_loop(); }
 fn arg(name: &str) -> Option<String> { std::env::args().skip_while(|a| a != name).nth(1) }
@@ -145,6 +145,7 @@ pub fn start(args: &[String]) {
     let has = |a: &str| args.iter().any(|x| x == a); let route = args.iter().find(|a| a.starts_with(['/', '#'])).map_or("", |r| r.trim_start_matches('#')); let what = if has("--quit") { "--quit" } else if has("--quit-window") { "--quit-window" } else if has("--tray") { "--tray" } else { route };
     if knock(what) || what.starts_with("--quit") { return }
     unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, 128 << 10); libc::mallopt(libc::M_TRIM_THRESHOLD, 128 << 10); libc::mallopt(libc::M_ARENA_MAX, 2); }
+    let _ = slint::BackendSelector::new().with_winit_custom_application_handler(zoom::Late).select();
     let _ = slint::set_xdg_app_id("phantom"); listen();
     let tray = Tray::new().ok().filter(|t| t.show().is_ok()); if let Some(t) = &tray { t.on_open(|r| open(&r)); t.on_leave(quit); count(t.as_weak()) }
     if !has("--tray") { open(route) }

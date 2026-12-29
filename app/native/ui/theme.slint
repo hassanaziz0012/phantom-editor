@@ -28,6 +28,12 @@ export global Win {
     out property <length> page-w: min(w >= 1900px ? 1560px : 1360px, main-w);
     out property <length> pane: narrow ? 300px : 412px;       // the pane beside a form or player
     in property <string> mono: "monospace";
+    in-out property <length> seen-w: 1280px; in-out property <length> seen-h: 820px;   // what the window shows of it when it's zoomed
+}
+// The window's zoom: see ../src/ui/zoom.rs. A length on the page is drawn z times as big, and x and y are its corner on show
+export global View {
+    in property <float> z: 1; in property <length> x; in property <length> y; in property <bool> still; in property <bool> held;   // still: sizes are changing, so nothing follows the cursor. held: a finger that's part of a pinch, so no field takes it
+    callback step(int); callback look(length, length, length, length);
 }
 
 // ── Type. line = CSS line height / Roboto Flex's own (1.171875 of the size) ──

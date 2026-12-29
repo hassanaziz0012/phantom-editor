@@ -124,7 +124,7 @@ pub fn fill(a: &App, st: &Value) {
             let now = value(&id, "outline"); let dirty = S.with_borrow(|s| s.autos.get(&(id.clone(), "outline")).is_some_and(|a| a.dirty)); let at = mtime(p); if !dirty && now.text() == p.s("outline") && !at.is_null() { S.with_borrow_mut(|s| s.base = at) } else if S.with_borrow(|s| s.base.is_null()) { S.with_borrow_mut(|s| s.base = at) }
             let words = now.text().split_whitespace().count(); v.set_words(format!("{}, about {} spoken", format::plural(words, "word"), format::plural(((words as f64 / 150.).round() as usize).max(1), "minute")).into()); v.set_outline_saved(saved(&id, "outline"));
             let no_cta = p["outline_has_cta"] == Value::Bool(false); let mut miss: Vec<String> = p.a("outline_missing_sections").iter().map(|s| format!("the {} section", s.text())).collect(); if no_cta { miss.push("a [LIKE / SUBSCRIBE] line".into()) }
-            v.set_missing(if miss.is_empty() { String::new() } else { format!("Still needs {}", miss.join(" and ")) }.into()); v.set_no_cta(no_cta); let theirs = S.with_borrow(|s| s.theirs.as_ref().map(|t| t.0.clone())); v.set_clash(theirs.is_some()); v.set_theirs(theirs.unwrap_or_default().into())
+            v.set_missing(if miss.is_empty() { String::new() } else { format!("Still needs {}", miss.join(" and ")) }.into()); v.set_no_cta(no_cta); let theirs = S.with_borrow(|s| s.theirs.as_ref().map(|t| t.0.clone())); v.set_clash(theirs.is_some()); v.set_theirs(theirs.unwrap_or_default().into()); read::changed(a, &v.get_outline())
         }
         _ => { player::close(); v.set_files(rows("video/files", p.a("files").iter().map(|f| FileRow { name: f.s("name").into(), kind: f.s("kind").into(), size: format::size(f.f("size")).into(), changed: format::ago(f.s("mtime")).into() }).collect())) }
     }
@@ -157,6 +157,8 @@ fn save_cuts(process: bool) {
     });
     if process && good.is_empty() && p.b("has_mistakes") { return shell::confirm(shell::Ask { title: "Process without cuts?".into(), body: "You marked mistakes in this recording. They would stay in the video.".into(), yes: "Process anyway".into(), ..Default::default() }, move |y| if y { go() }) } go()
 }
+/// The outline is on show, so there's something to read.
+pub fn reads() -> bool { shell::part(0) == "video" && app().is_some_and(|a| { let v = a.global::<Video>(); v.get_ready() && v.get_tab() == "outline" }) }
 pub fn key(k: &str) -> bool {
     let tab = app().map_or(String::new(), |a| a.global::<Video>().get_tab().into());
     match k { "i" if tab == "cuts" => cut_in(), "o" if tab == "cuts" => cut_out(), "Escape" if tab == "cuts" && S.with_borrow(|s| s.from.is_some()) => { S.with_borrow_mut(|s| { s.from = None; s.note.clear() }); refresh() } "Escape" => shell::go(&if tab == "upload" { video_route(&id(), "") } else { "/videos".into() }), _ => return false }

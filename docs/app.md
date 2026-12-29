@@ -43,6 +43,33 @@ settings and data.
 * Web links open in your browser.
 * No tray? Your panel needs to show StatusNotifier (AppIndicator) icons. GNOME needs an extension for that.
 
+## Zoom and full screen
+
+| | Touch | Mouse | Keys |
+|---|---|---|---|
+| Zoom any page (up to 800%) | Pinch | `Ctrl` + wheel | `Ctrl +`, `Ctrl -`, `Ctrl 0` |
+| Move around while zoomed | Drag with one or two fingers | Wheel (`Shift` for sideways), or drag with the middle button | |
+| Full screen | | | `F11` |
+
+Text stays sharp, and the bar at the bottom shows how far you are and brings you back.
+Pinching on a touchpad does nothing: the window toolkit doesn't pass it on yet on Linux. Use `Ctrl` and two-finger scrolling.
+
+## Reading while you record
+
+**Read full screen** on a video's Outline tab (or `Ctrl R` there) shows `outline.md` as big words, the line you're
+on lit up and always at the same height near the top of the screen. It splits paragraphs into sentences and hides the Markdown marks.
+
+| | |
+|---|---|
+| Next line | `Space`, `↓`, `Page Down` (also a presenter remote), or tap a line |
+| Line before | `↑`, `Page Up` |
+| Bigger or smaller words (50% to 2000%) | Pinch, `Ctrl` + wheel, or `+` `-` `0` |
+| Scroll freely | Drag, or the wheel |
+| Light up one line or all | `F` |
+| Close | `Esc` |
+
+Bigger words wrap to the screen, so there's never anything to the side. The size is remembered on each computer.
+
 ## Memory
 
 It stays under 100 MB with everything open. A very heavy file (4K, or some screen recordings) first plays
