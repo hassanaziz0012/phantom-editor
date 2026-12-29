@@ -59,6 +59,8 @@ Pinching on a touchpad does nothing: the window toolkit doesn't pass it on yet o
 **Read full screen** on a video's Outline tab (or `Ctrl R` there) shows `outline.md` as big words, the line you're
 on lit up and always at the same height near the top of the screen. It splits paragraphs into sentences and hides the Markdown marks.
 
+![The reading view at 150%](app-reading.png)
+
 | | |
 |---|---|
 | Next line | `Space`, `↓`, `Page Down` (also a presenter remote), or tap a line |

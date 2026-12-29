@@ -13,11 +13,12 @@ component Row inherits Rectangle {
     in property <Line> l; in property <length> em; in property <float> lit; in property <bool> on; callback clicked;
     out property <length> gap: l.kind == 1 ? em * 1.1 : l.kind == 3 ? em * 0.9 : l.near ? em * 0.28 : em * 0.72;
     out property <length> words: t.height + 2 * box;
-    property <length> start: l.kind == 3 ? 0px : l.deep * em * 0.8 + (l.space ? em * (l.lead.character-count > 1 ? 1.5 : 1.1) : 0px); property <length> box: l.kind == 3 ? em * 0.45 : 0px;
+    property <length> in: min(em, self.width * 0.055);   // very big words need the width more than the list does
+    property <length> start: l.kind == 3 ? 0px : l.deep * in * 0.8 + (l.space ? in * (l.lead.character-count > 1 ? 1.5 : 1.1) : 0px); property <length> box: l.kind == 3 ? em * 0.45 : 0px;
     property <color> ink: (l.kind == 1 ? C.primary : l.kind == 3 ? C.on-attention : C.text).mix(C.surface, 0.36 + 0.64 * lit);
     height: gap + words; clip: false;
     if l.kind == 3: Rectangle { y: root.gap; height: root.words; border-radius: min(28px, root.em * 0.7); background: C.attention.mix(C.surface, 0.4 + 0.6 * root.lit); }
-    if l.lead != "": Text { x: root.start - self.width; y: root.gap; width: root.em * (l.lead.character-count > 1 ? 1.5 : 1.1); text: l.lead; color: C.primary.mix(C.surface, 0.36 + 0.64 * root.lit); font-family: "Phantom 750"; font-size: root.em; line-height-factor: 1.12; }
+    if l.lead != "": Text { x: root.start - self.width; y: root.gap; height: root.em * 1.3125; width: root.in * (l.lead.character-count > 1 ? 1.5 : 1.1); vertical-alignment: center; text: l.lead; color: C.primary.mix(C.surface, 0.36 + 0.64 * root.lit); font-family: "Phantom 750"; font-size: root.in; }
     t := Text { x: root.start + root.box; y: root.gap + root.box; width: root.width - root.start - 2 * root.box; height: self.preferred-height; text: l.text; wrap: word-wrap; color: root.ink; line-height-factor: 1.12;
         font-family: l.kind == 1 || l.kind == 2 ? "Phantom 800" : "Phantom 650"; font-size: l.kind == 1 ? root.em * 0.62 : root.em; }
     TouchArea { enabled: root.on; mouse-cursor: Read.bare ? MouseCursor.none : pointer; clicked => { root.clicked(); } }

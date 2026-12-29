@@ -115,7 +115,7 @@ fn keep() { let turn = next_id(); S.with_borrow_mut(|s| s.turn = turn); later(60
 // ── Opening and closing ────────────────────────────────────────────────────
 thread_local! { static STIRRED: Cell<u64> = const { Cell::new(0) }; }
 /// The buttons show while something moves, then leave the words alone.
-pub fn stir() { let Some(a) = app() else { return }; let t = next_id(); STIRRED.set(t); a.global::<Read>().set_bare(false); later(3000, move || if STIRRED.get() == t && let Some(a) = app() && on(&a) { a.global::<Read>().set_bare(true) }) }
+pub fn stir() { let Some(a) = app() else { return }; let t = next_id(); STIRRED.set(t); a.global::<Read>().set_bare(false); later(3000, move || if STIRRED.get() == t && let Some(a) = app() && on(&a) { a.global::<Read>().set_bare(true); a.global::<Do>().set_tip_on(false) }) }
 /// Read this video's outline. It opens where he left it as long as the window was open.
 pub fn open(id: &str) {
     let Some(a) = app() else { return }; if on(&a) { return } let text = a.global::<Video>().get_outline().to_string(); let r = a.global::<Read>();
