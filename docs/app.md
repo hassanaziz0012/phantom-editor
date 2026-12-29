@@ -70,6 +70,12 @@ on lit up and always at the same height near the top of the screen. It splits pa
 
 Bigger words wrap to the screen, so there's never anything to the side. The size is remembered on each computer.
 
+## Titles
+
+One click on a title uses it. **Undo** in the message puts the one before back. Every title a video had stays in its
+`metadata.json` (`previousTitles`, the latest last), also after a restart: the list marks the previous one, and your own
+that aren't among the ideas are under "Titles it had before". Click one to use it again.
+
 ## Memory
 
 It stays under 100 MB with everything open. A very heavy file (4K, or some screen recordings) first plays

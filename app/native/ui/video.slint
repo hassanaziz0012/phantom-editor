@@ -6,7 +6,7 @@ import { Read } from "read.slint";
 
 export struct Flag { at: string, kind: string, text: string, note: string, cut: bool }
 export struct CutRow { a: string, b: string, len: string, bad: string }
-export struct TitleRow { rank: string, title: string, total: string, long: bool, on: bool }
+export struct TitleRow { rank: string, title: string, total: string, long: bool, on: bool, last: bool }   // last: the title before the one it has now
 export struct LinkRow { name: string, url: string, hint: string }
 export struct FileRow { name: string, kind: string, size: string, changed: string }
 export struct PostRow { name: string, note: string, failed: bool, send: string, skip: bool }
@@ -23,7 +23,7 @@ export global Video {
     in property <string> no-cuts; in property <[CutRow]> cuts; in property <string> cuts-total; in property <string> cuts-note; in-out property <bool> skip: true; callback set-skip(bool); in property <bool> cut-open; callback cut-in; callback cut-out; callback cut-play(int); callback cut-edit(int, bool, string); callback cut-drop(int); callback cut-add;
     in property <bool> cuts-go; in property <bool> cuts-bad; in property <bool> cuts-dirty; in property <string> cuts-hint; callback cuts-save(bool); in property <[Flag]> mistakes; callback play-mistake(int);
     // title and thumbnail
-    in property <bool> unsure; in-out property <string> own; in property <int> own-length; in property <string> now; in property <[TitleRow]> titles; in property <string> keep; callback own-edited; callback use(string); callback use-own;
+    in property <bool> unsure; in-out property <string> own; in property <int> own-length; in property <string> now; in property <[TitleRow]> titles; in property <[TitleRow]> earlier; in property <string> keep; callback own-edited; callback use(string); callback use-own;
     in property <string> card-title; in property <string> card-thumb; in property <string> card-dur; in property <string> card-date; in property <[string]> thumbs; callback pick-picture; callback view(string); in-out property <bool> over; callback ask-claude;
     // details
     in-out property <string> desc; in-out property <string> stamps; in-out property <string> post; in property <string> date; in property <[LinkRow]> links; callback edited(string, string); callback left(string); callback link-edit(int, bool, string); callback link-drop(int); callback link-add;
@@ -107,6 +107,13 @@ component Cuts inherits HorizontalLayout {
 component YtCard inherits VerticalLayout { in property <string> date: Video.card-date; property <length> w: Win.pane - (Win.narrow ? 40px : 48px); alignment: start; spacing: 12px;
     Thumb { width: root.w; height: root.w * 9 / 16; url: Video.card-thumb; dur: Video.card-dur; }
     VerticalLayout { Title { text: Video.card-title; wrap: word-wrap; min-width: 0px; } Rectangle { height: 2px; } Body { text: "Your channel"; color: C.dim; } Body { text: root.date; color: C.dim; } } }
+component TitlePick inherits Rectangle { in property <TitleRow> t; in property <bool> first; in property <bool> end; min-height: 44px; background: root.t.on ? C.second : C.container; property <color> ink: root.t.on ? C.on-second : C.text;
+    border-top-left-radius: first ? 28px : 6px; border-top-right-radius: self.border-top-left-radius; border-bottom-left-radius: end ? 28px : 6px; border-bottom-right-radius: self.border-bottom-left-radius;
+    HorizontalLayout { padding: 10px; padding-left: 16px; padding-right: 16px; spacing: 12px;
+        if root.t.on || root.t.rank == "": VerticalLayout { width: 24px; alignment: center; HorizontalLayout { alignment: center; Ic { n: root.t.on ? "check" : "undo"; ink: root.t.on ? root.ink : C.dim; } } } if !root.t.on && root.t.rank != "": Body { width: 24px; text: root.t.rank; color: C.dim; horizontal-alignment: center; }
+        if root.t.on: Strong { text: root.t.title; color: root.ink; horizontal-stretch: 1; wrap: word-wrap; min-width: 0px; } if !root.t.on: Body { text: root.t.title; horizontal-stretch: 1; wrap: word-wrap; min-width: 0px; }
+        if root.t.last: Label { text: "previous"; color: C.primary; } if root.t.long: Label { text: "too long"; color: C.error; } if root.t.rank != "": Strong { width: 40px; text: root.t.total; color: root.ink; horizontal-alignment: right; } }
+    Layer { width: 100%; height: 100%; border-top-left-radius: root.border-top-left-radius; border-top-right-radius: root.border-top-right-radius; border-bottom-left-radius: root.border-bottom-left-radius; border-bottom-right-radius: root.border-bottom-right-radius; ink: root.ink; hover: tp.hover; press: tp.down || tp.focused; } Ring { on: tp.focused; r: 8px; } tp := Press { width: 100%; height: 100%; name: root.t.title; clicked => { Video.use(root.t.title); } } }
 component PackageTab inherits HorizontalLayout {
     in property <length> w; property <length> left: w - Win.pane - 24px; spacing: 24px; width: w;
     VerticalLayout { alignment: start; width: root.left;
@@ -116,13 +123,9 @@ component PackageTab inherits HorizontalLayout {
         HorizontalLayout { spacing: 8px; Field { horizontal-stretch: 1; name: "Your own title"; hint: Video.now == "" ? "Type a title" : Video.now; text <=> Video.own; bad: Video.own-length > 100; edited => { Video.own-edited(); } accepted => { Video.use-own(); } } use := Btn { label: "Use it"; enabled: Video.own-length > 0 && Video.own-length <= 100; clicked => { Video.use-own(); } } }
         Rectangle { height: 16px; }
         if Video.titles.length == 0: Say { text: "Title ideas show up here once the video is processed."; }
-        VerticalLayout { spacing: 3px; for t[i] in Video.titles: Rectangle { min-height: 44px; background: t.on ? C.second : C.container; property <bool> last: i == Video.titles.length - 1; property <color> ink: t.on ? C.on-second : C.text;
-            border-top-left-radius: i == 0 ? 28px : 6px; border-top-right-radius: self.border-top-left-radius; border-bottom-left-radius: last ? 28px : 6px; border-bottom-right-radius: self.border-bottom-left-radius;
-            HorizontalLayout { padding: 10px; padding-left: 16px; padding-right: 16px; spacing: 12px;
-                if t.on: VerticalLayout { width: 24px; alignment: center; HorizontalLayout { alignment: center; Ic { n: "check"; ink: ink; } } } if !t.on: Body { width: 24px; text: t.rank; color: C.dim; horizontal-alignment: center; }
-                if t.on: Strong { text: t.title; color: ink; horizontal-stretch: 1; wrap: word-wrap; min-width: 0px; } if !t.on: Body { text: t.title; horizontal-stretch: 1; wrap: word-wrap; min-width: 0px; }
-                if t.long: Label { text: "too long"; color: C.error; } Strong { width: 40px; text: t.total; color: ink; horizontal-alignment: right; } }
-            Layer { width: 100%; height: 100%; border-radius: 6px; ink: ink; hover: tp.hover; press: tp.down || tp.focused; } Ring { on: tp.focused; r: 8px; } tp := Press { width: 100%; height: 100%; name: t.title; clicked => { Video.use(t.title); } } } }
+        VerticalLayout { spacing: 3px; for t[i] in Video.titles: TitlePick { t: t; first: i == 0; end: i == Video.titles.length - 1; } }
+        if Video.earlier.length > 0: VerticalLayout { padding-top: 20px; spacing: 6px; Strong { text: "Titles it had before"; color: C.dim; }
+            VerticalLayout { spacing: 3px; for t[i] in Video.earlier: TitlePick { t: t; first: i == 0; end: i == Video.earlier.length - 1; } } }
         Rectangle { height: 16px; }
         if Video.keep != "": HorizontalLayout { alignment: start; Btn { kind: "go"; label: Video.keep; clicked => { Video.use(Video.now); } } } }
     VerticalLayout { alignment: start; width: Win.pane; Panel {

@@ -452,12 +452,38 @@ def test_edits_to_files(app):
     os.chmod(folder / "metadata.json", 0o640)
     ok(app.ask("PATCH", HERE + "/metadata", {"title": "Ünï 🎬"}))
     text = (folder / "metadata.json").read_text()
-    assert json.loads(text) == {**METADATA, "title": "Ünï 🎬", "mine": {"kept": 1}} and "Ünï 🎬" in text and (folder / "metadata.json").stat().st_mode & 0o777 == 0o640
+    assert json.loads(text) == {**METADATA, "title": "Ünï 🎬", "mine": {"kept": 1}, "previousTitles": ["A good title"]} and "Ünï 🎬" in text and (folder / "metadata.json").stat().st_mode & 0o777 == 0o640
     (folder / "metadata.json").write_text("{broken")
     assert app.ask("PATCH", HERE + "/metadata", {"title": "x"})[0] >= 400 and (folder / "metadata.json").read_text() == "{broken"
     base = app.get(HERE)["outline_mtime"]
     write(folder / "outline.md", "changed elsewhere", 5)
     assert app.ask("PUT", HERE + "/outline", {"text": "mine", "base_mtime": base})[0] == 409 and (folder / "outline.md").read_text() == "changed elsewhere"
+
+
+def test_a_replaced_title_is_kept(app):
+    folder = project(app, metadata={**METADATA, "title": "My own words", "titleReviewed": False, "titles": [{"rank": 1, "title": "Idea one", "total": 13}, {"rank": 2, "title": "Idea two", "total": 12}]})
+    saved = lambda: json.loads((folder / "metadata.json").read_text())
+    title = lambda t, **more: ok(app.ask("PATCH", HERE + "/metadata", {"title": t, **more}))
+    title("Idea one")
+    assert (saved()["title"], saved()["titleReviewed"], saved()["previousTitles"]) == ("Idea one", True, ["My own words"])
+    title("Idea one")
+    assert saved()["previousTitles"] == ["My own words"], "the same title again replaces nothing"
+    title("Idea two")
+    app.stop()
+    app.start()
+    assert app.get(HERE)["metadata"]["previousTitles"] == ["My own words", "Idea one"]
+    title("My own words", titleReviewed=False)  # what undo sends: also that nobody had approved it yet
+    assert (saved()["title"], saved()["titleReviewed"], saved()["previousTitles"]) == ("My own words", False, ["Idea one", "Idea two"])
+    before = saved()
+    refused(app.ask("PATCH", HERE + "/metadata", {"titleReviewed": True}), "titleReviewed")
+    refused(app.ask("PATCH", HERE + "/metadata", {"title": " "}), "empty")
+    assert saved() == before
+
+
+def test_a_replaced_thumbnail_is_kept(app):
+    folder = project(app, thumb=b"mine")
+    ok(app.ask("POST", HERE + "/thumbnail?name=new.png", b"\x89PNG\r\n\x1a\nnew"))
+    assert (folder / "thumbnail-old.png").read_bytes() == b"mine" and (folder / "thumbnail.png").read_bytes().endswith(b"new")
 
 
 def test_only_the_window_gets_in(app):
