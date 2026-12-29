@@ -104,7 +104,9 @@ pub fn fill(a: &App, st: &Value) {
         }
         "package" => {
             player::close(); let now = or(m.s("title"), p.s("title")); v.set_now(now.into()); v.set_unsure(unsure && !now.is_empty()); let own = v.get_own(); let own = own.trim(); v.set_own_length(own.chars().count() as i32);
-            v.set_titles(rows("video/titles", p.a("titles").iter().map(|t| TitleRow { rank: num(&t["rank"]).into(), title: t.s("title").into(), total: num(&t["total"]).into(), long: t.s("title").chars().count() > 100, on: t.s("title") == now }).collect()));
+            let had: Vec<&str> = m.a("previousTitles").iter().rev().filter_map(|t| t.as_str()).filter(|t| *t != now).collect(); let last = had.first().copied();
+            v.set_titles(rows("video/titles", p.a("titles").iter().map(|t| TitleRow { rank: num(&t["rank"]).into(), title: t.s("title").into(), total: num(&t["total"]).into(), long: t.s("title").chars().count() > 100, on: t.s("title") == now, last: last == Some(t.s("title")) }).collect()));
+            v.set_earlier(rows("video/earlier", had.iter().filter(|h| !p.a("titles").iter().any(|t| t.s("title") == **h)).map(|h| TitleRow { title: (*h).into(), last: last == Some(*h), ..Default::default() }).collect()));
             v.set_keep(if unsure && !now.is_empty() { format!("Keep \"{}\"", if now.chars().count() > 40 { now.chars().take(40).collect::<String>() + "…" } else { now.into() }) } else { String::new() }.into());
             card(&v, p, or(own, now)); v.set_card_date("Not published yet".into());
             v.set_thumbs(rows("video/thumbs", p.a("thumbnails").iter().map(|t| fresh(p, &format!("/media/{}/{}", net::enc(&id), net::enc(t.text()))).into()).collect()))
@@ -165,8 +167,18 @@ pub fn key(k: &str) -> bool {
 
 // ── Title and thumbnail ────────────────────────────────────────────────────
 fn use_title(title: &str) {
-    let (id, title) = (id(), title.trim().to_string()); if title.is_empty() { return }
-    tell("PATCH", format!("{}/metadata", project_path(&id)), json!({ "title": title }), move |_| { store::patch(&project_path(&id), |d| { d["title"] = title.as_str().into(); d["title_reviewed"] = true.into(); if !d["metadata"].is_object() { d["metadata"] = json!({}) } d["metadata"]["title"] = title.as_str().into() }); if let Some(a) = app() { a.global::<Video>().set_own("".into()) } shell::note("Title set", &title); store::load(&project_path(&id)) })
+    let (id, title) = (id(), title.trim().to_string()); if title.is_empty() { return } let Some(p) = data() else { return }; let old = or(p["metadata"].s("title"), p.s("title")).trim().to_string(); let unsure = p["title_reviewed"] == Value::Bool(false);
+    let typed = app().map_or(String::new(), |a| a.global::<Video>().get_own().trim().to_string()); let typed = if typed == title { String::new() } else { typed }; // typed but not used yet: undo gives it back
+    set_title(id.clone(), title.clone(), true, move || {
+        if let Some(a) = app() && self::id() == id { a.global::<Video>().set_own("".into()) } if old.is_empty() || old == title { return shell::note("Title set", &title) }
+        shell::toast(shell::Say { title: "Title changed".into(), body: format!("It was \"{old}\""), undo: Some(Box::new(move || set_title(id.clone(), old.clone(), !unsure, move || {
+            if let Some(a) = app() && self::id() == id && a.global::<Video>().get_own().is_empty() { a.global::<Video>().set_own(typed.into()); refresh() } shell::note("Title put back", &old)
+        }))), ..Default::default() })
+    })
+}
+fn set_title(id: String, title: String, reviewed: bool, done: impl FnOnce() + 'static) {
+    let mut c = json!({ "title": title }); if !reviewed { c["titleReviewed"] = false.into() }
+    tell("PATCH", format!("{}/metadata", project_path(&id)), c, move |r| { store::patch(&project_path(&id), |d| { d["title"] = title.as_str().into(); d["title_reviewed"] = reviewed.into(); if r["metadata"].is_object() { d["metadata"] = r["metadata"].clone() } }); done(); store::load(&project_path(&id)) })
 }
 /// Pictures dropped, pasted or chosen, by name and content.
 pub fn add_pictures(all: Vec<(String, Vec<u8>)>) {

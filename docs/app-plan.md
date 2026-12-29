@@ -105,7 +105,7 @@ Project `id` = folder name (URL-encoded in paths). Times are ISO 8601 with offse
 | Call | Body | Does |
 |---|---|---|
 | `POST /api/projects` | `{name, idea_id?}` | New project folder with an outline.md template; an idea's text goes in as notes |
-| `PATCH /api/projects/<id>/metadata` | any of `title, description, tweetTemplate, publishDate, resources, timestamps` | Merges into metadata.json (atomic); a title sets `titleReviewed` true |
+| `PATCH /api/projects/<id>/metadata` | any of `title, description, tweetTemplate, publishDate, resources, timestamps` | Merges into metadata.json (atomic); a title sets `titleReviewed` true (or false, if that is sent with it) and the one it replaces is kept in `previousTitles`, the latest last |
 | `PUT /api/projects/<id>/outline` | `{text, base_mtime}` | Saves outline.md; 409 if the file changed since `base_mtime` |
 | `PUT /api/projects/<id>/cuts` | `{cuts:[{start,end}], process: bool}` | Writes cuts.txt; `process` also starts processing |
 | `POST /api/projects/<id>/thumbnail` | raw image body, `?name=` | Saves as `thumbnail.<ext>` (an existing one is renamed, never overwritten) |

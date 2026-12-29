@@ -43,6 +43,12 @@ settings and data.
 * Web links open in your browser.
 * No tray? Your panel needs to show StatusNotifier (AppIndicator) icons. GNOME needs an extension for that.
 
+## Titles
+
+One click on a title uses it. **Undo** in the message puts the one before back. Every title a video had stays in its
+`metadata.json` (`previousTitles`, the latest last), also after a restart: the list marks the previous one, and your own
+that aren't among the ideas are under "Titles it had before". Click one to use it again.
+
 ## Memory
 
 It stays under 100 MB with everything open. A very heavy file (4K, or some screen recordings) first plays
