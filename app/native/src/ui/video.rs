@@ -108,7 +108,7 @@ pub fn fill(a: &App, st: &Value) {
             v.set_titles(rows("video/titles", p.a("titles").iter().map(|t| TitleRow { rank: num(&t["rank"]).into(), title: t.s("title").into(), total: num(&t["total"]).into(), long: t.s("title").chars().count() > 100, on: t.s("title") == now, last: last == Some(t.s("title")) }).collect()));
             v.set_earlier(rows("video/earlier", had.iter().filter(|h| !p.a("titles").iter().any(|t| t.s("title") == **h)).map(|h| TitleRow { title: (*h).into(), last: last == Some(*h), ..Default::default() }).collect()));
             v.set_keep(if unsure && !now.is_empty() { format!("Keep \"{}\"", if now.chars().count() > 40 { now.chars().take(40).collect::<String>() + "…" } else { now.into() }) } else { String::new() }.into());
-            card(&v, p, or(own, now)); v.set_card_date("Not published yet".into());
+            card(&v, p, or(own, now)); v.set_card_date(published(p).into());
             v.set_thumbs(rows("video/thumbs", p.a("thumbnails").iter().map(|t| fresh(p, &format!("/media/{}/{}", net::enc(&id), net::enc(t.text()))).into()).collect()))
         }
         "details" => {
@@ -135,6 +135,12 @@ pub fn fill(a: &App, st: &Value) {
 fn num(v: &Value) -> String { match v { Value::Null => String::new(), Value::String(s) => s.clone(), v => v.to_string().trim_end_matches(".0").into() } }
 /// A picture's address with its file's time on it: a new picture under the same name shows at once.
 fn fresh(p: &Value, url: &str) -> String { let file = p.a("files").iter().find(|f| !url.contains('?') && url.rsplit('/').next() == Some(net::enc(f.s("name")).as_str())); file.map_or(url.into(), |f| format!("{url}?v={}", net::enc(f.s("mtime")))) }
+/// The line under the card's title: whether the video is on YouTube, and since or from when.
+fn published(p: &Value) -> String {
+    if !p.b("yt_url") { return "Not published yet".into() }
+    let at = format::pub_date(p.s("scheduled_date")); if format::future(&at) { return format!("Goes public {}", format::when(&at)) }
+    let on = or(p.s("scheduled_date"), p.s("uploaded_date")); if on.is_empty() { "Published".into() } else { format!("Published {}", format::day(on)) }
+}
 fn card(v: &Video, p: &Value, title: &str) { v.set_card_title(or(title, "No title yet").into()); v.set_card_thumb(fresh(p, or(p["upload"].s("thumbnail"), p.s("thumb"))).into()); v.set_card_dur(p.f("duration").map_or(String::new(), |d| format::clock(Some(d), false)).into()) }
 fn flags(p: &Value) -> Vec<(&'static str, &Value)> { let s = &p["summary"]; let mut all: Vec<_> = s.a("review").iter().map(|f| ("review", f)).chain(s.a("repetition").iter().map(|f| ("repetition", f))).collect(); all.sort_by(|a, b| a.1.f("start").unwrap_or(0.).total_cmp(&b.1.f("start").unwrap_or(0.))); all }
 fn was(p: &Value) -> Vec<(String, String)> { p.a("cuts").iter().map(|c| (cl(c, "start", true), cl(c, "end", true))).collect() }
