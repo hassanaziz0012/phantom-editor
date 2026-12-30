@@ -50,7 +50,7 @@ vaapi_ok() {
 # (--quality delivery); only the encoder moves. bin/ffmpeg-hf points HyperFrames' VAAPI at the right device.
 hf_render() {
   local gpu=()
-  if vaapi_ok; then gpu=(--gpu); export PHANTOM_VAAPI_DEVICE="$VAAPI_DEVICE"; export FFMPEG_PATH="$KIT/bin/ffmpeg-hf"; fi
+  if vaapi_ok; then gpu=(--gpu); export PHANTOM_VAAPI_DEVICE="$VAAPI_DEVICE"; export HYPERFRAMES_FFMPEG_PATH="$KIT/bin/ffmpeg-hf"; fi
   "$HF" render -c "$1" -o "$2" --quality delivery --crf "$3" "${gpu[@]}" --quiet -w "${RENDER_WORKERS:-auto}" > research/render.log 2>&1 \
     || { echo "RENDER FAILED, see research/render.log"; rg -i "error|fail" research/render.log | tail -5; exit 1; }
 }
