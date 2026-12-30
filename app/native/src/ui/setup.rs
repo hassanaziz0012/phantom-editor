@@ -18,7 +18,20 @@ pub fn fill(a: &App, st: &Value) {
     v.set_peer_note(format!("{}. {}", if p.b("online") { "Connected".into() } else { format!("Offline, last seen {}", format::ago(p.s("last_seen"))) }, if p.b("syncing") { "Syncing now.".into() } else if p.b("last_sync") { format!("Last synced {}.", format::ago(p.s("last_sync"))) } else { "Not synced yet.".into() }).into());
     v.set_peer_problem(p.s("problem").into()); let n = p.i("conflicts"); v.set_conflicts(if n > 0 { format!("{} changed on both machines.", format::plural(n as usize, "file")) } else { String::new() }.into()); v.set_conflict_files(names(p.a("conflict_files")).into());
     let gone = p.a("deleted"); v.set_deleted(if gone.is_empty() { String::new() } else { format!("{} deleted on one machine only", format::many(gone.len(), "file or folder", "files or folders")) }.into()); v.set_deleted_files(names(gone).into());
-    v.set_version(format!("Version {}. The window is made with Slint.", env!("CARGO_PKG_VERSION")).into()); v.set_ready(true)
+    let u = &m["app"]; let n = &u["next"]; let own = u.s("version"); let (base, extra) = own.split_once('-').unwrap_or((own, "")); // 1.2.3-4-gabc1234: built here from later code
+    v.set_version(format!("{}. The window is made with Slint.", match (base, extra) { ("0.0.0" | "", _) => "Built on this computer".into(), (b, "") => format!("Version {b}"), (b, _) => format!("Version {b} and later changes, built on this computer") }).into());
+    let list = |t: &str| t.lines().map(|l| l.strip_prefix("- ").or(l.strip_prefix("* ")).map_or(l.trim_start_matches('#').trim().to_string(), |x| format!("• {x}"))).collect::<Vec<_>>().join("\n");
+    v.set_next(n.s("version").into()); v.set_next_state(n.s("state").into()); v.set_next_text(n.s("text").into()); v.set_next_notes(list(n.s("notes")).into()); v.set_notes(list(u.s("whats_new")).into());
+    v.set_checked(if u.b("problem") { u.s("problem").to_string() } else if u.b("checked") { format!("{} Checked {}.", if n.is_null() { "You have the newest version." } else { "" }, format::ago(u.s("checked"))).trim().into() } else { "Not checked yet.".into() }.into()); v.set_ready(true)
+}
+/// One click: the engine starts app/shell/update-app.sh, or waits for the work that's running.
+pub fn update() {
+    tell("POST", "/api/update", json!({ "do": "install" }), |u| { store::load("/api/state"); let n = &u["next"]; let v = n.s("version"); if n["state"] == "waiting" { shell::note(&format!("Version {v} is installed when the running work is done"), "") } else { shell::note(&format!("Installing version {v}"), "The app closes for a moment and comes back.") } })
+}
+/// Once after an update: say so.
+pub fn updated(now: &str) {
+    thread_local! { static TOLD: RefCell<String> = const { RefCell::new(String::new()) }; } if now.is_empty() || TOLD.with_borrow(|t| t == now) { return } TOLD.set(now.into()); let was = super::settings("version"); if was == now { return } super::set_setting("version", now);
+    if !was.is_empty() && !now.contains('-') { shell::toast_to(&format!("Updated to version {now}"), "See what's new in Settings.", "/settings") }
 }
 fn save(group: &str, key: &str, x: Value) {
     let part = if group.is_empty() { json!({ key: x }) } else { json!({ group: { key: x } }) }; let (g, k) = (group.to_string(), key.to_string()); store::patch(PATH, move |d| if g.is_empty() { d[k] = x } else { d[g][k] = x });
@@ -26,5 +39,7 @@ fn save(group: &str, key: &str, x: Value) {
 }
 pub fn hook(a: &App) {
     let v = a.global::<Settings>(); v.on_set_theme(|t| look::set(&t)); v.on_retry(|| store::load(PATH)); v.on_flip(|g, k, on| save(&g, &k, on.into())); v.on_set_daily(|t| save("notify", "daily_at", t.as_str().into())); v.on_set_goal(|n| save("", "schedule_goal_per_week", n.into())); v.on_set_model(|m| save("claude", "model", m.trim().into())); v.on_set_mode(|m| save("claude", "permission_mode", m.as_str().into()));
+    v.on_update(update); v.on_stop_waiting(|| tell("POST", "/api/update", json!({ "do": "wait no more" }), |_| store::load("/api/state")));
+    v.on_check(|| { if let Some(a) = app() { a.global::<Settings>().set_checking(true) } api("POST", "/api/update", Some(json!({ "do": "check" })), |r| { if let Some(a) = app() { a.global::<Settings>().set_checking(false) } if let Err(e) = r { shell::oops(&e) } store::load("/api/state") }) });
     v.on_sync(|| tell("POST", "/api/refresh", json!({ "what": "sync" }), |_| shell::note("Syncing now", "")));
 }

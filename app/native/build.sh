@@ -50,6 +50,14 @@ if [ "$(cat "$HERE/winit/patched/.made-from" 2>/dev/null)" != "$made_from" ]; th
     mv "$HERE/winit/patched.new" "$HERE/winit/patched"
 fi
 
+# The version it says it is: a release gives it (app/shell/release-app.sh). Built here, it's the release its code comes after, so this only
+# changes, and the app is only built again, when app/native did.
+if [ -z "${PHANTOM_VERSION:-}" ]; then
+    commit="$(git -C "$HERE" log -1 --format=%H -- . 2>/dev/null || true)"
+    PHANTOM_VERSION="$(git -C "$HERE" describe --tags --match 'v[0-9]*' ${commit:+"$commit"} 2>/dev/null || echo "0.0.0${commit:+-${commit:0:7}}")"
+fi
+export PHANTOM_VERSION="${PHANTOM_VERSION#v}"
+
 echo "Building the app (the first time takes several minutes)..."
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$WORK/target}"
 cargo build --release --locked --quiet --manifest-path "$HERE/Cargo.toml"

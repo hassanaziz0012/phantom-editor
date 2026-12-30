@@ -120,14 +120,14 @@ pub fn open(route: &str) {
     let r = remembered(); let (w, h) = arg("--size").and_then(|s| { let (w, h) = s.split_once('x')?; Some((w.parse().ok()?, h.parse().ok()?)) }).unwrap_or((r.f("width").unwrap_or(1280.) as f32, r.f("height").unwrap_or(820.) as f32)); a.window().set_size(slint::LogicalSize::new(w.max(640.), h.max(480.))); if r.b("maximized") { a.window().set_maximized(true) }
     // Closing the window drops everything it holds; the tray stays
     a.window().on_close_requested(|| { later(0, close); slint::CloseRequestResponse::HideWindow });
-    APP.with_borrow_mut(|x| *x = Some(a.clone_strong())); if shell::route().is_empty() { shell::go("/today") } shell::enter_now(); shell::fill(&a); a.show().expect("show"); shell::give_back(); if new { shell::new_video(None) }
+    APP.with_borrow_mut(|x| *x = Some(a.clone_strong())); if shell::route().is_empty() { shell::go("/today") } shell::enter_now(); shell::fill(&a); a.show().expect("show"); let _ = std::fs::write(open_note(), ""); shell::give_back(); if new { shell::new_video(None) }
     // The engine is a service of its own; wake it if it isn't there
     aside(|| { let up = || net::raw("GET", "/api/state", "", None).is_ok(); if up() { return true } let _ = std::process::Command::new("systemctl").args(["--user", "start", "phantom-app.service"]).output(); for _ in 0..40 { if up() { return true } std::thread::sleep(std::time::Duration::from_millis(500)) } false }, |up| if up { store::load("/api/state") });
 }
 pub fn close() {
     let Some(a) = app() else { return }; let (max, s) = (a.window().is_maximized(), a.window().size().to_logical(zoom::base(&a))); if arg("--size").is_none() && !a.window().is_fullscreen() { remember(|r| { if !max { r["width"] = s.width.round().into(); r["height"] = s.height.round().into() } r["maximized"] = max.into() }) }
     if matches!(shell::part(0).as_str(), "video") { video::leave() }
-    player::close(); let _ = a.hide(); drop(a); APP.with_borrow_mut(|a| a.take()); shell::closed();
+    player::close(); let _ = std::fs::remove_file(open_note()); let _ = a.hide(); drop(a); APP.with_borrow_mut(|a| a.take()); shell::closed();
     ROWS.with_borrow_mut(|r| r.clear()); store::forget(); pics::forget(); zoom::forget(); shell::give_back(); later(1500, || { shell::give_back(); if app().is_none() { shell::give_back_code() } })
 }
 pub fn quit() { close(); let _ = slint::quit_event_loop(); }
@@ -135,6 +135,8 @@ fn arg(name: &str) -> Option<String> { std::env::args().skip_while(|a| a != name
 
 /// One window and one tray icon: a second start only tells the first what's wanted.
 fn door() -> std::path::PathBuf { std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, Into::into).join(format!("phantom-window-{}.sock", net::PORT.load(std::sync::atomic::Ordering::Relaxed))) }
+/// There while the window is open: an update brings it back (app/shell/update-app.sh).
+fn open_note() -> std::path::PathBuf { door().with_extension("open") }
 fn knock(what: &str) -> bool { use std::io::Write; std::os::unix::net::UnixStream::connect(door()).and_then(|mut s| s.write_all(format!("{what}\n").as_bytes())).is_ok() }
 fn listen() {
     let _ = std::fs::remove_file(door()); let Ok(l) = std::os::unix::net::UnixListener::bind(door()) else { return };
@@ -150,7 +152,7 @@ pub fn start(args: &[String]) {
     let tray = Tray::new().ok().filter(|t| t.show().is_ok()); if let Some(t) = &tray { t.on_open(|r| open(&r)); t.on_leave(quit); count(t.as_weak()) }
     if !has("--tray") { open(route) }
     let _ = std::thread::Builder::new().stack_size(256 << 10).name("events".into()).spawn(|| loop {
-        let _ = net::events(|n, d| { let n = n.to_string(); let _ = slint::invoke_from_event_loop(move || if app().is_some() { if n.is_empty() { shell::link(true) } else { store::event(&n, d) } }); });
+        let _ = net::events(|n, d| { let n = n.to_string(); let _ = slint::invoke_from_event_loop(move || if n.is_empty() { shell::link(true) } else if app().is_some() { store::event(&n, d) }); });
         let _ = slint::invoke_from_event_loop(|| shell::link(false)); std::thread::sleep(std::time::Duration::from_secs(2));
     });
     slint::run_event_loop_until_quit().expect("event loop"); let _ = std::fs::remove_file(door());

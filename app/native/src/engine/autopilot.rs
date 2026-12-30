@@ -16,7 +16,7 @@ pub fn label(c: &str) -> &'static str { CHANNELS.iter().find(|x| x.0 == c).map_o
 /// Running on a battery below 30 percent.
 fn battery_low() -> bool { listed(Path::new("/sys/class/power_supply")).iter().any(|s| { let r = |f: &str| read_text(&s.join(f)).trim().to_string(); r("type") == "Battery" && r("status") == "Discharging" && r("capacity").parse::<i32>().is_ok_and(|c| c < 30) }) }
 /// An edit started from a terminal or by Claude: two at once would fight for the processor.
-fn edit_running_elsewhere() -> bool { fs::read_dir("/proc").into_iter().flatten().flatten().any(|d| d.file_name().as_encoded_bytes()[0].is_ascii_digit() && fs::read(d.path().join("cmdline")).is_ok_and(|c| c.split(|b| *b == 0).any(|w| w == b"projects.process_video"))) }
+pub fn edit_running_elsewhere() -> bool { fs::read_dir("/proc").into_iter().flatten().flatten().any(|d| d.file_name().as_encoded_bytes()[0].is_ascii_digit() && fs::read(d.path().join("cmdline")).is_ok_and(|c| c.split(|b| *b == 0).any(|w| w == b"projects.process_video"))) }
 
 pub struct Autopilot { file: PathBuf, s: Mutex<State>, stop: Mutex<bool>, bell: Condvar }
 struct State { disk: Value, seen: HashMap<String, (Value, Instant)>, today: Option<Vec<Value>> }

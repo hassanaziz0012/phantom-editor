@@ -8,7 +8,7 @@ pub const NAV: [(&str, &str, &str); 8] = [("today", "Today", "t"), ("videos", "V
 #[derive(Default)] pub struct Say { pub title: String, pub body: String, pub error: bool, pub route: String, pub undo: Option<Box<dyn FnOnce()>> }
 struct Shown { id: i32, say: Say }
 struct State { route: Vec<String>, before: Vec<Vec<String>>, g: Option<Instant>, toasts: Vec<Shown>, answer: Option<Box<dyn FnOnce(bool)>>, idea: Option<Value>, link: bool, hits: Vec<Goes> }
-#[derive(Clone)] enum Goes { Route(String), Over(&'static str), Refresh(&'static str, &'static str), Theme(&'static str) }
+#[derive(Clone)] enum Goes { Route(String), Over(&'static str), Refresh(&'static str, &'static str), Theme(&'static str), Update }
 thread_local! { static S: RefCell<State> = const { RefCell::new(State { route: vec![], before: vec![], g: None, toasts: vec![], answer: None, idea: None, link: true, hits: vec![] }) }; }
 
 // ── Routes ─────────────────────────────────────────────────────────────────
@@ -54,6 +54,9 @@ pub fn fill(a: &App) {
     sh.set_has_machine(m.is_object()); sh.set_away(away); sh.set_peer_off(away); sh.set_peer_name(peer.s("name").into());
     let (name, note) = if m.b("demo") { ("Demo data".into(), "nothing here is real".into()) } else { (m.s("name").to_string(), if peer.is_object() { if peer.b("syncing") { "syncing".into() } else { format!("{} {}", peer.s("name"), if peer.b("online") { "connected" } else { "offline" }) } } else if m.s("role") == "pc" { "this PC".into() } else { "this laptop".to_string() }) };
     sh.set_machine(name.into()); sh.set_machine_note(note.into());
+    let u = &m["app"]["next"]; let v = u.s("version"); sh.set_update(v.into()); sh.set_update_state(u.s("state").into());
+    sh.set_update_tip(match u.s("state") { "failed" => format!("Version {v} wasn't installed. See why"), "running" => format!("Installing version {v}"), "waiting" => format!("Version {v} is installed when the running work is done"), _ => format!("Install version {v}. The app closes for a moment and comes back") }.into());
+    if m.is_object() { setup::updated(m["app"].s("version")) }
     let waits = jobs.iter().filter(|j| j.s("status") == "waiting_pc").count();
     if away { sh.set_peer_note(format!("Last seen {}. Outlines, titles, ideas and Shorts picks still save here. Processing and rendering wait for it{}.", format::ago(peer.s("last_seen")), if waits > 0 { format!(" ({waits} waiting)") } else { String::new() }).into()) }
     let title = match page { "video" | "upload" => r.get(1).cloned().unwrap_or_default(), p => NAV.iter().find(|n| n.0 == p).map_or("Phantom", |n| n.1).to_string() };
@@ -107,6 +110,7 @@ fn search(a: &App) {
     for (k, label, key) in NAV { let mut h = hit(label, "Screen", k); h.key1 = "G".into(); h.key2 = key.to_uppercase().into(); all.push((h, String::new(), Goes::Route(format!("/{k}")))) }
     for (text, icon, to) in [("New video", "plus", Goes::Over("new")), ("Custom outline", "folder", Goes::Over("outline")), ("Approve rendered Shorts", "shorts", Goes::Route("/shorts/approve".into())), ("Refresh channel numbers", "refresh", Goes::Refresh("channel", "Refreshing channel numbers")), ("Refresh ideas and Shorts", "refresh", Goes::Refresh("sheets", "Refreshing ideas and Shorts")), ("Keyboard shortcuts", "keys", Goes::Over("keys"))] {
         let mut h = hit(text, "Action", icon); if icon == "keys" { h.key1 = "?".into() } all.push((h, String::new(), to)) }
+    if let Some(v) = store::data("/api/state").map(|s| s["machine"]["app"]["next"].s("version").to_string()).filter(|v| !v.is_empty()) { all.push((hit(&format!("Update to version {v}"), "Action", "refresh"), String::new(), Goes::Update)) }
     let theme = look::now(); for (k, text, icon) in look::PICKS { if k != theme { all.push((hit(text, "Action", icon), "mode".into(), Goes::Theme(k))) } }
     if let Some(d) = &data { for p in d.a("projects") { let mut h = hit(or(p.s("title"), p.s("name")), p.s("stage_name"), "image"); h.video = true; h.thumb = p.s("thumb").into(); all.push((h, p.s("name").into(), Goes::Route(video_route(p.s("id"), "")))) } }
     let mut hits: Vec<(u8, (Hit, String, Goes))> = all.into_iter().filter_map(|x| { let t = format!("{} {}", x.0.text, x.1).to_lowercase(); words.iter().all(|w| t.contains(w)).then(|| (if words.first().is_some_and(|w| t.starts_with(w)) { 0 } else if words.first().is_some_and(|w| t.contains(&format!(" {w}"))) { 1 } else { 2 }, x)) }).collect();
@@ -115,7 +119,7 @@ fn search(a: &App) {
 }
 fn pick(i: i32) {
     let to = S.with_borrow(|s| s.hits.get(i.max(0) as usize).cloned()); over("");
-    match to { Some(Goes::Route(r)) => go(&r), Some(Goes::Over("new")) => new_video(None), Some(Goes::Over("outline")) => read::choose(), Some(Goes::Over(o)) => over(o), Some(Goes::Theme(t)) => look::set(t), Some(Goes::Refresh(w, say)) => tell("POST", "/api/refresh", json!({ "what": w }), move |_| note(say, "")), None => {} }
+    match to { Some(Goes::Route(r)) => go(&r), Some(Goes::Over("new")) => new_video(None), Some(Goes::Over("outline")) => read::choose(), Some(Goes::Over(o)) => over(o), Some(Goes::Theme(t)) => look::set(t), Some(Goes::Update) => setup::update(), Some(Goes::Refresh(w, say)) => tell("POST", "/api/refresh", json!({ "what": w }), move |_| note(say, "")), None => {} }
 }
 
 // ── Full screen ────────────────────────────────────────────────────────────
@@ -171,6 +175,7 @@ pub fn hook(a: &App) {
     let w = a.as_weak(); d.on_key(move |t, c, alt, _| w.upgrade().is_some_and(|a| key(&a, &t, c, alt)));
     let s = a.global::<Shell>(); s.set_keys(sheet()); s.on_nav(|k| go(&format!("/{k}"))); s.on_new_video(|| new_video(None)); s.on_find(|| over("palette")); s.on_closed(|| over("")); s.on_create(create); s.on_pick(pick); s.on_retry(|| store::load("/api/state"));
     let w = a.as_weak(); s.on_searched(move |_| if let Some(a) = w.upgrade() { search(&a) });
+    s.on_update_now(|| match store::peek("/api/state").map_or(String::new(), |s| s["machine"]["app"]["next"].s("state").into()).as_str() { "ready" => setup::update(), _ => go("/settings") });
     s.on_look_for_peer(|| { let n = store::peek("/api/state").map_or(String::new(), |s| s["machine"]["peer"].s("name").into()); tell("POST", "/api/refresh", json!({ "what": "sync" }), move |_| note(&format!("Looking for {n}"), "")) });
     s.on_answer(|y| { let f = S.with_borrow_mut(|s| s.answer.take()); over(""); if let Some(f) = f { f(y) } });
     s.on_toast_undo(|id| if let Some(f) = take(id).and_then(|t| t.undo) { f() }); s.on_toast_open(|id| if let Some(t) = take(id) { go(&t.route) }); s.on_toast_close(|id| { take(id); });

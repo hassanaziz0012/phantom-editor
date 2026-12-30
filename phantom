@@ -112,6 +112,8 @@ COMMANDS=(
     "app;serve;;app_serve;[--demo] [--port <int>]"
     "app;install;;run app/shell/install-app.sh;[--role pc|laptop] [--peer <host>] [--uninstall]"
     "app;status;;app_status;"
+    "app;update;;run app/shell/update-app.sh;[--check]   (to the newest release on GitHub)"
+    "app;release;;run app/shell/release-app.sh;[--notes <file>] [--minor|--major|--version <x.y.z>] [--dry-run]   (makes a new release)"
 )
 
 # Old command names, left out of the help: other projects still call them. Each

@@ -14,6 +14,7 @@ export global Shell {
     in property <string> machine; in property <string> machine-note; in property <bool> away; in property <bool> has-machine;
     in property <bool> lost; in property <string> peer-name; in property <string> peer-note; in property <bool> peer-off;
     in property <[Toast]> toasts; callback toast-undo(int); callback toast-open(int); callback toast-close(int);
+    in property <string> update; in property <string> update-state; in property <string> update-tip; callback update-now; // the version that can be installed, and "ready", "waiting", "running" or "failed"
     callback nav(string); callback new-video; callback find; callback look-for-peer; callback retry;
     in property <string> trouble;            // the engine doesn't answer at all
     in property <bool> starting: true;
@@ -55,6 +56,18 @@ component Nav inherits Rectangle {
         Ring { on: p.focused; r: 24px; } }
     p := Press { width: 100%; height: 100%; name: root.item.label; tip: Win.wide ? "" : root.item.tip; clicked => { root.clicked(); } }
 }
+component Update inherits Rectangle { // one click installs the newer version
+    property <bool> bad: Shell.update-state == "failed"; property <bool> busy: Shell.update-state == "running"; property <string> word: bad ? "Update failed" : busy ? "Updating" : Shell.update-state == "waiting" ? "Update waits" : "Update";
+    property <color> ink: bad ? C.on-error-box : busy ? C.text : C.on-tertiary-box; height: Win.wide ? 48px : Win.lower ? 32px : 48px; border-radius: 16px; background: bad ? C.error-box : busy ? C.highest : C.tertiary-box; accessible-role: button; accessible-label: Shell.update-tip;
+    if Win.wide: Ic { x: 16px; s: 24px; n: root.bad ? "warn" : "refresh"; ink: root.ink; }
+    if Win.wide: Strong { x: 52px; height: 100%; width: parent.width - 60px; text: root.word == "Update" ? "Update to " + Shell.update : root.word; color: root.ink; overflow: elide; }
+    if !Win.wide && Win.lower: LabelBold { width: 100%; height: 100%; text: root.word == "Update" ? "Update" : root.word; color: root.ink; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+    if !Win.wide && !Win.lower: LabelBold { y: 8px; width: 100%; height: 16px; text: root.word; color: root.ink; horizontal-alignment: center; }
+    if !Win.wide && !Win.lower && !root.busy: Label { y: 24px; width: 100%; height: 16px; text: Shell.update; color: root.ink; horizontal-alignment: center; }
+    if root.busy && !Win.lower: Bar { x: 12px; y: parent.height - 12px; width: parent.width - 24px; v: -1; }
+    Layer { width: 100%; height: 100%; border-radius: 16px; ink: root.ink; hover: p.hover; press: p.down || p.focused; } Ring { on: p.focused; r: 16px; }
+    p := Press { width: 100%; height: 100%; name: Shell.update-tip; tip: Shell.update-tip; clicked => { Shell.update-now(); } }
+}
 export component Rail inherits Rectangle {
     width: Win.rail; background: C.container;
     property <length> pad: Win.wide ? 16px : 8px; property <length> item-h: Win.wide ? 52px : Win.low ? 52px : 64px; property <length> fab-h: Win.low ? 56px : 64px;
@@ -66,6 +79,7 @@ export component Rail inherits Rectangle {
         f := Press { width: 100%; height: 100%; name: "New video"; tip: Win.wide ? "" : "New video"; clicked => { Shell.new-video(); } } }
     for n[i] in Shell.top: Nav { x: root.pad; y: (Win.low ? 12px + root.fab-h + 12px : 24px + root.fab-h + 24px) + i * root.item-h; width: root.width - 2 * root.pad; item: n; here: n.key == Shell.page || (n.key == "videos" && (Shell.page == "video" || Shell.page == "upload")); clicked => { Shell.nav(n.key); } }
     VerticalLayout { x: root.pad; width: root.width - 2 * root.pad; height: root.height - (Win.low ? 12px : 24px); alignment: end;
+        if Shell.update != "": VerticalLayout { padding-bottom: Win.lower ? 4px : 8px; Update { } }
         if Shell.page != "today": Nav { item: { key: "search", label: "Go to anything", tip: "Go to anything (Ctrl K)", count: 0, hot: false }; clicked => { Shell.find(); } }
         if Win.wide && Shell.page != "today": Rectangle { height: 4px; }
         for n in Shell.bottom: VerticalLayout { Nav { item: n; here: n.key == Shell.page; clicked => { Shell.nav(n.key); } } if Win.wide: Rectangle { height: 4px; } }
@@ -74,7 +88,7 @@ export component Rail inherits Rectangle {
             Bar { x: Win.wide ? 16px : 8px; y: 30px; width: parent.width - 2 * self.x; v: j.progress; }
             Layer { width: 100%; height: 100%; border-radius: 12px; ink: C.dim; hover: jp.hover; press: jp.down || jp.focused; } Ring { on: jp.focused; r: 12px; }
             jp := Press { width: 100%; height: 100%; name: j.title; tip: j.title; clicked => { Do.go("/jobs/" + j.id); } } }
-        if Shell.has-machine: Rectangle { height: Win.wide ? 52px : 32px; border-radius: 12px;
+        if Shell.has-machine && !(Win.lower && Shell.update != ""): Rectangle { height: Win.wide ? 52px : 32px; border-radius: 12px;
             HorizontalLayout { alignment: Win.wide ? start : center; spacing: Win.wide ? 12px : 5px; padding-left: Win.wide ? 16px : 2px; padding-right: 2px;
                 VerticalLayout { alignment: center; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: Shell.away ? transparent : C.tertiary; border-width: Shell.away ? 2px : 0px; border-color: C.outline; } }
                 VerticalLayout { alignment: center; if !Win.wide: Label { text: Shell.machine; overflow: elide; min-width: 0px; } if Win.wide: Strong { text: Shell.machine; color: C.dim; overflow: elide; min-width: 0px; } if Win.wide: Label { text: Shell.machine-note; overflow: elide; min-width: 0px; } } }

@@ -66,7 +66,7 @@ def wait(condition, seconds: float = 20):
 class Machine:
     """One computer: an engine with its own settings, projects and stand-ins for everything outside."""
 
-    def __init__(self, tmp: Path, name: str = "arch", role: str = "pc", peer: str = "", **settings):
+    def __init__(self, tmp: Path, name: str = "arch", role: str = "pc", peer: str = "", env: dict | None = None, **settings):
         self.home, self.name = tmp / name, name
         self.projects = self.home / "Videos" / "YT Projects"
         self.projects.mkdir(parents=True)
@@ -90,7 +90,7 @@ class Machine:
         self.env = {"PATH": f"{self.home / 'bin'}:{os.environ['PATH']}", "HOME": str(self.home), "LANG": "C.UTF-8", "FAKE": str(self.fake),
                     "PHANTOM_REPO": str(repo), "PHANTOM_PYTHON": str(repo / "python"), "PHANTOM_PROJECTS_DIR": str(self.projects),
                     "PHANTOM_APP_CONFIG_DIR": str(self.home / "config"), "PHANTOM_APP_DATA_DIR": str(self.home / "data"),
-                    "PHANTOM_APP_CACHE_DIR": str(self.home / "cache"), "PHANTOM_APP_NAME": name, "PHANTOM_X264": "1", "PHANTOM_APP_TEST_MINUTE": "1"}
+                    "PHANTOM_APP_CACHE_DIR": str(self.home / "cache"), "PHANTOM_APP_NAME": name, "PHANTOM_X264": "1", "PHANTOM_APP_TEST_MINUTE": "1", **(env or {})}
         if peer:
             self.env["PHANTOM_APP_PEER_URL"] = peer
         self.port, self.process = 0, None

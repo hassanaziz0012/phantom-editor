@@ -72,6 +72,8 @@ fn route(method: &str, p: &[&str], mut ask: Ask) -> Res<Option<Value>> {
         ("GET", ["ideas"]) => e.sheets.ideas(),
         ("PATCH", ["ideas", id]) => { e.sheets.edit_idea(id, &ask.json()?)?; e.sheets.idea_list().into_iter().find(|x| x["id"] == *id).ok_or(Fail::Gone)? }
         ("GET", ["channel"]) => e.channel.get(),
+        ("GET", ["update"]) => e.updates.status(),
+        ("POST", ["update"]) => { match ask.json()?.s("do") { "check" => e.updates.check()?, "install" => e.updates.install()?, "wait no more" => e.updates.cancel(), _ => return no("Check, install or stop waiting.") } e.updates.status() }
         ("GET", ["jobs"]) => json!({"jobs": e.jobs.list()}),
         ("POST", ["jobs"]) => e.submit(&ask.json()?, Default::default())?,
         ("GET", ["jobs", id, "log"]) => { let Ok(from) = get(ask.query, "from").unwrap_or("0").parse::<i64>() else { return no("from must be a number.") }; e.jobs.log(id, from.max(0) as u64)? }
@@ -86,7 +88,7 @@ fn route(method: &str, p: &[&str], mut ask: Ask) -> Res<Option<Value>> {
         ("POST", ["recordings", "assign"]) => { let b = ask.json()?; let Some(to) = b["project"].as_str() else { return no("Pick a video for this recording.") }; e.assign_recording(&b["file"], to)?; project(to)? }
         ("POST", ["refresh"]) => done(e.refresh(&ask.json()?["what"]))?,
         ("POST", ["light"]) => previews::want(ask.json()?.s("url"))?,
-        (_, ["state" | "projects" | "shorts" | "ideas" | "channel" | "jobs" | "commands" | "settings" | "recordings" | "refresh" | "light"] | ["projects" | "ideas" | "jobs", _] | ["projects", _, "metadata" | "outline" | "cuts" | "thumbnail" | "skip-repackage" | "skip-broll" | "upload" | "open"] | ["announcements" | "shorts", _, _] | ["jobs", _, "log" | "cancel" | "retry" | "answer"] | ["recordings", "assign"]) => return wrong(),
+        (_, ["state" | "projects" | "shorts" | "ideas" | "channel" | "jobs" | "commands" | "settings" | "recordings" | "refresh" | "light" | "update"] | ["projects" | "ideas" | "jobs", _] | ["projects", _, "metadata" | "outline" | "cuts" | "thumbnail" | "skip-repackage" | "skip-broll" | "upload" | "open"] | ["announcements" | "shorts", _, _] | ["jobs", _, "log" | "cancel" | "retry" | "answer"] | ["recordings", "assign"]) => return wrong(),
         _ => return Ok(None),
     };
     Ok(Some(answer))
