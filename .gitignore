@@ -47,3 +47,4 @@ reddit/example_analysis_output.txt
 # The desktop app
 /app/native/bin/
 /app/native/target/
+/app/native/winit/patched*/

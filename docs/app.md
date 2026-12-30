@@ -40,6 +40,7 @@ settings and data.
 * Closing the window frees its memory. The tray stays.
 * Tray menu: **Open**, today's count, **Quit** (closes the window and tray; the engine keeps working).
 * Opening it again raises the window you already have.
+* A finger works on the title bar like the left mouse button: drag to move, tap its buttons, double tap to maximize, drag an edge to resize.
 * Web links open in your browser.
 * No tray? Your panel needs to show StatusNotifier (AppIndicator) icons. GNOME needs an extension for that.
 

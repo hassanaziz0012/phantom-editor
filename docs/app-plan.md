@@ -46,6 +46,7 @@ Rules that keep it light:
 | `app/native/ui/` | The screens (Slint). `theme.slint` holds the colors, `pieces.slint` the shared pieces |
 | `app/native/src/ui/` | What the screens do, one file per screen, plus the window and tray (`mod.rs`), pictures and the player |
 | `app/native/player/` | Playback: `player.c` on a small FFmpeg that `build-ffmpeg.sh` makes |
+| `app/native/winit/` | A fix for winit, the library that makes the window, so fingers work on the title bar GNOME makes it draw. `build.sh` puts it on (run that once before a plain `cargo` command) |
 | `app/native/src/engine/server.rs`, `api.rs` | HTTP server, files with Range, thumbnails, event stream, routes |
 | `engine/mod.rs` | Settings (`~/.config/phantom/app.json`), data dir (`~/.local/share/phantom-app/`), cache dir (`~/.cache/phantom-app/`); env overrides `PHANTOM_APP_CONFIG_DIR`, `_DATA_DIR`, `_CACHE_DIR`, `_PORT` |
 | `engine/project.rs`, `library.rs` | Projects, their stages, details, edits |

@@ -1,0 +1,301 @@
+Fingers on the window's frame (title bar, its buttons, the edges).
+
+GNOME draws no frame around a Wayland window, so winit draws one itself. It listens to the mouse on
+that frame but drops every touch: a finger down on it counts as "not one of my windows". With this,
+a finger does there what the left mouse button does. A tap may wobble by 8 pixels, like in GTK.
+
+For winit 0.30.13. ../build.sh puts it on. The same is proposed for winit itself:
+https://github.com/rust-windowing/winit/pull/4855. Once slint uses a winit that has it, delete this
+folder, the winit part of ../build.sh and [patch.crates-io] in ../Cargo.toml.
+
+--- a/src/platform_impl/linux/wayland/seat/mod.rs
++++ b/src/platform_impl/linux/wayland/seat/mod.rs
+@@ -30,7 +30,7 @@
+ 
+ use keyboard::{KeyboardData, KeyboardState};
+ use text_input::TextInputData;
+-use touch::TouchPoint;
++use touch::{FrameTouch, TouchPoint};
+ 
+ #[derive(Debug, Default)]
+ pub struct WinitSeatState {
+@@ -43,6 +43,9 @@
+     /// The mapping from touched points to the surfaces they're present.
+     touch_map: AHashMap<i32, TouchPoint>,
+ 
++    /// The finger that is on the client side decorations.
++    frame_touch: Option<FrameTouch>,
++
+     /// The text input bound on the seat.
+     text_input: Option<Arc<ZwpTextInputV3>>,
+ 
+--- a/src/platform_impl/linux/wayland/seat/touch/mod.rs
++++ b/src/platform_impl/linux/wayland/seat/touch/mod.rs
+@@ -1,5 +1,7 @@
+ //! Touch handling.
+ 
++use std::time::Duration;
++
+ use tracing::warn;
+ 
+ use sctk::reexports::client::protocol::wl_seat::WlSeat;
+@@ -7,13 +9,19 @@
+ use sctk::reexports::client::protocol::wl_touch::WlTouch;
+ use sctk::reexports::client::{Connection, Proxy, QueueHandle};
+ 
++use sctk::compositor::SurfaceData;
++use sctk::reexports::csd_frame::FrameClick;
+ use sctk::seat::touch::{TouchData, TouchHandler};
+ 
+ use crate::dpi::LogicalPosition;
+ use crate::event::{Touch, TouchPhase, WindowEvent};
+ 
+ use crate::platform_impl::wayland::state::WinitState;
+-use crate::platform_impl::wayland::{self, DeviceId};
++use crate::platform_impl::wayland::{self, DeviceId, WindowId};
++
++/// How far a finger has to go on the frame before it drags the window, in logical pixels. Fingers
++/// always wobble, and a tap has to stay a tap. The same as in gtk4.
++const DRAG_THRESHOLD: f64 = 8.;
+ 
+ impl TouchHandler for WinitState {
+     fn down(
+@@ -21,12 +29,20 @@
+         _: &Connection,
+         _: &QueueHandle<Self>,
+         touch: &WlTouch,
+-        _: u32,
+-        _: u32,
++        serial: u32,
++        time: u32,
+         surface: WlSurface,
+         id: i32,
+         position: (f64, f64),
+     ) {
++        // The decorations are subsurfaces of the window.
++        let parent = surface.data::<SurfaceData>().and_then(|data| data.parent_surface()).cloned();
++        if let Some(parent) = parent {
++            let window_id = wayland::make_wid(&parent);
++            self.frame_touch_down(touch, serial, time, surface, window_id, id, position);
++            return;
++        }
++
+         let window_id = wayland::make_wid(&surface);
+         let scale_factor = match self.windows.get_mut().get(&window_id) {
+             Some(window) => window.lock().unwrap().scale_factor(),
+@@ -64,10 +80,14 @@
+         _: &Connection,
+         _: &QueueHandle<Self>,
+         touch: &WlTouch,
+-        _: u32,
+-        _: u32,
++        serial: u32,
++        time: u32,
+         id: i32,
+     ) {
++        if self.frame_touch_up(touch, serial, time, id) {
++            return;
++        }
++
+         let seat_state = match self.seats.get_mut(&touch.seat().id()) {
+             Some(seat_state) => seat_state,
+             None => {
+@@ -107,10 +127,14 @@
+         _: &Connection,
+         _: &QueueHandle<Self>,
+         touch: &WlTouch,
+-        _: u32,
++        time: u32,
+         id: i32,
+         position: (f64, f64),
+     ) {
++        if self.frame_touch_motion(touch, time, id, position) {
++            return;
++        }
++
+         let seat_state = match self.seats.get_mut(&touch.seat().id()) {
+             Some(seat_state) => seat_state,
+             None => {
+@@ -148,6 +172,8 @@
+     }
+ 
+     fn cancel(&mut self, _: &Connection, _: &QueueHandle<Self>, touch: &WlTouch) {
++        self.frame_touch_cancel(touch);
++
+         let seat_state = match self.seats.get_mut(&touch.seat().id()) {
+             Some(seat_state) => seat_state,
+             None => {
+@@ -197,6 +223,140 @@
+     }
+ }
+ 
++/// A finger on the client side decorations does what the left mouse button does there.
++impl WinitState {
++    #[allow(clippy::too_many_arguments)]
++    fn frame_touch_down(
++        &mut self,
++        touch: &WlTouch,
++        serial: u32,
++        time: u32,
++        surface: WlSurface,
++        window_id: WindowId,
++        id: i32,
++        position: (f64, f64),
++    ) {
++        // Two fingers on the frame mean neither a tap nor a drag.
++        let second = self.frame_touch_cancel(touch).is_some_and(|other| other != id);
++        if second {
++            return;
++        }
++
++        let seat = touch.seat();
++        let time = Duration::from_millis(time as u64);
++        let (x, y) = position;
++
++        if let Some(window) = self.windows.get_mut().get(&window_id) {
++            let mut window = window.lock().unwrap();
++            // Drop what a mouse click left pending, it isn't this finger's.
++            window.frame_touch_left(seat, &surface);
++            window.frame_point_moved(seat, &surface, time, x, y);
++            window.frame_click(
++                FrameClick::Normal,
++                true,
++                seat,
++                serial,
++                time,
++                window_id,
++                &mut self.window_compositor_updates,
++            );
++        }
++
++        if let Some(seat_state) = self.seats.get_mut(&seat.id()) {
++            seat_state.frame_touch =
++                Some(FrameTouch { id, surface, window_id, start: position, dragged: false });
++        }
++    }
++
++    /// Returns whether the finger is the one on the frame.
++    fn frame_touch_motion(
++        &mut self,
++        touch: &WlTouch,
++        time: u32,
++        id: i32,
++        position: (f64, f64),
++    ) -> bool {
++        let seat = touch.seat();
++        let Some(seat_state) = self.seats.get_mut(&seat.id()) else { return false };
++        let Some(finger) = seat_state.frame_touch.as_mut().filter(|finger| finger.id == id) else {
++            return false;
++        };
++
++        let (x, y) = position;
++        finger.dragged |= (x - finger.start.0).hypot(y - finger.start.1) > DRAG_THRESHOLD;
++        if !finger.dragged {
++            return true;
++        }
++
++        if let Some(window) = self.windows.get_mut().get(&finger.window_id) {
++            let mut window = window.lock().unwrap();
++            let time = Duration::from_millis(time as u64);
++            if window.frame_touch_moved(seat, &finger.surface, time, x, y) {
++                // The compositor may not say when this finger lifts.
++                window.frame_touch_left(seat, &finger.surface);
++                seat_state.frame_touch = None;
++            }
++        }
++
++        true
++    }
++
++    /// Returns whether the finger is the one on the frame.
++    fn frame_touch_up(&mut self, touch: &WlTouch, serial: u32, time: u32, id: i32) -> bool {
++        let seat = touch.seat();
++        let Some(seat_state) = self.seats.get_mut(&seat.id()) else { return false };
++        let Some(finger) = seat_state.frame_touch.take_if(|finger| finger.id == id) else {
++            return false;
++        };
++
++        if let Some(window) = self.windows.get_mut().get(&finger.window_id) {
++            let mut window = window.lock().unwrap();
++            window.frame_click(
++                FrameClick::Normal,
++                false,
++                seat,
++                serial,
++                Duration::from_millis(time as u64),
++                finger.window_id,
++                &mut self.window_compositor_updates,
++            );
++            window.frame_touch_left(seat, &finger.surface);
++        }
++
++        true
++    }
++
++    /// Forget the finger on the frame, without a click. Returns its id if there was one.
++    fn frame_touch_cancel(&mut self, touch: &WlTouch) -> Option<i32> {
++        let seat = touch.seat();
++        let finger = self.seats.get_mut(&seat.id())?.frame_touch.take()?;
++
++        if let Some(window) = self.windows.get_mut().get(&finger.window_id) {
++            window.lock().unwrap().frame_touch_left(seat, &finger.surface);
++        }
++
++        Some(finger.id)
++    }
++}
++
++/// The finger on the client side decorations.
++#[derive(Debug)]
++pub struct FrameTouch {
++    id: i32,
++
++    /// The part of the frame it went down on.
++    surface: WlSurface,
++
++    /// The window the frame belongs to.
++    window_id: WindowId,
++
++    /// Where on the surface it went down.
++    start: (f64, f64),
++
++    /// Whether it went further than a tap does.
++    dragged: bool,
++}
++
+ /// The state of the touch point.
+ #[derive(Debug)]
+ pub struct TouchPoint {
+--- a/src/platform_impl/linux/wayland/window/state.rs
++++ b/src/platform_impl/linux/wayland/window/state.rs
+@@ -501,6 +501,30 @@
+         }
+     }
+ 
++    /// The finger on the frame moved. Returns whether that made the compositor move the window, in
++    /// which case the finger is the compositor's from now on.
++    pub fn frame_touch_moved(
++        &mut self,
++        seat: &WlSeat,
++        surface: &WlSurface,
++        timestamp: Duration,
++        x: f64,
++        y: f64,
++    ) -> bool {
++        let moves_window = self.has_pending_move.is_some();
++        self.frame_point_moved(seat, surface, timestamp, x, y);
++        moves_window
++    }
++
++    /// The finger on the frame is gone.
++    pub fn frame_touch_left(&mut self, seat: &WlSeat, surface: &WlSurface) {
++        // A tap must not leave a move behind for the mouse to start.
++        self.has_pending_move = None;
++        // A finger doesn't hover: go off the buttons first, so they aren't left lit up.
++        self.frame_point_moved(seat, surface, Duration::ZERO, -1., -1.);
++        self.frame_point_left();
++    }
++
+     // Move the point over decorations.
+     pub fn frame_point_moved(
+         &mut self,

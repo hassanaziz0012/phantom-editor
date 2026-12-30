@@ -21,6 +21,10 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 slint-build = "1.19"
 cc = "1"
 
+# Made by build.sh: winit with winit/touch-on-frame.patch, so fingers work on the title bar on GNOME
+[patch.crates-io]
+winit = { path = "winit/patched" }
+
 # Small first: every page of the program that runs counts as memory. Full speed only where pictures are made and drawn.
 [profile.release]
 opt-level = "s"
