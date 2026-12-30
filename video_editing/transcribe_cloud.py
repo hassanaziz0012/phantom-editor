@@ -127,17 +127,22 @@ def prepare_audio_chunks(input_path, base_audio, scratch_dir, cut_points=None):
                 "-vn",
                 "-ar", "16000",
                 "-ac", "1",
+                # A cut can land a few samples before the input's next frame. The FLAC encoder
+                # refuses to start on so small a block, so the audio is regrouped first.
+                "-af", "asetnsamples=n=4096:p=0",
                 "-c:a", "flac",
                 chunk_file
             ]
             try:
                 subprocess.run(split_cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except subprocess.CalledProcessError as e:
-                # If seek fails (e.g., start_time beyond actual audio duration), stop chunking
-                if e.returncode == 234:
-                    print(f"Warning: ffmpeg seek failed at {start_time:.1f}s (exit code {e.returncode}). Stopping chunk split.")
+                # The video can claim to be longer than its audio. Any other failure must stop
+                # the run: carrying on would save captions with the rest of the speech missing.
+                if start_time >= get_video_info(base_audio).duration - 0.5:
                     return audio_chunks
-                raise
+                raise RuntimeError(
+                    f"Could not cut the audio at {start_time:.1f}s (ffmpeg exit code {e.returncode})."
+                ) from e
 
             c_size = os.path.getsize(chunk_file) if os.path.exists(chunk_file) else 0
             if c_size <= SAFE_CHUNK_BYTES or chunk_duration <= 10.0:
