@@ -241,6 +241,8 @@ Under the table add short notes:
 
 After the notes, do Step 8.
 
+A processed video is now at the **B-roll** stage of `phantom projects status`. Don't start its B-roll here. When the user says a video gets no B-roll, run `phantom projects skip-broll "<project>"` (`--undo` takes it back).
+
 ## Step 8: Title approval (REQUIRED for every processed video)
 
 The pipeline auto-picks the top-scored generated title and marks it `"titleReviewed": false` in `metadata.json`. This never blocks anything: the user approves a title whenever they like.

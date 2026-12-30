@@ -18,7 +18,7 @@ pub struct Project {
     pub name: String, pub path: PathBuf, pub scripts: Vec<PathBuf>, pub outline: Option<PathBuf>, pub outline_missing: Vec<&'static str>, pub cta: bool,
     pub raws: Vec<PathBuf>, pub last: Option<PathBuf>, pub metadata: Option<PathBuf>, pub missing: Vec<&'static str>, pub blank: Vec<String>, pub broken: Option<String>,
     pub thumbs: Vec<PathBuf>, pub yt: Option<String>, pub title: Option<String>, pub reviewed: bool, pub scheduled: Option<String>, pub uploaded: Option<String>,
-    pub check: Value, pub check_skipped: Option<String>, pub planned: bool, pub built: usize, pub stage: u8, pub stage_name: &'static str, pub next: String,
+    pub broll_made: bool, pub broll_started: bool, pub broll_skipped: bool, pub check: Value, pub check_skipped: Option<String>, pub planned: bool, pub built: usize, pub stage: u8, pub stage_name: &'static str, pub next: String,
 }
 impl Project {
     pub fn has_outline(&self) -> bool { self.outline.is_some() && self.outline_missing.is_empty() && self.cta }
@@ -28,7 +28,7 @@ impl Project {
     pub fn json(&self) -> Value {
         let names = |v: &[PathBuf]| v.iter().map(|f| name(f)).collect::<Vec<_>>();
         json!({"name": self.name, "path": self.path, "stage_num": self.stage, "stage_name": self.stage_name, "next_step": self.next, "has_script": !self.scripts.is_empty(), "script_files": names(&self.scripts),
-            "has_outline": self.has_outline(), "outline_missing_sections": self.outline_missing, "outline_has_cta": self.cta, "raw_files": names(&self.raws), "final_file": self.last.as_ref().map(|f| name(f)),
+            "has_outline": self.has_outline(), "outline_missing_sections": self.outline_missing, "outline_has_cta": self.cta, "raw_files": names(&self.raws), "final_file": self.last.as_ref().map(|f| name(f)), "broll_made": self.broll_made, "broll_started": self.broll_started, "broll_skipped": self.broll_skipped,
             "has_metadata": self.has_metadata(), "metadata_missing_keys": self.missing, "metadata_blank_resources": self.blank, "metadata_error": self.broken, "title": self.title, "title_reviewed": self.reviewed,
             "thumbnails": names(&self.thumbs), "yt_url": self.yt, "scheduled_date": self.scheduled, "uploaded_date": self.uploaded, "performance_check": self.check, "performance_check_skipped": self.check_skipped,
             "shorts_planned": self.planned, "shorts_built": self.built})
@@ -77,13 +77,15 @@ fn repackaged(r: &Value) -> String { let c: Vec<&str> = [("title", "title_change
 
 pub fn analyze(dir: &Path) -> Project {
     let mut p = Project { name: name(dir), path: dir.into(), reviewed: true, stage: 1, stage_name: "New", ..Default::default() };
+    let mut broll = None; let at = |f: &PathBuf| fs::metadata(f).and_then(|m| m.modified()).ok();
     for f in fs::read_dir(dir).into_iter().flatten().flatten() {
         let (f, n) = (f.path(), f.file_name().to_string_lossy().into_owned()); let low = n.to_lowercase(); let (stem, end) = split(&low);
-        if f.is_dir() { if n == "shorts" { p.planned = f.join("plan.json").is_file(); p.built = listed(&f).iter().filter(|d| d.is_dir()).count() } continue }
+        if f.is_dir() { if n == "shorts" { p.planned = f.join("plan.json").is_file(); p.built = listed(&f).iter().filter(|d| d.is_dir()).count() } if n == "broll" { broll = Some(f) } continue }
         if stem == "final" && VIDEOS.contains(&end) { p.last = Some(f) }
+        else if stem == "final-face" && VIDEOS.contains(&end) { p.broll_made = true } // broll_kit/render.sh keeps the face-only video there when it delivers
         else if low == "metadata.json" {
             let read = fs::read(&f).map_err(|e| e.to_string()).and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|e| e.to_string())); let d = match read { Ok(d) => d, Err(e) => { p.broken = Some(format!("not valid JSON: {e}")); Value::Null } };
-            if d.is_object() {
+            if d.is_object() { p.broll_skipped = full(&d["brollSkipped"]);
                 p.missing = REQUIRED.into_iter().filter(|k| !filled(k, &d[*k])).collect(); p.blank = blank_links(&d["resources"]); let m = meta(&d);
                 p.title = Some(m.title).filter(|t| !t.is_empty()); p.reviewed = d["titleReviewed"] != false; p.yt = Some(m.url).filter(|u| is_youtube(u)); p.scheduled = m.publish; p.uploaded = m.uploaded;
                 if d["performanceCheck"].is_object() { p.check = d["performanceCheck"].clone() } if d["performanceCheckSkipped"].is_object() { let r = &d["performanceCheckSkipped"]["reason"]; p.check_skipped = Some(if full(r) { text(r) } else { "can't be checked".into() }) }
@@ -94,21 +96,23 @@ pub fn analyze(dir: &Path) -> Project {
         else if is_thumb(&n) { p.thumbs.push(f) }
         else if VIDEOS.contains(&end) && stem == "raw" { p.raws.push(f) }
     }
+    p.broll_started = broll.is_some_and(|b| p.last.as_ref().is_none_or(|l| at(&b) >= at(l))); // older than final.mp4, it belongs to a cut that was replaced
     decide(&mut p); p
 }
 fn decide(p: &mut Project) {
     let ready = p.last.is_some() && p.has_metadata() && !p.thumbs.is_empty(); let c = &p.check;
     let thumb = |s: String| if p.thumbs.is_empty() { s + " AND design thumbnail (e.g. thumbnail.png)" } else { s }; let title = |s: String| if p.reviewed { s } else { s + " AND approve a title (`phantom meta approve-title`)" };
-    let (stage, words, mut next) = if p.yt.is_some() && full(&c["needs_repackaging"]) && !full(&c["repackaged"]) && !full(&c["repackagingSkipped"]) { (9, "Needs Repackaging", format!("Rework the title & thumbnail (or `phantom meta skip-repackage`): {}", describe_check(c))) }
-    else if p.yt.is_some() && p.built == 0 { (10, "Repurpose", if p.planned { "Clips are ranked: set Decision = Selected in the Short Videos sheet, then run /repurpose-shorts again to render them" } else { "Turn it into Shorts: run /repurpose-shorts on this project" }.into()) }
+    let (stage, words, mut next) = if p.yt.is_some() && full(&c["needs_repackaging"]) && !full(&c["repackaged"]) && !full(&c["repackagingSkipped"]) { (10, "Needs Repackaging", format!("Rework the title & thumbnail (or `phantom meta skip-repackage`): {}", describe_check(c))) }
+    else if p.yt.is_some() && p.built == 0 { (11, "Repurpose", if p.planned { "Clips are ranked: set Decision = Selected in the Short Videos sheet, then run /repurpose-shorts again to render them" } else { "Turn it into Shorts: run /repurpose-shorts on this project" }.into()) }
     else if p.yt.is_some() {
         let date = p.scheduled.as_deref().or(p.uploaded.as_deref()).map_or(String::new(), |d| if cut(d.trim(), 10) > Local::now().format("%Y-%m-%d").to_string() { format!(" (Scheduled to go public: {d})") } else { format!(" (Published: {d})") });
         let check = if full(&c["repackaged"]) { format!(" Repackaged ({}) after a below-average performance check: {}", repackaged(&c["repackaged"]), describe_check(c)) } else if full(&c["repackagingSkipped"]) { format!(" Repackaging skipped after a below-average performance check: {}", describe_check(c)) } else if full(c) { format!(" Performance check passed: {}", describe_check(c)) } else if let Some(s) = &p.check_skipped { format!(" Performance check skipped: {s}") } else { " Performance check runs 48h after publish.".into() };
-        (8, "Uploaded", format!("Video uploaded to YouTube{date}! All pipeline stages complete! 🚀 {} Short(s) built.{check}", p.built))
+        (9, "Uploaded", format!("Video uploaded to YouTube{date}! All pipeline stages complete! 🚀 {} Short(s) built.{check}", p.built))
     }
-    else if ready && let Some(d) = &p.scheduled { (7, "Scheduled", title(format!("Upload video to YouTube (`phantom publish yt`); it goes public on {d} 🚀"))) }
-    else if ready { (6, "Ready to Schedule", title("Upload video to YouTube (`phantom publish yt`) or set publishDate in metadata.json".into())) }
-    else if p.last.is_some() { (5, "Reviewed", if p.has_metadata() { title("Design and add thumbnail (e.g. thumbnail.png)".into()) } else { thumb(todo(p)) }) }
+    else if p.last.is_some() && !p.broll_made && !p.broll_skipped { (5, "B-roll", thumb(format!("{} (or `phantom projects skip-broll`)", if p.broll_started { "Finish the B-roll (broll/ is there, not rendered yet)" } else { "Make the B-roll: run /excalidraw-broll on this project" }))) }
+    else if ready && let Some(d) = &p.scheduled { (8, "Scheduled", title(format!("Upload video to YouTube (`phantom publish yt`); it goes public on {d} 🚀"))) }
+    else if ready { (7, "Ready to Schedule", title("Upload video to YouTube (`phantom publish yt`) or set publishDate in metadata.json".into())) }
+    else if p.last.is_some() { (6, "Reviewed", if p.has_metadata() { title("Design and add thumbnail (e.g. thumbnail.png)".into()) } else { thumb(todo(p)) }) }
     else if !p.raws.is_empty() { (4, "Recorded", thumb("Process video using Phantom (`phantom projects process`)".into())) }
     else if p.has_outline() && !p.thumbs.is_empty() { (3, "Added Thumbnail", "Record the video so it delivers on the thumbnail, and save it here as raw.mp4".into()) }
     else if p.has_outline() { (2, "Scripted", "Design the thumbnail (e.g. thumbnail.png) before recording".into()) }
@@ -118,7 +122,7 @@ fn decide(p: &mut Project) {
             if !p.cta { t.push(format!("add a {MARKER} marker to outline.md where the viewer should be asked to engage")) } }
         (1, "New", format!("Script the video ({})", t.join("; ")))
     };
-    if stage <= 5 && let Some(d) = &p.scheduled { next += &format!(" (scheduled to go public on {d})") }
+    if stage <= 6 && let Some(d) = &p.scheduled { next += &format!(" (scheduled to go public on {d})") }
     (p.stage, p.stage_name, p.next) = (stage, words, next)
 }
 fn todo(p: &Project) -> String {
@@ -126,4 +130,4 @@ fn todo(p: &Project) -> String {
     let mut t = vec![]; if !p.missing.is_empty() { t.push(format!("Fill in metadata.json ({})", p.missing.join(", "))) } if !p.blank.is_empty() { t.push(format!("Fill in the resource URLs in metadata.json ({})", p.blank.join(", "))) } t.join(" AND ")
 }
 /// What needs him first comes first.
-pub fn order(p: &Project) -> (usize, String) { ([1, 2, 3, 4, 5, 9, 6, 7, 10, 8].iter().position(|s| *s == p.stage).unwrap_or(99), p.name.to_lowercase()) }
+pub fn order(p: &Project) -> (usize, String) { ([1, 2, 3, 4, 5, 6, 10, 7, 8, 11, 9].iter().position(|s| *s == p.stage).unwrap_or(99), p.name.to_lowercase()) }

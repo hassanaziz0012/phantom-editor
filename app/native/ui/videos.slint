@@ -4,14 +4,14 @@ import { Ic, Layer, Ring, Press, Btn, Do, Thumb, KindTile, Bar, Track, Step, Tab
 import { Shell } from "shell.slint";
 import { Read } from "read.slint";
 
-export struct VideoLine { kind: int, y: length, h: length, first: bool, last: bool, id: string, title: string, note: string, count: string, thumb: string, dur: string, when: string, steps: [Step], act: string, working: bool, progress: float } // kind: 0 heading, 1 video, 2 show more
+export struct VideoLine { kind: int, y: length, h: length, first: bool, last: bool, id: string, title: string, note: string, count: string, thumb: string, dur: string, when: string, steps: [Step], act: string, skip: bool, working: bool, progress: float } // kind: 0 heading, 1 video, 2 show more
 export struct Recording { file: string, when: string, note: string, writing: bool, pick: string }
 export struct BoardCard { id: string, title: string, note: string, thumb: string, dur: string, working: bool, doing: string, progress: float } // doing: what it says under the bar
 export struct BoardColumn { name: string, count: int, cards: [BoardCard] }
 
 export global Videos {
     in property <bool> ready; in property <string> trouble; in property <string> view: "list"; in-out property <string> query; callback searched(string); callback set-view(string); callback retry;
-    in property <[VideoLine]> lines; in property <length> total; callback act(string); callback more(string);
+    in property <[VideoLine]> lines; in property <length> total; callback act(string); callback skip-broll(string); callback more(string);
     in property <[BoardColumn]> board; in property <bool> none; in property <bool> no-match;
     in property <[Recording]> recordings; in property <string> recordings-title; in property <[Opt]> candidates; callback choose(int, string); callback file(int);
     callback focus-search;
@@ -27,8 +27,8 @@ component VideoRow inherits Rectangle {
             if root.v.working: HorizontalLayout { spacing: 12px; height: 20px; VerticalLayout { alignment: center; width: 140px; Bar { v: root.v.progress; } } Label { text: root.v.note; overflow: elide; min-width: 0px; } } }
         Body { width: 40px; text: root.v.dur; color: C.dim; horizontal-alignment: right; }
         Body { width: Win.narrow ? 84px : 100px; text: root.v.when; color: C.dim; horizontal-alignment: right; }
-        if !Win.narrow: Track { width: 126px; steps: root.v.steps; }
-        HorizontalLayout { alignment: end; width: Win.narrow ? self.preferred-width : 208px; if root.v.act != "": VerticalLayout { alignment: center; Btn { h: 32px; label: root.v.act; clicked => { Videos.act(root.v.id); } } } } }
+        if !Win.narrow: Track { width: 141px; steps: root.v.steps; }
+        HorizontalLayout { alignment: end; width: Win.narrow ? self.preferred-width : 208px; if root.v.skip: VerticalLayout { alignment: center; Btn { h: 32px; kind: "plain"; label: "Skip"; tip: "No B-roll for this video"; clicked => { Videos.skip-broll(root.v.id); } } } if root.v.act != "": VerticalLayout { alignment: center; Btn { h: 32px; label: root.v.act; clicked => { Videos.act(root.v.id); } } } } }
 }
 component RecordingsPart inherits VerticalLayout {
     HorizontalLayout { padding-left: 4px; padding-bottom: 8px; Title { text: Videos.recordings-title; } }

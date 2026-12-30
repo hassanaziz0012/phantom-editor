@@ -86,7 +86,7 @@ pub fn run(action: &Value, item: &Value) {
                 let list = if item.s("detail").is_empty() { vec![] } else { vec![item.s("detail").to_string()] };
                 return shell::confirm(shell::Ask { title: format!("{label}?"), body: item.s("title").into(), list, yes: label, ..Default::default() }, move |y| if y { go(action) })
             }
-            go(action)
+            if action.s("path").ends_with("/skip-broll") { return videos::skip_broll(item.s("project"), true) } go(action)
         }
         _ => {}
     }

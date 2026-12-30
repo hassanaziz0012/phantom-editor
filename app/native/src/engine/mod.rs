@@ -68,7 +68,7 @@ impl Engine {
     pub fn state(&self) -> Value {
         let today = attention::build(); let jobs = self.jobs.list(); let clips = self.sheets.clips(); let n = |i: usize| Value::from(i);
         json!({"machine": {"role": self.config.get("peer")["role"], "name": self.machine(), "demo": self.demo.is_some(), "peer": self.peer_status()},
-            "today": today, "jobs": jobs, "counts": {"today": today.len(), "videos": n(self.library.projects().iter().filter(|p| p.stage != 8).count()), "shorts": n(clips.iter().filter(|c| attention::undecided(c) || c["status"] == "Rendered").count()), "ideas": n(self.sheets.idea_list().iter().filter(|i| i.s("decision").is_empty()).count()),
+            "today": today, "jobs": jobs, "counts": {"today": today.len(), "videos": n(self.library.projects().iter().filter(|p| p.stage != 9).count()), "shorts": n(clips.iter().filter(|c| attention::undecided(c) || c["status"] == "Rendered").count()), "ideas": n(self.sheets.idea_list().iter().filter(|i| i.s("decision").is_empty()).count()),
                 "jobs": n(jobs.iter().filter(|j| jobs::is_active(j) || j["status"] == "needs_answer").count())}, "channel": self.channel.brief(), "settings": self.config.settings()})
     }
     pub fn running_job(&self, project: &str) -> Option<String> { self.jobs.active_for(project).iter().filter(|j| !j.b("_hidden")).min_by_key(|j| j["status"] != "running").map(|j| j.s("id").into()) }

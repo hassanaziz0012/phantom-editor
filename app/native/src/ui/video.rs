@@ -56,7 +56,7 @@ pub fn enter() { S.with_borrow_mut(|s| { s.from = None; s.note.clear(); s.skip =
 pub fn leave() { let all: Vec<Key> = S.with_borrow_mut(|s| { s.autos.retain(|_, a| a.dirty); s.autos.keys().cloned().collect() }); for (id, key) in all { flush(&id, key) } }
 fn flush_all() { let all: Vec<Key> = S.with_borrow(|s| s.autos.iter().filter(|a| a.1.dirty).map(|a| a.0.clone()).collect()); for (id, key) in all { flush(&id, key) } }
 
-fn home(p: &Value) -> &'static str { match p.i("stage_num") { ..=1 => "outline", 2 | 9 => "package", 4 if p.b("has_mistakes") && !p.b("has_cuts") => "cuts", _ if p["media"].b("final") || p["media"].b("raw") => "watch", _ => "outline" } }
+fn home(p: &Value) -> &'static str { match p.i("stage_num") { ..=1 => "outline", 2 | 10 => "package", 4 if p.b("has_mistakes") && !p.b("has_cuts") => "cuts", _ if p["media"].b("final") || p["media"].b("raw") => "watch", _ => "outline" } }
 fn data() -> Option<Rc<Value>> { store::peek(&project_path(&id())) }
 fn tab(p: &Value) -> String { let t = shell::part(2); if ["watch", "cuts", "package", "details", "outline", "files"].contains(&t.as_str()) { t } else { home(p).into() } }
 fn cl(v: &Value, k: &str, tenths: bool) -> String { format::clock(v.f(k), tenths) }
@@ -74,7 +74,7 @@ pub fn fill(a: &App, st: &Value) {
     if let Some((at, how)) = videos::rendering(p) { v.set_has_job(true); v.set_job_title(videos::render_name(p).into()); v.set_job_progress(at); v.set_job_note([p["render"].s("text"), &how].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(". ").into()) }
     else if let Some(j) = job { v.set_job_title(j.s("title").into()); v.set_job_progress(j.f("progress").unwrap_or(-1.) as f32); v.set_job_note(match j.s("status") { "waiting_pc" => "Waiting for the PC", "queued" => "In line", _ => or(j.s("progress_text"), "Working on it") }.into()) }
     v.set_next(or(p.s("next"), "Nothing left to do").into()); let act = &p["action"]; let here = ready && act.s("type") == "open" && act.s("route").trim_start_matches(['#', '/']) == video_route(&id, &tab).trim_start_matches('/');
-    let unsure = p["title_reviewed"] == Value::Bool(false); v.set_act(if here { "" } else { act.s("label") }.into()); v.set_act_go(!(tab == "cuts" || (tab == "package" && unsure))); v.set_steps(steps(p.a("steps"))); v.set_tab(tab.as_str().into());
+    let unsure = p["title_reviewed"] == Value::Bool(false); v.set_act(if here { "" } else { act.s("label") }.into()); v.set_act_go(!(tab == "cuts" || (tab == "package" && unsure))); v.set_steps(steps(p.a("steps"))); v.set_broll_due(p.i("stage_num") == 5); v.set_broll_open(!p.b("yt_url") && !p.b("broll_made")); v.set_broll_skipped(p.b("broll_skipped")); v.set_tab(tab.as_str().into());
     if !ready { return v.set_ready(false) }
     if tab == "upload" { player::close(); if st.is_null() { return } upload(a, p, st); return v.set_ready(true) }
     let posts: Vec<&Value> = p.a("announcements").iter().filter(|a| a.s("state") != "dismissed").collect();
@@ -226,7 +226,7 @@ fn send() {
 }
 
 pub fn hook(a: &App) {
-    let v = a.global::<Video>(); v.on_retry(|| store::load(&project_path(&id()))); v.on_set_tab(|t| { flush_all(); shell::go(&video_route(&id(), &t)) }); v.on_see_job(|| if let (Some(st), Some(p)) = (store::peek("/api/state"), data()) { let id = id(); if let Some(j) = st.a("jobs").iter().find(|j| p.b("job") && j["id"] == p["job"]).or_else(|| st.a("jobs").iter().find(|j| j.s("project") == id && matches!(j.s("status"), "running" | "queued" | "waiting_pc"))) { shell::go(&format!("/jobs/{}", j.s("id"))) } }); v.on_run(|| if let Some(p) = data() { run(&p["action"], &p) });
+    let v = a.global::<Video>(); v.on_retry(|| store::load(&project_path(&id()))); v.on_set_tab(|t| { flush_all(); shell::go(&video_route(&id(), &t)) }); v.on_skip_broll(|on| videos::skip_broll(&id(), on)); v.on_see_job(|| if let (Some(st), Some(p)) = (store::peek("/api/state"), data()) { let id = id(); if let Some(j) = st.a("jobs").iter().find(|j| p.b("job") && j["id"] == p["job"]).or_else(|| st.a("jobs").iter().find(|j| j.s("project") == id && matches!(j.s("status"), "running" | "queued" | "waiting_pc"))) { shell::go(&format!("/jobs/{}", j.s("id"))) } }); v.on_run(|| if let Some(p) = data() { run(&p["action"], &p) });
     fn post(i: i32) -> Option<(String, Value)> { let p = data()?; let a = p.a("announcements").iter().filter(|a| a.s("state") != "dismissed").nth(i as usize)?.clone(); Some((format!("/api/announcements/{}/{}", net::enc(&id()), a.s("channel")), a)) }
     fn call(path: String, body: Value) { let id = id(); tell("POST", path, body, move |_| { store::load(&project_path(&id)); store::load("/api/state") }) }
     v.on_post_skip(|i| if let Some((path, _)) = post(i) { call(path, json!({ "action": "dismiss" })) });

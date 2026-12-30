@@ -325,7 +325,7 @@ export component Wave inherits Rectangle { // drawn by Rust to the width it has
     if root.v > 0: Path { x: -2px; y: -2px; width: root.width + 4px; height: 20px; viewbox-width: root.width / 1px; viewbox-height: 16; stroke: C.primary; stroke-width: 4px; stroke-line-cap: round; stroke-line-join: round; commands: root.line(root.end / 1px); }
     if root.end + 10px < root.width: Rectangle { x: root.v > 0 ? root.end + 6px : 0px; width: root.width - self.x; y: 6px; height: 4px; border-radius: 2px; background: C.second; }
 }
-export component Track inherits HorizontalLayout { // the 8 stages, 13 wide each
+export component Track inherits HorizontalLayout { // the 9 stages, 13 wide each
     in property <[Step]> steps; spacing: 3px; alignment: start;
     for s in root.steps: VerticalLayout { alignment: center; Rectangle { width: 13px; height: 4px; border-radius: 2px; background: s.now ? C.primary : s.done ? C.outline : C.line; } }
 }

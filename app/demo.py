@@ -53,11 +53,13 @@ PROJECTS = [
     ("Use ALL your weekly quota", 4, 512, ("#22C55E", "#052E16"), "USE IT ALL"),
     ("How prompt caching works", 4, 431, ("#0EA5E9", "#082F49"), "90% OFF"),
     ("Model vs Harness", 5, 507, None, ""),
-    ("The $0 a month video editor", 6, 463, ("#EAB308", "#422006"), "$0"),
-    ("Build a voice agent in 20 minutes", 7, 623, ("#EC4899", "#500724"), "20 MIN"),
-    ("I automated a landscaping company", 8, 744, ("#14B8A6", "#042F2E"), "$430K"),
-    ("Stop writing prompts like this", 9, 388, ("#EF4444", "#450A0A"), "STOP"),
-    ("5 agents, one laptop", 10, 566, ("#8B5CF6", "#2E1065"), "5 AGENTS"),
+    ("Prompts are dead, long live specs", 5, 402, ("#F43F5E", "#4C0519"), "SPECS"),
+    ("I let two agents argue", 6, 455, ("#6366F1", "#1E1B4B"), "FIGHT"),
+    ("The $0 a month video editor", 7, 463, ("#EAB308", "#422006"), "$0"),
+    ("Build a voice agent in 20 minutes", 8, 623, ("#EC4899", "#500724"), "20 MIN"),
+    ("I automated a landscaping company", 9, 744, ("#14B8A6", "#042F2E"), "$430K"),
+    ("Stop writing prompts like this", 10, 388, ("#EF4444", "#450A0A"), "STOP"),
+    ("5 agents, one laptop", 11, 566, ("#8B5CF6", "#2E1065"), "5 AGENTS"),
 ]
 TITLES = {
     "Model vs Harness": ["The Model Isn't the Problem. Your Harness Is.", "Why the Same Model Feels Smarter in Another App",
@@ -292,26 +294,30 @@ class Demo:
             (folder / "outline.md").write_text("# Hook\n\n\n# Outline\n\n- \n" if stage == 1 else outline(name))
             if colour:
                 draw_thumbnail(folder / "thumbnail.png", colour, words, n)
-            if stage in (4, 5, 6, 7) or stage == 9:
+            if stage in (4, 5, 6, 7, 8) or stage == 10:
                 shutil.copy(long[n % 3], folder / "raw.mp4")
             if stage >= 5:
                 shutil.copy(long[(n + 1) % 3], folder / "final.mp4")
+                if stage >= 6:   # its B-roll is in
+                    shutil.copy(long[(n + 1) % 3], folder / "final-face.mp4")
                 more: dict[str, Any] = {}
-                if stage >= 8:
-                    days = {8: 13, 9: 3.2, 10: 6}[stage]
-                    more = {"url": f"https://youtu.be/demoAAAAA{stage:02d}", "uploadedDate": (NOW - timedelta(days=days)).date().isoformat()}
-                    if stage == 9:
+                if stage >= 9:
+                    days = {9: 13, 10: 3.2, 11: 6}[stage]
+                    more = {"url": f"https://youtu.be/demoAAAAA{stage - 1:02d}", "uploadedDate": (NOW - timedelta(days=days)).date().isoformat()}
+                    if stage == 10:
                         more["performanceCheck"] = CHECK
-                    if stage == 8:
+                    if stage == 9:
                         more["performanceCheck"] = {**CHECK, "needs_repackaging": False, "video": {**CHECK["video"], "ctr": 6.2}}
-                if stage == 7:
+                if stage == 8:
                     more["publishDate"] = (NOW + timedelta(days=2)).strftime("%Y-%m-%dT19:00")
                 data = metadata(name, seconds, **more)
-                if stage == 5:
+                if name == "Model vs Harness":
                     data["titleReviewed"] = False
                     data["resources"] = [{"key": "Benchmark sheet", "url": ""}]
+                if stage == 6:
+                    data["resources"] = [{"key": "The transcript", "url": ""}]
                 write_json_atomic(folder / "metadata.json", data)
-                (folder / "summary.md").write_text(summary(name, seconds, "02:05-02:17.5" if stage == 5 else ""))
+                (folder / "summary.md").write_text(summary(name, seconds, "02:05-02:17.5" if name == "Model vs Harness" else ""))
                 (folder / "trimmed.srt").write_text("1\n00:00:00,000 --> 00:00:04,000\nEveryone gets this wrong.\n")
         first = self.projects_dir / "Use ALL your weekly quota"
         (first / "mistakes.txt").write_text("Mistake #1: 02:17\nMistake #2: 04:41\nMistake #3: 07:05\n")

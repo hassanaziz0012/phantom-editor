@@ -12,18 +12,21 @@ Stages:
   3. Added Thumbnail   - Thumbnail(s) designed, needs raw video recordings. The packaging comes before
                          the recording so the recording can be shaped to deliver on the thumbnail.
   4. Recorded          - The recording (raw.mp4) is present, needs Phantom processing (final.mp4).
-  5. Reviewed          - Processing complete (final.mp4), needs a complete metadata.json (every key in
+  5. B-roll            - Processing complete (final.mp4), needs its B-roll (the excalidraw-broll skill). The render
+                         delivers a new final.mp4 and keeps the face-only video as final-face.mp4, which is how
+                         this tool knows. `phantom projects skip-broll` skips it for a video that gets none.
+  6. Reviewed          - B-roll done or skipped, needs a complete metadata.json (every key in
                          REQUIRED_METADATA_KEYS and a URL for every entry in "resources").
-  6. Ready to Schedule - final.mp4 + complete metadata.json + thumbnail(s), ready for release/upload.
-  7. Scheduled         - Ready to Schedule with a publishDate in metadata.json, needs YouTube upload
+  7. Ready to Schedule - final.mp4 + complete metadata.json + thumbnail(s), ready for release/upload.
+  8. Scheduled         - Ready to Schedule with a publishDate in metadata.json, needs YouTube upload
                          (`phantom publish yt` uploads it privately, set to go public on that date).
                          An unfinished project with a publishDate stays at its real stage.
-  8. Uploaded          - Video uploaded to YouTube (metadata.json has valid YT URL). Complete!
-  9. Needs Repackaging - 48h after publish, its first days' CTR was below the channel's 28-day CTR.
+  9. Uploaded          - Video uploaded to YouTube (metadata.json has valid YT URL). Complete!
+ 10. Needs Repackaging - 48h after publish, its first days' CTR was below the channel's 28-day CTR.
                          Needs a new title & thumbnail; goes back to Uploaded once the title or
                          thumbnail on YouTube no longer matches metadata.json / the local thumbnails,
                          or once repackaging is skipped with `phantom meta skip-repackage`.
- 10. Repurpose         - Uploaded, but no Shorts have been built from it yet (no clip folder under
+ 11. Repurpose         - Uploaded, but no Shorts have been built from it yet (no clip folder under
                          shorts/). Run the repurpose-shorts skill on it; it goes to Uploaded once
                          `phantom shorts make` has rendered at least one clip. Needs Repackaging
                          comes first when a video needs both.
@@ -68,9 +71,17 @@ IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".svg"}
 # the one the edit, autopilot and sync look for. Any other video in the folder (a clip to talk over, B-roll,
 # a set-aside render) says nothing about whether the video has been recorded.
 RAW_VIDEO_STEM = "raw"
-# Post-upload flags, outside the 1-8 pipeline
-REPACKAGE_STAGE = 9
-REPURPOSE_STAGE = 10
+# The face-only video: broll_kit/render.sh moves it here when it delivers the B-roll cut as final.mp4. Processing
+# deletes it with the next final.mp4 (projects/pipeline), so the B-roll is due again.
+FACE_VIDEO_STEM = "final-face"
+BROLL_DIRNAME = "broll"
+# Set in metadata.json by `phantom projects skip-broll` (projects/skip_broll.py)
+BROLL_SKIPPED_KEY = "brollSkipped"
+BROLL_STAGE = 5
+UPLOADED_STAGE = 9
+# Post-upload flags, outside the 1-9 pipeline
+REPACKAGE_STAGE = 10
+REPURPOSE_STAGE = 11
 SHORTS_DIRNAME = "shorts"
 SHORTS_PLAN_FILENAME = "plan.json"
 OUTLINE_FILENAME = "outline.md"
@@ -94,6 +105,12 @@ class VideoProject:
     outline_has_cta: bool = False
     raw_files: List[Path] = field(default_factory=list)
     final_file: Optional[Path] = None
+    # final.mp4 has its B-roll (final-face.mp4 is next to it)
+    broll_made: bool = False
+    # broll/ was made for this final.mp4: someone has started on it
+    broll_started: bool = False
+    # This video gets no B-roll (`phantom projects skip-broll`)
+    broll_skipped: bool = False
     metadata_file: Optional[Path] = None
     metadata_missing_keys: List[str] = field(default_factory=list)
     # Keys of metadata.json "resources" entries whose "url" is still blank
@@ -151,6 +168,9 @@ class VideoProject:
             "outline_has_cta": self.outline_has_cta,
             "raw_files": [f.name for f in self.raw_files],
             "final_file": self.final_file.name if self.final_file else None,
+            "broll_made": self.broll_made,
+            "broll_started": self.broll_started,
+            "broll_skipped": self.broll_skipped,
             "has_metadata": self.has_metadata,
             "metadata_missing_keys": self.metadata_missing_keys,
             "metadata_blank_resources": self.metadata_blank_resources,
@@ -448,8 +468,8 @@ def describe_repackaging(repackaged: dict) -> str:
 
 
 def stage_label(stage_num: int) -> str:
-    # Needs Repackaging is a post-upload flag, so it isn't shown as part of the 8-step pipeline.
-    return f"Stage {stage_num}/8" if stage_num <= 8 else f"Stage {stage_num}"
+    # Needs Repackaging is a post-upload flag, so it isn't shown as part of the 9-step pipeline.
+    return f"Stage {stage_num}/{UPLOADED_STAGE}" if stage_num <= UPLOADED_STAGE else f"Stage {stage_num}"
 
 
 def with_thumbnail_todo(project: VideoProject, next_step: str) -> str:
@@ -473,11 +493,14 @@ def analyze_project(project_dir: Path) -> VideoProject:
     if not project_dir.is_dir():
         return project
 
+    broll_dir = None
     for item in project_dir.iterdir():
         if item.is_dir():
             if item.name == SHORTS_DIRNAME:
                 project.shorts_planned = (item / SHORTS_PLAN_FILENAME).is_file()
                 project.shorts_built = sum(1 for d in item.iterdir() if d.is_dir() and not d.name.startswith("."))
+            elif item.name == BROLL_DIRNAME:
+                broll_dir = item
             continue
 
         stem_lower = item.stem.lower()
@@ -486,6 +509,8 @@ def analyze_project(project_dir: Path) -> VideoProject:
         # Check output / milestone files
         if stem_lower == "final" and ext_lower in VIDEO_EXTENSIONS:
             project.final_file = item
+        elif stem_lower == FACE_VIDEO_STEM and ext_lower in VIDEO_EXTENSIONS:
+            project.broll_made = True
         elif item.name.lower() == "metadata.json":
             project.metadata_file = item
             try:
@@ -495,6 +520,7 @@ def analyze_project(project_dir: Path) -> VideoProject:
                 project.metadata_error = f"not valid JSON: {e}"
             project.metadata_missing_keys, project.metadata_blank_resources = check_metadata(data)
             if isinstance(data, dict):
+                project.broll_skipped = bool(data.get(BROLL_SKIPPED_KEY))
                 try:
                     meta = parse_metadata_dict(data, file_path=item)
                 except (TypeError, ValueError) as e:
@@ -527,13 +553,17 @@ def analyze_project(project_dir: Path) -> VideoProject:
         elif is_raw_video_file(item):
             project.raw_files.append(item)
 
+    # Older than final.mp4, it belongs to a cut that was replaced (the skill then starts again)
+    project.broll_started = broll_dir is not None and (
+        project.final_file is None or broll_dir.stat().st_mtime >= project.final_file.stat().st_mtime
+    )
     has_scheduled_date = bool(project.scheduled_date and project.scheduled_date.strip())
     is_ready = bool(project.final_file and project.has_metadata and project.thumbnail_files)
 
     # Determine stage
     check = project.performance_check or {}
 
-    # Stage 9: Needs Repackaging (uploaded, the 48h performance check found its CTR below the
+    # Stage 10: Needs Repackaging (uploaded, the 48h performance check found its CTR below the
     # channel's 28-day CTR, its YouTube title & thumbnail still match the originals, and
     # repackaging wasn't skipped with `phantom meta skip-repackage`)
     if (
@@ -550,7 +580,7 @@ def analyze_project(project_dir: Path) -> VideoProject:
         )
         project.status_color = colors.RED
 
-    # Stage 10: Repurpose (uploaded, no Shorts built from it yet)
+    # Stage 11: Repurpose (uploaded, no Shorts built from it yet)
     elif project.yt_url and not project.shorts_built:
         project.stage_num = REPURPOSE_STAGE
         project.stage_name = "Repurpose"
@@ -563,9 +593,9 @@ def analyze_project(project_dir: Path) -> VideoProject:
             project.next_step = "Turn it into Shorts: run /repurpose-shorts on this project"
         project.status_color = colors.MAGENTA
 
-    # Stage 8: Uploaded (metadata.json contains a valid YouTube URL, Shorts built)
+    # Stage 9: Uploaded (metadata.json contains a valid YouTube URL, Shorts built)
     elif project.yt_url:
-        project.stage_num = 8
+        project.stage_num = UPLOADED_STAGE
         project.stage_name = "Uploaded"
         date_str = project.scheduled_date or project.uploaded_date
         if not date_str:
@@ -591,28 +621,36 @@ def analyze_project(project_dir: Path) -> VideoProject:
         project.next_step = f"Video uploaded to YouTube{date_info}! All pipeline stages complete! 🚀{shorts_info}{check_info}"
         project.status_color = colors.GREEN
 
-    # Stage 7: Scheduled (ready to upload, with a publish date in metadata.json). An unfinished
+    # Stage 5: B-roll (final.mp4 exists, without B-roll, and this video isn't marked to go without)
+    elif project.final_file and not project.broll_made and not project.broll_skipped:
+        project.stage_num = BROLL_STAGE
+        project.stage_name = "B-roll"
+        todo = "Finish the B-roll (broll/ is there, not rendered yet)" if project.broll_started else "Make the B-roll: run /excalidraw-broll on this project"
+        project.next_step = with_thumbnail_todo(project, f"{todo} (or `phantom projects skip-broll`)")
+        project.status_color = colors.MAGENTA
+
+    # Stage 8: Scheduled (ready to upload, with a publish date in metadata.json). An unfinished
     # project with a publish date stays at its real stage, with the date added to its next step.
     elif is_ready and has_scheduled_date:
-        project.stage_num = 7
+        project.stage_num = 8
         project.stage_name = "Scheduled"
         project.next_step = with_title_todo(
             project, f"Upload video to YouTube (`phantom publish yt`); it goes public on {project.scheduled_date} 🚀"
         )
         project.status_color = colors.YELLOW
 
-    # Stage 6: Ready to Schedule (final.mp4 + metadata.json + thumbnail(s))
+    # Stage 7: Ready to Schedule (final.mp4 + metadata.json + thumbnail(s))
     elif is_ready:
-        project.stage_num = 6
+        project.stage_num = 7
         project.stage_name = "Ready to Schedule"
         project.next_step = with_title_todo(
             project, "Upload video to YouTube (`phantom publish yt`) or set publishDate in metadata.json"
         )
         project.status_color = colors.CYAN
 
-    # Stage 5: Reviewed (final.mp4 exists, missing a complete metadata.json or a thumbnail)
+    # Stage 6: Reviewed (final.mp4 exists, its B-roll is settled, missing a complete metadata.json or a thumbnail)
     elif project.final_file:
-        project.stage_num = 5
+        project.stage_num = 6
         project.stage_name = "Reviewed"
         if project.has_metadata:
             project.next_step = with_title_todo(project, "Design and add thumbnail (e.g. thumbnail.png)")
@@ -660,7 +698,7 @@ def analyze_project(project_dir: Path) -> VideoProject:
         project.next_step = f"Script the video ({'; '.join(todo)})"
         project.status_color = colors.GRAY
 
-    if has_scheduled_date and project.stage_num <= 5:
+    if has_scheduled_date and project.stage_num <= 6:
         project.next_step += f" (scheduled to go public on {project.scheduled_date})"
 
     return project
@@ -679,10 +717,10 @@ def get_all_projects(projects_dir: Path) -> List[VideoProject]:
     return projects
 
 
-# Display order, most actionable first: in-progress stages (1-5), then videos to repackage,
+# Display order, most actionable first: in-progress stages (1-6), then videos to repackage,
 # then ready to schedule, scheduled, videos to repurpose into Shorts, and finally uploaded
 # videos that need nothing more.
-DISPLAY_ORDER = (1, 2, 3, 4, 5, 9, 6, 7, 10, 8)
+DISPLAY_ORDER = (1, 2, 3, 4, 5, 6, 10, 7, 8, 11, 9)
 
 
 def sort_by_actionability(projects: List[VideoProject]) -> List[VideoProject]:
@@ -692,7 +730,7 @@ def sort_by_actionability(projects: List[VideoProject]) -> List[VideoProject]:
 
 def render_stage_bar(proj: VideoProject) -> str:
     """Render a visual step pipeline indicator checking actual completion of each step."""
-    steps = ["New", "Script", "Thumb", "Rec", "Rev", "Ready", "Sched", "Upload"]
+    steps = ["New", "Script", "Thumb", "Rec", "B-roll", "Rev", "Ready", "Sched", "Upload"]
     parts = []
     for idx, name in enumerate(steps, 1):
         if idx == proj.stage_num:
@@ -719,17 +757,19 @@ def render_stage_bar(proj: VideoProject) -> str:
                     or proj.final_file is not None
                 )
             elif idx == 5:
-                is_complete = proj.stage_num > 5 or (proj.final_file is not None and proj.has_metadata)
+                is_complete = proj.stage_num > 5 or proj.broll_made
             elif idx == 6:
-                is_complete = proj.stage_num > 6 or (
+                is_complete = proj.stage_num > 6 or (proj.final_file is not None and proj.has_metadata)
+            elif idx == 7:
+                is_complete = proj.stage_num > 7 or (
                     proj.final_file is not None
                     and proj.has_metadata
                     and bool(proj.thumbnail_files)
                 )
-            elif idx == 7:
-                is_complete = proj.stage_num > 7 or bool(proj.yt_url) or bool(proj.uploaded_date)
             elif idx == 8:
-                is_complete = proj.stage_num == 8 or bool(proj.yt_url)
+                is_complete = proj.stage_num > 8 or bool(proj.yt_url) or bool(proj.uploaded_date)
+            elif idx == 9:
+                is_complete = proj.stage_num == 9 or bool(proj.yt_url)
 
             if is_complete:
                 parts.append(f"{colors.GREEN}✓{idx}{colors.RESET}")
@@ -754,7 +794,7 @@ def print_terminal_summary(projects: List[VideoProject], projects_dir: Path, ver
         print(f"{colors.YELLOW}No project folders found in {projects_dir}{colors.RESET}\n")
         return
 
-    stage_counts = {i: 0 for i in range(1, 11)}
+    stage_counts = {i: 0 for i in range(1, REPURPOSE_STAGE + 1)}
 
     for idx, proj in enumerate(projects, 1):
         stage_counts[proj.stage_num] += 1
@@ -835,22 +875,23 @@ def print_terminal_summary(projects: List[VideoProject], projects_dir: Path, ver
         f"{colors.BLUE}Scripted: {stage_counts[2]}{colors.RESET} | "
         f"{colors.ORANGE}Thumbnail: {stage_counts[3]}{colors.RESET} | "
         f"{colors.MAGENTA}Recorded: {stage_counts[4]}{colors.RESET} | "
-        f"{colors.PURPLE}Reviewed: {stage_counts[5]}{colors.RESET} | "
-        f"{colors.CYAN}Ready: {stage_counts[6]}{colors.RESET} | "
-        f"{colors.YELLOW}Scheduled: {stage_counts[7]}{colors.RESET} | "
-        f"{colors.GREEN}Uploaded: {stage_counts[8]}{colors.RESET} | "
-        f"{colors.RED}Repackage: {stage_counts[9]}{colors.RESET} | "
-        f"{colors.MAGENTA}Repurpose: {stage_counts[10]}{colors.RESET}"
+        f"{colors.MAGENTA}B-roll: {stage_counts[BROLL_STAGE]}{colors.RESET} | "
+        f"{colors.PURPLE}Reviewed: {stage_counts[6]}{colors.RESET} | "
+        f"{colors.CYAN}Ready: {stage_counts[7]}{colors.RESET} | "
+        f"{colors.YELLOW}Scheduled: {stage_counts[8]}{colors.RESET} | "
+        f"{colors.GREEN}Uploaded: {stage_counts[UPLOADED_STAGE]}{colors.RESET} | "
+        f"{colors.RED}Repackage: {stage_counts[REPACKAGE_STAGE]}{colors.RESET} | "
+        f"{colors.MAGENTA}Repurpose: {stage_counts[REPURPOSE_STAGE]}{colors.RESET}"
     )
     print(stat_line)
 
-    # Everything but Uploaded (8) still needs something from you
-    action_needed = len(projects) - stage_counts[8]
-    ready_to_sched = stage_counts[6]
-    scheduled_cnt = stage_counts[7]
-    uploaded_cnt = stage_counts[8]
-    repackage_cnt = stage_counts[9]
-    repurpose_cnt = stage_counts[10]
+    # Everything but Uploaded still needs something from you
+    action_needed = len(projects) - stage_counts[UPLOADED_STAGE]
+    ready_to_sched = stage_counts[7]
+    scheduled_cnt = stage_counts[8]
+    uploaded_cnt = stage_counts[UPLOADED_STAGE]
+    repackage_cnt = stage_counts[REPACKAGE_STAGE]
+    repurpose_cnt = stage_counts[REPURPOSE_STAGE]
     
     if action_needed > 0:
         print(f"\n {colors.YELLOW}⚡ Action Required: {action_needed} video(s) in progress / awaiting next steps{colors.RESET}")
@@ -890,17 +931,18 @@ def main():
     parser.add_argument("--scripted", action="store_true", help="Display only scripted stage projects (Stage 2).")
     parser.add_argument(
         "--pending", action="store_true",
-        help="Display in-progress stages (Stages 3-5: Added Thumbnail through Reviewed).",
+        help="Display in-progress stages (Stages 3-6: Added Thumbnail through Reviewed).",
     )
+    parser.add_argument("--broll", action="store_true", help="Display only processed projects that still need B-roll (Stage 5).")
     parser.add_argument(
         "--finished", action="store_true",
-        help="Display ready to schedule, scheduled, uploaded, needs-repackaging or repurpose projects (Stages 6-10).",
+        help="Display ready to schedule, scheduled, uploaded, needs-repackaging or repurpose projects (Stages 7-11).",
     )
     parser.add_argument(
-        "--repackage", action="store_true", help="Display only projects that need repackaging (Stage 9).",
+        "--repackage", action="store_true", help="Display only projects that need repackaging (Stage 10).",
     )
     parser.add_argument(
-        "--repurpose", action="store_true", help="Display only uploaded projects with no Shorts built yet (Stage 10).",
+        "--repurpose", action="store_true", help="Display only uploaded projects with no Shorts built yet (Stage 11).",
     )
     parser.add_argument("--json", action="store_true", help="Output summary in JSON format.")
     parser.add_argument("--less", "-l", action="store_true", help="Display a concise one-line-per-project summary.")
@@ -926,9 +968,11 @@ def main():
     if args.scripted:
         filter_stages.add(2)
     if args.pending:
-        filter_stages.update([3, 4, 5])
+        filter_stages.update([3, 4, BROLL_STAGE, 6])
+    if args.broll:
+        filter_stages.add(BROLL_STAGE)
     if args.finished:
-        filter_stages.update([6, 7, 8, 9, REPURPOSE_STAGE])
+        filter_stages.update([7, 8, UPLOADED_STAGE, REPACKAGE_STAGE, REPURPOSE_STAGE])
     if args.repackage:
         filter_stages.add(REPACKAGE_STAGE)
     if args.repurpose:
