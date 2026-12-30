@@ -9,6 +9,15 @@ const STAGES: [(i64, &str, &str); 10] = [(9, "Needs Repackaging", "a new title o
 thread_local! { static S: RefCell<State> = RefCell::default(); }
 pub fn enter() { let board = super::settings("videosView") == "board"; S.set(State { board, ..Default::default() }); if let Some(a) = app() { a.global::<Videos>().set_query("".into()) } }
 
+/// A B-roll render that's going: (how far, how far in words). It runs outside the app, so there's no job to look at.
+pub fn rendering(p: &Value) -> Option<(f32, String)> {
+    let r = &p["render"]; if r["state"] != "running" { return None } let share = r.f("share").unwrap_or(0.);
+    Some((share as f32, [format!("{}%", (share * 100.).floor()), format::left(r.f("left"))].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(", ")))
+}
+pub fn render_name(p: &Value) -> &'static str { if p["render"].b("test") { "Rendering a short test" } else { "Rendering B-roll" } }
+/// The last render ended without a finished video.
+pub fn stopped(p: &Value) -> Option<String> { let r = &p["render"]; (r["state"] == "failed").then(|| if r.s("text").is_empty() { "The B-roll render stopped.".into() } else { format!("The B-roll render stopped at: {}.", r.s("text")) }) }
+
 pub fn fill(a: &App, st: &Value) {
     let v = a.global::<Videos>(); let (data, recs) = (store::data("/api/projects"), store::data("/api/recordings")); let board = S.with_borrow(|s| s.board); v.set_view(if board { "board" } else { "list" }.into());
     v.set_trouble(if data.is_none() { store::error("/api/projects").map_or(String::new(), |e| e.text) } else { String::new() }.into());
@@ -24,7 +33,7 @@ pub fn fill(a: &App, st: &Value) {
         v.set_recordings(rows("videos/recordings", S.with_borrow(|s| list.iter().map(|r| Recording { file: r.s("file").into(), when: format::when(r.s("recorded_at")).into(), note: format!("{}{}", format::size(r.f("size")), if r.b("has_mistakes") { ", mistakes marked" } else { "" }).into(), writing: r.b("writing"), pick: s.pick.get(r.s("file")).map_or("", |x| x).into() }).collect())));
     }
     if board {
-        let cols = (1..=10).map(|n| { let list: Vec<&&Value> = hits.iter().filter(|p| p.i("stage_num") == n).collect(); BoardColumn { name: STAGES.iter().find(|s| s.0 == n).unwrap().1.into(), count: list.len() as i32, cards: rows(&format!("videos/board{n}"), list.iter().take(40).map(|p| { let j = job(p); BoardCard { id: p.s("id").into(), title: or(p.s("title"), p.s("name")).into(), note: if n == 8 { "" } else { p.s("next") }.into(), thumb: p.s("thumb").into(), dur: p.f("duration").map_or(String::new(), |d| format::clock(Some(d), false)).into(), working: j.is_some(), progress: j.and_then(|j| j.f("progress")).unwrap_or(-1.) as f32 } }).collect()) } }).collect();
+        let cols = (1..=10).map(|n| { let list: Vec<&&Value> = hits.iter().filter(|p| p.i("stage_num") == n).collect(); BoardColumn { name: STAGES.iter().find(|s| s.0 == n).unwrap().1.into(), count: list.len() as i32, cards: rows(&format!("videos/board{n}"), list.iter().take(40).map(|p| { let j = job(p); let r = rendering(p); BoardCard { id: p.s("id").into(), title: or(p.s("title"), p.s("name")).into(), note: stopped(p).unwrap_or_else(|| if n == 8 { "" } else { p.s("next") }.into()).into(), thumb: p.s("thumb").into(), dur: p.f("duration").map_or(String::new(), |d| format::clock(Some(d), false)).into(), working: j.is_some() || r.is_some(), doing: r.as_ref().map_or(String::new(), |r| format!("{}: {}", render_name(p), r.1)).into(), progress: r.map_or_else(|| j.and_then(|j| j.f("progress")).unwrap_or(-1.) as f32, |r| r.0) } }).collect()) } }).collect();
         v.set_board(rows("videos/board", cols));
     } else {
         let (mut out, mut y) = (vec![], 0f32);
@@ -33,8 +42,8 @@ pub fn fill(a: &App, st: &Value) {
             let show = if n != 8 || !q.is_empty() || S.with_borrow(|s| s.open.contains(&n)) { list.len() } else { list.len().min(5) };
             out.push(VideoLine { kind: 0, y, h: 32., title: name.into(), note: hint.into(), count: list.len().to_string().into(), ..Default::default() }); y += 32.;
             for (i, p) in list.iter().take(show).enumerate() {
-                let j = job(p); let when = if format::future(p.s("public_at")) { format::when(p.s("public_at")) } else if p.b("uploaded_date") { format::day(p.s("uploaded_date")) } else { format::ago(p.s("updated")) };
-                out.push(VideoLine { kind: 1, y, h: 60., first: i == 0, last: i + 1 == show, id: p.s("id").into(), title: or(p.s("title"), p.s("name")).into(), note: j.map_or(p.s("next"), |j| or(j.s("progress_text"), if j.s("status") == "running" { "Working on it" } else { "In line" })).into(), thumb: p.s("thumb").into(), dur: p.f("duration").map_or(String::new(), |d| format::clock(Some(d), false)).into(), when: when.into(), steps: steps(p.a("steps")), act: if j.is_none() { p["action"].s("label") } else { "" }.into(), working: j.is_some(), progress: j.and_then(|j| j.f("progress")).unwrap_or(-1.) as f32, ..Default::default() }); y += 63.;
+                let j = job(p); let r = rendering(p); let when = if format::future(p.s("public_at")) { format::when(p.s("public_at")) } else if p.b("uploaded_date") { format::day(p.s("uploaded_date")) } else { format::ago(p.s("updated")) };
+                out.push(VideoLine { kind: 1, y, h: 60., first: i == 0, last: i + 1 == show, id: p.s("id").into(), title: or(p.s("title"), p.s("name")).into(), note: r.as_ref().map(|r| format!("{}: {}", render_name(p), r.1)).or_else(|| j.map(|j| or(j.s("progress_text"), if j.s("status") == "running" { "Working on it" } else { "In line" }).into())).or_else(|| stopped(p)).unwrap_or_else(|| p.s("next").into()).into(), thumb: p.s("thumb").into(), dur: p.f("duration").map_or(String::new(), |d| format::clock(Some(d), false)).into(), when: when.into(), steps: steps(p.a("steps")), act: if j.is_none() && r.is_none() { p["action"].s("label") } else { "" }.into(), working: j.is_some() || r.is_some(), progress: r.map_or_else(|| j.and_then(|j| j.f("progress")).unwrap_or(-1.) as f32, |r| r.0), ..Default::default() }); y += 63.;
             }
             y -= 3.; if show < list.len() { out.push(VideoLine { kind: 2, y, h: 48., id: n.to_string().into(), title: format!("Show {} more", list.len() - show).into(), ..Default::default() }); y += 48. }
             y += 28.;

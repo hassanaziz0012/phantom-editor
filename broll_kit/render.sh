@@ -13,7 +13,8 @@
 #              delivery (renders/broll.mp4 is kept; see research/qc.txt). QC_FORCE=1 delivers anyway.
 #   sheet      research/final-sheet.jpg (24 frames across the film) for one spot-check Read
 #   deliver    ../final.mp4 (the face-only original is kept as ../final-face.mp4)
-# Progress at any time: python3 <kit>/progress.py "<project>/broll"  (or cat research/progress.txt)
+# Progress at any time: python3 <kit>/progress.py "<project>/broll"  (or cat research/progress.txt), and as a bar on
+#   the video's card in the Phantom app (research/progress.json)
 # Load (env): RENDER_WORKERS=N caps Chrome workers (default auto); FFMPEG_THREADS=N caps assemble's ffmpeg;
 #   Chrome renders each window separately and caches it in renders/win/<sha1>.mp4 (WIN_CACHE=0: one render of render.html);
 #   after an edit only the windows whose scenes/assets changed render again (research/render-windows.log).
@@ -48,9 +49,14 @@ report() {
     printf '%s\n' "${TIMES[@]}"
     printf '%-10s %6ds\n' total "$total"; } | tee -a research/render-timings.log
 }
-trap '[ -z "${PROG:-}" ] || kill "$PROG" 2>/dev/null || true' EXIT   # || true: under set -e a failing kill (loop already gone) would make every run exit 1
-
+# Progress for the whole run: progress.txt (a line) and progress.json (the bar in the Phantom app), every 3 s.
+# The exit trap says how it ended. || true: under set -e a failing kill (already gone) would make every run exit 1
+rm -f renders/.progress.json research/render-windows.tsv research/assemble-progress.txt
 stage wait-face
+python3 "$KIT/progress.py" "$B" --watch $$ > /dev/null 2> research/progress.log &
+PROG=$!
+trap 'RC=$?; kill "$PROG" 2>/dev/null || true; wait "$PROG" 2>/dev/null || true; python3 "$KIT/progress.py" "$B" --end "$RC" || true' EXIT
+echo "progress: python3 $KIT/progress.py \"$B\"   (or cat \"$B/research/progress.txt\")"
 w=0
 while [ ! -f assets/video/face.mp4 ]; do
   [ -s research/face-encode.log ] && { echo "face.mp4 encode failed, see research/face-encode.log"; exit 1; }
@@ -82,11 +88,6 @@ if [ "${QC_FORCE:-}" != 1 ]; then
 fi
 
 stage chrome
-rm -f renders/.progress.json research/render-windows.tsv
-( while sleep 30; do python3 "$KIT/progress.py" "$B" > research/progress.tmp 2>/dev/null \
-    && mv research/progress.tmp research/progress.txt; done ) &
-PROG=$!
-echo "progress: python3 $KIT/progress.py \"$B\"   (or cat \"$B/research/progress.txt\")"
 PK=renders/packed.mp4; [ -n "$TEST" ] && PK=renders/packed-test.mp4   # a test never clobbers the full packed render
 HAVE=$( [ -f "$PK" ] && ffprobe -v error -show_entries format=duration -of csv=p=0 "$PK" || echo 0)
 if [ "${REUSE_PACKED:-}" = 1 ] && python3 -c "import sys;sys.exit(abs($HAVE-$PACKED)>0.2)"; then
@@ -124,7 +125,6 @@ if [ "${REUSE_CUT:-}" = 1 ] && [ "$OUT" -nt "$PK" ] && python3 -c "import sys;sy
 else
   python3 "$KIT/scripts/plumbing/assemble.py" "$PK" "$OUT"
 fi
-kill $PROG 2>/dev/null || true
 
 stage verify
 D=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$OUT")
@@ -157,6 +157,7 @@ fi
 
 if [ "$QC" != 0 ] && [ "${QC_FORCE:-}" != 1 ]; then
   report
+  echo qc > research/render-stage.txt   # not done: this is where it stopped (progress.py)
   echo "QC FAILED: not delivered. Cut: $B/$OUT  problems: $B/research/qc.txt  (QC_FORCE=1 to deliver anyway)"
   exit 1
 fi
@@ -166,7 +167,6 @@ stage deliver
 # (Named final-face so `phantom status` does not take it for a raw recording.)
 [ -f ../final-face.mp4 ] || mv ../final.mp4 ../final-face.mp4
 cp "$OUT" ../final.tmp.mp4 && mv ../final.tmp.mp4 ../final.mp4
-echo "render done" > research/progress.txt
 report
 echo "delivered: $(cd .. && pwd)/final.mp4  (face-only original: final-face.mp4)"
 echo "spot-check: $B/$SHEET"

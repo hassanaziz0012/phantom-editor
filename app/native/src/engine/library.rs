@@ -1,6 +1,6 @@
 //! The video projects: what the window shows for each folder, and the small edits it can make.
 //! A folder is only read again when its names, sizes and times have changed.
-use super::{e, project::{self, MARKER, Project, THUMBS}, util::*};
+use super::{e, renders, project::{self, MARKER, Project, THUMBS}, util::*};
 use crate::{json::J, re};
 use serde_json::{Map, Value, json};
 use std::{collections::{BTreeSet, HashMap}, fs, io::{Read, Seek, SeekFrom}, os::unix::fs::MetadataExt, path::{Path, PathBuf}, sync::Mutex};
@@ -136,7 +136,9 @@ impl Library {
     pub fn invalidate(&self, id: Option<&str>) { { let mut s = lock(&self.s); match id { Some(i) => { s.looks.remove(i); } None => s.looks.clear() } } self.scan() }
     pub fn projects(&self) -> Vec<Project> { self.scan(); let mut v: Vec<Project> = lock(&self.s).entries.values().map(|x| x.0.clone()).collect(); v.sort_by_cached_key(project::order); v }
     pub fn list(&self) -> Vec<Value> { self.projects().iter().filter_map(|p| self.entry(&p.name)).collect() }
-    fn entry(&self, id: &str) -> Option<Value> { let mut d = lock(&self.s).entries.get(id)?.1.clone(); d["job"] = e().running_job(id).into(); Some(d) }
+    fn entry(&self, id: &str) -> Option<Value> { let (p, mut d) = lock(&self.s).entries.get(id)?.clone(); d["job"] = e().running_job(id).into(); d["render"] = renders::of(&p); Some(d) }
+    /// Every video with the B-roll render it has going, if any.
+    pub fn renders(&self) -> Vec<(String, Value)> { let all: Vec<Project> = lock(&self.s).entries.values().map(|x| x.0.clone()).collect(); all.into_iter().map(|p| { let r = renders::of(&p); (p.name, r) }).collect() }
     pub fn project(&self, id: &str) -> Res<Project> { folder(id)?; self.scan(); lock(&self.s).entries.get(id).map(|x| x.0.clone()).ok_or(Fail::Gone) }
     pub fn seconds(&self, p: Option<&PathBuf>) -> Option<f64> { long(&mut lock(&self.s), p) }
 

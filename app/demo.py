@@ -10,6 +10,7 @@ folder is ever touched.
     python -m app.demo sheet <root>          the sheet's stand-in: a request in, an answer out (JSON)
     python -m app.demo studio <root> <dir>   the channel's numbers, with thumbnails in <dir>
     python -m app.demo job <what> [args]     what a demo job runs
+    python -m app.demo render <broll>        a B-roll render that's always on its way, until the folder is gone
 """
 
 from __future__ import annotations
@@ -469,7 +470,27 @@ def build() -> None:
     except BaseException:
         shutil.rmtree(root, ignore_errors=True)
         raise
+    # Like a real one, it isn't a job of the app: a session outside it renders
+    subprocess.Popen([sys.executable, "-m", "app.demo", "render", str(root / "Videos" / "YT Projects" / "Model vs Harness" / "broll")],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     print(json.dumps({"root": str(root)}))
+
+
+def fake_render(broll: Path) -> None:
+    """Writes what broll_kit/progress.py writes, 24 minutes of render over and over."""
+    project, started, minutes = broll.parent, time.time() - 9 * 60, 24.0
+    (broll / "research").mkdir(parents=True, exist_ok=True)
+    while project.exists():
+        gone = (time.time() - started) / 60 % minutes
+        share = gone / minutes
+        text = f"Drawing section {1 + int(share / 0.8 * 9)} of 9" if share < 0.8 else "Putting the film together" if share < 0.93 else "Checking the finished video"
+        try:
+            write_json_atomic(broll / "research" / "progress.json", {
+                "state": "running", "stage": "chrome", "text": text, "share": round(share, 4), "left": round(minutes - gone, 1), "test": False,
+                "started": started, "at": time.time()})
+        except OSError:   # the demo just ended and took the folder with it
+            return
+        time.sleep(3)
 
 
 def job(what: str, *args: str) -> None:
@@ -492,6 +513,8 @@ def main() -> None:
     what, args = sys.argv[1], sys.argv[2:]
     if what == "build":
         build()
+    elif what == "render":
+        fake_render(Path(args[0]))
     elif what == "sheet":
         print(json.dumps(sheet(Path(args[0]), json.load(sys.stdin))))
     elif what == "studio":

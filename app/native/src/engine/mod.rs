@@ -1,6 +1,6 @@
 //! The engine: one light process that holds everything together and answers the window, the phantom commands and the other
 //! computer. Work that needs Google, YouTube or a browser runs as a separate process, so its memory is given back.
-pub mod util; pub mod project; pub mod library; pub mod claude; pub mod jobs; pub mod sheets; pub mod channel; pub mod notify; pub mod autopilot; pub mod attention; pub mod api; pub mod server; pub mod previews; pub mod sync; pub mod peer;
+pub mod util; pub mod project; pub mod library; pub mod claude; pub mod jobs; pub mod sheets; pub mod channel; pub mod notify; pub mod autopilot; pub mod attention; pub mod api; pub mod server; pub mod previews; pub mod sync; pub mod peer; pub mod renders;
 use crate::{json::J, re};
 use serde_json::{Value, json};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}, sync::{Mutex, OnceLock, atomic::{AtomicU16, Ordering::Relaxed}, mpsc}};
@@ -56,7 +56,7 @@ impl Engine {
     }
     fn start(&'static self) {
         self.library.scan(); self.jobs.load(); self.sheets.status_jobs_lost(&self.jobs.every().iter().filter(|j| j["_meta"]["type"] == "short_status" && !j.b("_reported")).map(|j| j.s("project").to_string()).collect());
-        self.jobs.start(); self.publisher.recover(); self.sheets.start(); self.autopilot.start(); if let Some(p) = self.peer.get() { p.start() }
+        self.jobs.start(); self.publisher.recover(); self.sheets.start(); self.autopilot.start(); renders::start(); if let Some(p) = self.peer.get() { p.start() }
     }
     fn stop(&self) { if let Some(p) = self.peer.get() { p.stop() } self.previews.stop(); self.autopilot.stop(); self.sheets.stop(); self.jobs.stop() }
 

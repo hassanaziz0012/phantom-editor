@@ -6,7 +6,7 @@ import { Read } from "read.slint";
 
 export struct VideoLine { kind: int, y: length, h: length, first: bool, last: bool, id: string, title: string, note: string, count: string, thumb: string, dur: string, when: string, steps: [Step], act: string, working: bool, progress: float } // kind: 0 heading, 1 video, 2 show more
 export struct Recording { file: string, when: string, note: string, writing: bool, pick: string }
-export struct BoardCard { id: string, title: string, note: string, thumb: string, dur: string, working: bool, progress: float }
+export struct BoardCard { id: string, title: string, note: string, thumb: string, dur: string, working: bool, doing: string, progress: float } // doing: what it says under the bar
 export struct BoardColumn { name: string, count: int, cards: [BoardCard] }
 
 export global Videos {
@@ -76,6 +76,7 @@ export component VideosPage inherits Rectangle {
                                 VerticalLayout { padding: 8px; padding-bottom: 12px; spacing: 6px; Thumb { width: parent.width - 16px; height: self.width * 9 / 16; url: k.thumb; dur: k.dur; r: 12px; }
                                     HorizontalLayout { padding-left: 6px; padding-right: 6px; Strong { text: k.title; wrap: word-wrap; min-width: 0px; } }
                                     if k.working: HorizontalLayout { padding-left: 6px; padding-right: 6px; Bar { v: k.progress; } }
+                                    if k.working && k.doing != "": HorizontalLayout { padding-left: 6px; padding-right: 6px; Label { text: k.doing; wrap: word-wrap; min-width: 0px; } }
                                     if !k.working && k.note != "": HorizontalLayout { padding-left: 6px; padding-right: 6px; Label { text: k.note; wrap: word-wrap; min-width: 0px; } } }
                                 Layer { width: 100%; height: 100%; border-radius: 20px; ink: C.text; hover: p.hover; press: p.down || p.focused; } Ring { on: p.focused; r: 20px; } p := Press { width: 100%; height: 100%; name: k.title; clicked => { Do.go("/video/" + k.id); } } } } } } } } }
 }

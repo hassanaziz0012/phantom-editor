@@ -86,6 +86,13 @@ Bigger words wrap to the screen, so there's never anything to the side. The size
 that aren't projects here: Looms, client updates, case studies. Pick **All files** in the chooser for a `.txt`. The file is only read, never
 changed or copied, and it isn't added to your videos. Properties at the top, comments, and the marks around quotes and code are left out.
 
+## B-roll renders
+
+While the excalidraw B-roll renders, the video's card (list and board) and its page show a bar with the percent and the minutes left, and the page
+says which step it's at. It moves by itself, also on the laptop while the PC renders. Nothing to start or turn on: the render writes
+`broll/research/progress.json` every 3 seconds and the app reads it. A render that stops says at which step. When the PC is off, the laptop can't
+know how far it is, so it shows no bar.
+
 ## Titles
 
 One click on a title uses it. **Undo** in the message puts the one before back. Every title a video had stays in its

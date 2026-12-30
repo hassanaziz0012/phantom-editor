@@ -25,8 +25,9 @@ SKILL.md: one place per rule, no dates or stories.
    run `tools.py compare renders/test.mp4 ../final.mp4` against a known-good cut (in sync: mean SSIM ~0.99+).
    A short test can pass while the full film drifts.
    **Progress**: when the user asks how far along it is, run `python3 $KIT/progress.py "<project>/broll"`
-   (one line: stage, % done, speed, minutes left; about 0.2 s, safe to repeat). render.sh also refreshes
-   `research/progress.txt` every 30 s, so the user can `cat` it. Don't count frames or read logs by hand.
+   (one line: stage, % done, speed, minutes left; about 0.2 s, safe to repeat). While it runs, the user
+   sees it live in the Phantom app too: a bar with the percent and minutes left on the video's card and page. render.sh
+   writes `research/progress.json` (the bar) and `research/progress.txt` (the line, to `cat`) every 3 s. Don't count frames or read logs by hand.
 
 ## Setup outputs
 

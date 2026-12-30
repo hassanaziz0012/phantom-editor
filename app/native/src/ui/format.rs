@@ -50,6 +50,8 @@ pub fn ago(v: &str) -> String {
     let t = if a < 1 { return "just now".into() } else if a < 60 { format!("{a} min") } else if a < 60 * 36 { format!("{} h", r(a, 60)) } else if a < 1440 * 45 { format!("{} days", r(a, 1440)) } else { return day(v) };
     if m > 0 { format!("{t} ago") } else { format!("in {t}") }
 }
+/// Minutes a render still needs, never more exact than it is.
+pub fn left(minutes: Option<f64>) -> String { match minutes { None => String::new(), Some(m) if m < 1. => "less than a minute left".into(), Some(m) => { let m = m.round() as i64; if m < 60 { format!("about {m} min left") } else { format!("about {} h {} min left", m / 60, m % 60) } } } }
 pub fn future(v: &str) -> bool { date(v).is_some_and(|d| d > Local::now()) }
 pub fn plural(n: usize, one: &str) -> String { many(n, one, &format!("{one}s")) }
 pub fn many(n: usize, one: &str, many: &str) -> String { format!("{} {}", whole(n as f64), if n == 1 { one } else { many }) }
@@ -77,6 +79,7 @@ pub fn days(extra: &str) -> Vec<(String, String)> {
         assert_eq!(seconds("2:05"), Some(125.)); assert_eq!(seconds("02:05.5"), Some(125.5)); assert_eq!(seconds("1:02:05"), Some(3725.)); assert_eq!(seconds("125"), Some(125.)); assert_eq!(seconds("2:75"), None); assert_eq!(seconds("x"), None); assert_eq!(seconds(""), None);
         assert_eq!(hhmm("9:30").as_deref(), Some("09:30")); assert_eq!(hhmm("21").as_deref(), Some("21:00")); assert_eq!(hhmm("25"), None); assert_eq!(hhmm("9:3"), None);
     }
+    #[test] fn minutes() { assert_eq!(left(None), ""); assert_eq!(left(Some(0.4)), "less than a minute left"); assert_eq!(left(Some(12.4)), "about 12 min left"); assert_eq!(left(Some(65.)), "about 1 h 5 min left"); }
     #[test] fn numbers() { assert_eq!(whole(-1234567.), "-1,234,567"); assert_eq!(short(Some(12345.)), "12.3K"); assert_eq!(short(Some(2.5e6)), "2.50M"); assert_eq!(size(Some(5.2e6)), "5.2 MB"); assert_eq!(size(Some(300.)), "1 KB"); }
     #[test] fn dates() { assert!(date("2026-12-25T11:51+00:00").is_some()); assert!(date("2026-12-28T16:39:42.655215+00:00").is_some()); assert!(date("2026-12-28").is_some()); assert!(date("2026-12-28 19:00").is_some()); assert!(date("soon").is_none()); assert_eq!(to_input("2026-12-28"), "2026-12-28T00:00"); }
 }

@@ -8,7 +8,7 @@ use super::{api, e, library, server::{Body, Reply, Rest, file, head, say}, sync:
 use crate::json::{J, or};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{collections::HashSet, fs, io::{self, BufRead, BufReader, Read, Write}, net::{TcpListener, TcpStream, ToSocketAddrs}, path::PathBuf, process::{Child, Command, Stdio}, sync::{Condvar, Mutex, MutexGuard}, time::{Duration, Instant}};
+use std::{collections::{HashMap, HashSet}, fs, io::{self, BufRead, BufReader, Read, Write}, net::{TcpListener, TcpStream, ToSocketAddrs}, path::PathBuf, process::{Child, Command, Stdio}, sync::{Condvar, Mutex, MutexGuard}, time::{Duration, Instant}};
 
 const PC_PORT: u16 = 8765; const ONLINE_POLL: u64 = 15; const SYNC_EVERY: u64 = 60;
 
@@ -44,6 +44,13 @@ fn network() -> String { fs::read_to_string("/proc/net/route").unwrap_or_default
 impl Bell { fn ring(&self) { *lock(&self.on) = true; self.c.notify_all() } fn wait(&self, secs: f64) -> bool { let g: MutexGuard<bool> = lock(&self.on); *self.c.wait_timeout_while(g, Duration::from_secs_f64(secs.clamp(0., 1e6)), |on| !*on).unwrap().0 } fn quiet(&self) -> bool { std::mem::take(&mut *lock(&self.on)) } fn rung(&self) -> bool { *lock(&self.on) } }
 #[derive(Default)] struct State { online: bool, seen: Option<String>, syncing: bool, outdated: bool, sync_at: Option<Instant>, sheets_at: Option<Instant>, remote: Option<Remote>, ssh: Option<(Child, String)>, laptop: Value, told: Value }
 #[derive(Default)] pub struct Peer { s: Mutex<State>, stopping: Bell, link: Bell, sync: Bell, syncer: Mutex<Option<Syncer>>, hashes: std::sync::OnceLock<sync::Hashes>, runs: Mutex<HashSet<String>> }
+
+/// B-roll renders that run on this laptop, laid over what the PC says. broll/ isn't synced, so the PC doesn't know of them.
+fn renders_here(d: &mut Value, list: bool) {
+    let ours: HashMap<String, Value> = e().library.renders().into_iter().filter(|r| !r.1.is_null()).collect(); if ours.is_empty() { return }
+    let lay = |x: &mut Value| if let Some(r) = ours.get(x.s("id")) && (r["state"] == "running" || x["render"].is_null()) { x["render"] = r.clone() };
+    if list { d["projects"].as_array_mut().into_iter().flatten().for_each(lay) } else { lay(d) }
+}
 
 impl Peer {
     pub fn new() -> Self { let p = Peer::default(); let c = &e().config; let _ = fs::create_dir_all(c.cache.join("peer-cache")); { let mut s = lock(&p.s); s.outdated = true; s.laptop = read_cache(&c.data.join("peer-laptop.json")); s.told = read_cache(&c.data.join("sync-state.json")); } let _ = p.hashes.set(sync::Hashes::new(c.cache.join("manifest-hashes.json"))); p }
@@ -91,7 +98,7 @@ impl Peer {
     fn event_loop(&self) { while !self.stopping.rung() { if let Some(r) = self.online().filter(|_| self.laptop()) && let Ok(a) = r.call("GET", "/api/events", None, &[], 90) && a.status == 200 { lock(&self.s).outdated = true; self.relay(a) } self.stopping.wait(2.); } }
     fn relay(&self, a: Answer) { let mut r = a.from; let (mut l, mut name, mut data) = (String::new(), String::from("message"), String::new()); while !self.stopping.rung() { l.clear(); if r.read_line(&mut l).unwrap_or(0) == 0 { return } let t = l.trim_end_matches(['\r', '\n']); if let Some(n) = t.strip_prefix("event:") { name = n.trim().into() } else if let Some(d) = t.strip_prefix("data:") { data += d.trim() } else if t.is_empty() && !data.is_empty() { if let Ok(v) = serde_json::from_str::<Value>(&data) { self.on_event(&name, v) } name = "message".into(); data.clear() } } }
     fn on_event(&self, name: &str, d: Value) {
-        if !matches!(name, "change" | "job" | "toast" | "light") || !d.is_object() { return } if name == "change" { lock(&self.s).outdated = true; if d.a("what").contains(&json!("projects")) { self.request_sync(sync::SETTLE + 1.) } }
+        if !matches!(name, "change" | "job" | "render" | "toast" | "light") || !d.is_object() { return } if name == "change" { lock(&self.s).outdated = true; if d.a("what").contains(&json!("projects")) { self.request_sync(sync::SETTLE + 1.) } }
         if name == "toast" && d.b("desktop") { // shown here too, unless the PC says someone is using it right now
             let there = self.online().and_then(|r| r.call("GET", "/api/peer/presence", None, &[], 8).ok()).and_then(|mut a| serde_json::from_slice::<Value>(&a.whole().ok()?).ok()).is_some_and(|v| v["in_use"] == true); if !there { e().notify.show_remote(&d) } }
         e().publish(name, d)
@@ -175,7 +182,7 @@ impl Peer {
         let pass: Vec<(String, String)> = h.iter().filter(|x| !["host", "origin", "referer", "connection", "content-length", "accept-encoding", "x-phantom", "x-phantom-local", "x-phantom-peer", "transfer-encoding", "keep-alive", "expect"].contains(&x.0.to_lowercase().as_str())).cloned().collect(); let mut a = r.call(method, full, if body.is_empty() { None } else { Some(body) }, &pass, 120)?; let path = full.split('?').next().unwrap_or("");
         let ours = method == "GET" && a.status == 200 && ["/api/state", "/api/projects", "/api/shorts", "/api/ideas", "/api/channel", "/api/jobs", "/api/recordings"].iter().any(|c| path.starts_with(c)) && head(&a.headers, "content-type").is_some_and(|t| t.starts_with("application/json")) && !path.ends_with("/log");
         if ours { let mut d: Value = serde_json::from_slice(&a.whole()?).map_err(|_| away(true))?; self.store(full, &d);
-            match path { "/api/state" => d = self.merge(d), "/api/jobs" => { let mut j = e().jobs.list(); j.extend(d.a("jobs").iter().cloned()); d["jobs"] = j.into() } "/api/recordings" => { let theirs: HashSet<String> = d.a("recordings").iter().map(|r| r.s("file").into()).collect(); let mut l = d.a("recordings").to_vec(); l.extend(library::recordings().into_iter().filter(|r| !theirs.contains(r.s("file")))); d["recordings"] = l.into() } "/api/shorts" | "/api/ideas" => { let _ = fs::remove_file(self.dir().join(format!("{}-patches.json", &path[5..]))); } _ => {} } return Ok(say(200, d)) }
+            match path { "/api/state" => d = self.merge(d), "/api/jobs" => { let mut j = e().jobs.list(); j.extend(d.a("jobs").iter().cloned()); d["jobs"] = j.into() } "/api/recordings" => { let theirs: HashSet<String> = d.a("recordings").iter().map(|r| r.s("file").into()).collect(); let mut l = d.a("recordings").to_vec(); l.extend(library::recordings().into_iter().filter(|r| !theirs.contains(r.s("file")))); d["recordings"] = l.into() } "/api/shorts" | "/api/ideas" => { let _ = fs::remove_file(self.dir().join(format!("{}-patches.json", &path[5..]))); } "/api/projects" => renders_here(&mut d, true), _ if path.starts_with("/api/projects/") && path.matches('/').count() == 3 => renders_here(&mut d, false), _ => {} } return Ok(say(200, d)) }
         let headers = ["Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Cache-Control", "ETag", "Last-Modified"].iter().filter_map(|k| Some((k.to_string(), head(&a.headers, k)?))).collect(); Ok(Reply { status: a.status, headers, body: Body::Stream(Box::new(a)) })
     }
     fn dir(&self) -> PathBuf { e().config.cache.join("peer-cache") }
@@ -189,12 +196,13 @@ impl Peer {
         let c = self.cached(full); let old = |mut d: Value, at: Value| { d["stale"] = true.into(); d["stale_since"] = at; Some(say(200, d)) };
         if path == "/api/jobs" { let (d, at) = c.unwrap_or_default(); let mut j = e().jobs.list(); j.extend(d.a("jobs").iter().cloned()); return old(json!({"jobs": j}), at) } if path == "/api/state" { let (d, at) = c?; let n = d["counts"]["jobs"].clone(); let mut d = self.merge(d); if d["counts"].is_object() { d["counts"]["jobs"] = n } return old(d, at) }
         if p[1] == "jobs" { return Some(say(503, json!({"error": "The PC is off, so its job log can't be read."}))) } let (mut d, at) = c?;
+        d["render"] = Value::Null; if let Some(l) = d["projects"].as_array_mut() { for x in l { x["render"] = Value::Null } } // nobody knows how far the PC's are now
         match p[1] {
             "projects" if p.len() == 2 => { let mut mine = e().library.list(); let mut out = vec![]; for mut x in d.a("projects").to_vec() { if let Some(i) = mine.iter().position(|m| m["id"] == x["id"]) { let m = mine.remove(i); for k in ["title", "title_reviewed", "thumb"] { if util::full(&m[k]) { x[k] = m[k].clone() } } } out.push(x) } out.extend(mine); d["projects"] = out.into() } // the rest were made here while the PC was off
             "projects" => if let (200, l) = local("GET", full, &[]) { for (k, v) in l.as_object().into_iter().flatten() { if ["title", "title_reviewed", "titles", "cuts", "has_cuts", "has_mistakes", "mistakes", "has_outline", "thumb", "thumbnails"].contains(&k.as_str()) || k.starts_with("outline") || k.starts_with("metadata") { d[k] = v.clone() } }
                 let mut mine = l.a("files").to_vec(); if let Some(f) = d["files"].as_array_mut() { for x in f.iter_mut() { if let Some(i) = mine.iter().position(|m| m["name"] == x["name"]) { *x = mine.remove(i) } } f.extend(mine) } },
             "shorts" | "ideas" => { let all = read_cache(&self.dir().join(format!("{}-patches.json", p[1]))); if let Some(rows) = d[if p[1] == "shorts" { "clips" } else { "ideas" }].as_array_mut() { for r in rows { let k = if p[1] == "shorts" { format!("{}/{}", r.s("project"), r.s("id")) } else { r.s("id").into() }; if let Some(o) = all[&k].as_object() { for (n, v) in o { r[n] = v.clone() } } } } } _ => {}
-        } old(d, at)
+        } if p[1] == "projects" { renders_here(&mut d, p.len() == 2) } old(d, at)
     }
 
     // ── Videos and pictures ───────────────────────────────────────────────

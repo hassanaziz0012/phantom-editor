@@ -9,6 +9,7 @@ import re
 import signal
 import subprocess
 import time
+import urllib.request
 from datetime import datetime, timedelta
 from urllib.parse import quote
 
@@ -438,6 +439,31 @@ def test_edits_new_recordings_once(app):
 
 
 # ── Files ────────────────────────────────────────────────────────────────────
+
+def test_a_broll_render_outside_the_app(app):
+    """broll_kit/progress.py writes the file; the window hears of it within seconds, and no longer once the video is delivered."""
+    folder = ready(app)
+    note = lambda **now: write(folder / "broll/research/progress.json", json.dumps(
+        {"state": "running", "text": "Drawing section 1 of 3", "share": 0.25, "left": 12.0, "test": False, "at": time.time(), **now}), 0)
+    entry = lambda: next(p for p in app.get("/api/projects")["projects"] if p["id"] == NAME)["render"]
+    assert entry() is None
+    with urllib.request.urlopen(f"http://127.0.0.1:{app.port}/api/events", timeout=15) as events:
+        note()
+        while b"event: render" not in events.readline():
+            pass
+        assert json.loads(events.readline().split(b":", 1)[1]) == {"id": NAME, "render": entry()}
+        assert entry() == app.get(HERE)["render"] == {"state": "running", "share": 0.25, "left": 12.0, "text": "Drawing section 1 of 3", "test": False}
+        note(state="done", text="Done", share=1.0)
+        while b"event: render" not in events.readline():
+            pass
+        assert json.loads(events.readline().split(b":", 1)[1]) == {"id": NAME, "render": None}
+    note(state="failed", text="Checking the finished video")
+    assert entry() == {"state": "failed", "text": "Checking the finished video"}
+    note(at=time.time() - 600)
+    assert entry() == {"state": "failed", "text": "Drawing section 1 of 3"}, "cut off without a word"
+    write(folder / "final.mp4", b"newer", -1)
+    assert entry() is None
+
 
 def test_the_same_stage_as_the_command_line(app):
     """The engine has its own copy of the rules in projects/current_pipeline.py: they have to agree."""
