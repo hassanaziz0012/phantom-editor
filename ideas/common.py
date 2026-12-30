@@ -16,6 +16,7 @@ from typing import Any, Dict, List, NoReturn, Optional, Union
 
 from agentic.schema_utils import parse_json_response
 from shared import colors
+from shared.yt_dlp import yt_dlp_command
 
 logger = logging.getLogger("phantom.ideas")
 
@@ -69,7 +70,7 @@ def fence_untrusted(text: str, tag: str) -> str:
 
 def fetch_ytdlp_metadata(video_url: str) -> Dict[str, Any]:
     """Fetches a video's title, channel, description, duration and views with yt-dlp --dump-json."""
-    cmd = ["yt-dlp", "--no-playlist", "--dump-json", "--skip-download", video_url]
+    cmd = [*yt_dlp_command(), "--no-playlist", "--dump-json", "--skip-download", video_url]
     res = subprocess.run(cmd, capture_output=True, text=True, check=True)
     data = json.loads(res.stdout)
     return {
