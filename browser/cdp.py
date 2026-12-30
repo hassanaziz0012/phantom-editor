@@ -28,6 +28,11 @@ CDP_PORT = 9222
 # Tabs a scraper may take over instead of opening a new one (see get_clean_page)
 BLANK_PAGE_URLS = ("about:blank", "chrome://newtab/", "chrome://new-tab-page/")
 
+# Tabs get the shared window's size, which can be tiny. Below this, sites cover their own buttons and
+# don't load their lists, so the tab is laid out at PAGE_SIZE instead.
+MIN_PAGE_SIZE = (1000, 700)
+PAGE_SIZE = (1280, 900)
+
 STEALTH_INIT_SCRIPT = """
 (() => {
     // 1. Mask navigator.webdriver (undefined, as in a Chrome that isn't automated)
@@ -322,6 +327,21 @@ async def get_clean_page(context: BrowserContext, reuse_blank: bool = False) -> 
     return await new_background_page(context)
 
 
+async def ensure_page_size(page: Page) -> None:
+    """
+    Lays the tab out at a workable size if the shared Chrome's window is too small. Only this tab is
+    affected, until we disconnect; the window itself isn't resized or raised.
+    """
+    width, height = await page.evaluate("[innerWidth, innerHeight]")
+    if width >= MIN_PAGE_SIZE[0] and height >= MIN_PAGE_SIZE[1]:
+        return
+    # The override lasts as long as this session, so it isn't detached
+    cdp = await page.context.new_cdp_session(page)
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+        "width": max(width, PAGE_SIZE[0]), "height": max(height, PAGE_SIZE[1]), "deviceScaleFactor": 0, "mobile": False,
+    })
+
+
 @asynccontextmanager
 async def scraper_page(
     headless: bool = False,
@@ -339,6 +359,7 @@ async def scraper_page(
         )
         page = await get_clean_page(context, reuse_blank=reuse_blank)
         try:
+            await ensure_page_size(page)
             yield page
         finally:
             try:

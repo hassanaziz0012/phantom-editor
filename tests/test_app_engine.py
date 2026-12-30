@@ -15,6 +15,7 @@ from urllib.parse import quote
 import pytest
 
 from tests.app_support import REPO, Machine, needs_engine, wait, write
+from twitter.post_tweet import NOT_POSTED
 
 pytestmark = needs_engine
 NAME = "My video"
@@ -154,6 +155,20 @@ def test_a_failed_upload_sends_nothing_and_can_run_again(app):
     assert app.get(HERE)["yt_url"] == URL, "found in the output, or it would be uploaded twice"
     job = next(j for j in app.get("/api/jobs")["jobs"] if j["status"] == "failed")
     refused(app.ask("POST", f"/api/jobs/{job['id']}/retry"), "already on YouTube")
+
+
+def test_a_post_that_surely_failed_can_be_sent_again_right_away(app):
+    ready(app)
+    uploads(app)
+    script(app, "publish-x", f"echo 'Error: {NOT_POSTED}: Timeout 30000ms exceeded.' >&2; exit 1")
+    ok(app.ask("POST", HERE + "/upload", ALL))
+    wait(lambda: states(app) == {"x": "failed", "substack": "sent", "email": "sent"})
+    [item] = [i for i in app.get("/api/state")["today"] if i["kind"] == "announce"]
+    assert "safe to send again" in item["detail"] and item["action"]["body"] == {"action": "send"}
+    assert {a["channel"]: a["not_posted"] for a in app.get(HERE)["announcements"]} == {"x": True, "substack": False, "email": False}
+    script(app, "publish-x", "")
+    ok(act(app, "x", "send"))
+    wait(lambda: states(app)["x"] == "sent")
 
 
 def test_a_failed_post_asks_to_check_first(app):
