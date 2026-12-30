@@ -10,14 +10,15 @@ export global Jobs {
     in property <string> title; in property <string> status; in property <string> word; in property <string> note; in property <bool> has-video; callback see-video; in property <bool> live; in property <bool> can-retry; callback stop; callback again; callback remove;
     in property <float> progress; in property <string> progress-note; in property <string> error; in property <string> result; in property <string> command; in-out property <bool> show-command;
     // shared with All commands
-    in property <string> question; in-out property <string> answer; callback send-answer; in property <string> log;
+    in property <string> question; in-out property <string> answer; callback send-answer; in property <string> log; in property <bool> printed; in property <bool> copied; callback copy-all;
 }
 export global Commands {
     in property <string> trouble; callback retry; in property <bool> ready; in-out property <string> query; callback searched; in property <[CommandRow]> rows; in property <string> at; callback pick(string); callback step(int);
     in property <string> name; in property <string> usage; in property <bool> terminal; in property <bool> publishes; in property <bool> needs; in-out property <string> args; callback typed; in property <bool> open-quote; in property <bool> can; callback run; in property <string> job; in property <bool> asks;
 }
 component Log inherits Rectangle { in property <length> least: 180px; background: C.surface; border-radius: 16px; min-height: least;
-    Area { x: 0; y: 0; width: 100%; height: 100%; back: transparent; edge: false; r: 16px; mono: true; read-only: true; stick: true; ink: C.dim; pad-x: 20px; pad-y: 16px; name: "Output"; text: Jobs.log; } }
+    Area { x: 0; y: 0; width: 100%; height: 100%; back: transparent; edge: false; r: 16px; mono: true; read-only: true; stick: true; ink: C.dim; pad-x: 20px; pad-y: 16px; free-right: 32px; name: "Output"; text: Jobs.log; }
+    if Jobs.printed: Btn { x: parent.width - 52px; y: 8px; width: 40px; kind: "plain"; icon: Jobs.copied ? "check" : "copy"; tip: "Copy all of the output"; clicked => { Jobs.copy-all(); } } }
 component Usage inherits Rectangle { in property <string> text; background: C.surface; border-radius: 16px; VerticalLayout { padding: 16px; padding-left: 20px; padding-right: 20px; Mono { text: root.text; wrap: word-wrap; min-width: 0px; } } }
 component Answer inherits Rectangle { background: C.attention; border-radius: 20px;
     VerticalLayout { padding: 24px; spacing: 12px; alignment: start; Strong { text: "Claude asks"; color: C.on-attention; } T { text: Jobs.question; color: C.on-attention; font-size: 16px; line: 1.2799; wrap: word-wrap; min-width: 0px; } VerticalLayout { spacing: 6px; Strong { text: "Your answer"; color: C.on-attention; }

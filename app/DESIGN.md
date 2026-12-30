@@ -168,6 +168,8 @@ Keep the existing reduced-motion rule.
 - **Tabs and view switches:** connected button group, 40 high, selected one in `--secondary-container`.
 - **Player timeline marks:** `--mark-sound` for sound and picture flags, `--mark-repeat` for repeats,
   `--mark-mistake` for mistakes he marked while recording. Never green or red: those mean good and failed.
+- **Job output:** monospace on `--surface`, with a copy icon button in its top right corner that the text never runs under. It
+  copies all of the output, not just the end the window holds, and shows a check mark for 2 seconds.
 - **Dialogs, palette, menus:** `--container-high`. **Toasts:** bottom right, with Undo where possible.
 - **Zoom bar** (only while zoomed): bottom center on `--container-high`, 48 high, the same size on the screen at any zoom. Toasts shrink
   to one line at the top then, so they don't cover the window.

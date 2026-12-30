@@ -181,7 +181,7 @@ export component Field inherits Rectangle { // one line; `value` puts new text i
 export component Area inherits Rectangle { // many lines; `stick` keeps the end in view while it's there
     in property <bool> stick;
     in-out property <string> text <=> input.text; in property <string> hint; in property <bool> mono; in property <bool> large; in property <bool> big; in property <color> back: C.field; in property <length> r: 12px; in property <bool> edge: true; in property <bool> read-only; in property <string> name; in property <bool> focus-now;
-    in property <length> pad-x: 12px; in property <length> pad-y: 10px; in property <color> ink: C.text;
+    in property <length> pad-x: 12px; in property <length> pad-y: 10px; in property <length> free-right; in property <color> ink: C.text; // free-right: kept clear of text, for a button on top
     out property <bool> has-focus: input.has-focus; out property <length> text-height: input.preferred-height + 2 * pad-y;
     callback edited(string); callback left; callback key(KeyEvent) -> EventResult; callback cursor(int);
     public function grab() { input.focus(); }
@@ -194,7 +194,7 @@ export component Area inherits Rectangle { // many lines; `stick` keeps the end 
             sc := Scroll { content: input.height + 2 * root.pad-y - 4px; property <bool> at-end: true; property <length> long: self.content; changed long => { if (root.stick && self.at-end) { self.to(self.content); } } property <length> y0: self.at; changed y0 => { if (self.height > 40px) { self.at-end = self.content + self.at - self.height < 40px; } } changed height => { if (root.stick && self.at-end) { self.to(self.content); } } init => { if (root.stick) { self.to(self.content); } }
                 if input.text == "" && input.preedit-text == "": Para { x: root.pad-x - 2px; y: root.pad-y - 2px; width: sc.width - 2 * self.x; text: root.hint; color: C.dim; font-family: input.font-family; font-size: input.font-size; line-height-factor: input.line-height-factor; }
                 input := TextInput { accessible-role: none;
-                    x: root.pad-x - 2px; y: root.pad-y - 2px; width: sc.width - 2 * self.x; height: max(self.preferred-height, sc.height - 2 * self.y); single-line: false; wrap: word-wrap; read-only: root.read-only; enabled: !View.held; text-cursor-width: 1.5px;
+                    x: root.pad-x - 2px; y: root.pad-y - 2px; width: sc.width - 2 * self.x - root.free-right; height: max(self.preferred-height, sc.height - 2 * self.y); single-line: false; wrap: word-wrap; read-only: root.read-only; enabled: !View.held; text-cursor-width: 1.5px;
                     color: root.ink; font-family: root.mono ? Win.mono : root.big ? "Phantom 650" : "Phantom 400"; font-size: root.mono ? 12.5px : root.big ? 22px : root.large ? 16px : 14px; line-height-factor: root.mono ? 1.3745 : root.big ? 1.086 : root.large ? 1.3866 : 1.219; selection-background-color: C.attention; selection-foreground-color: C.on-attention; page-height: sc.height;
                     edited => { root.edited(self.text); root.cursor(self.cursor-position-byte-offset); }
                     changed has-focus => { if (!self.has-focus) { root.left(); } }
