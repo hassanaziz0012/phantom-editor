@@ -121,8 +121,8 @@ for wi, (a, z) in enumerate(wins):
                     '%%s data-media-start="%s" data-track-index="0" '
                     'style="position:absolute;left:0;top:0;width:1920px;height:1080px;object-fit:cover;z-index:0">'
                     '</video>') % core.media_start(x0)
-            under.append(clip % (len(under), core.clip_span(o + x0 - a, o + x1 - a)))
-            under_w.append(clip % (len(under_w), core.clip_span(x0 - a, x1 - a)))
+            under.append(clip % (len(under), core.clip_span(*core.shift_span(x0, x1, o - a))))
+            under_w.append(clip % (len(under_w), core.clip_span(*core.shift_span(x0, x1, -a))))
     win_html.append('render-w%02d.html' % wi)
     core.write_packed(win_html[-1], [[a, z, 0.0]], '\n'.join(under_w), max(fr(z - a), 1.0 / FPS))
     o = fr(o + z - a)
