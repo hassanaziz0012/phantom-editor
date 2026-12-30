@@ -28,8 +28,9 @@ export component App inherits Window {
     public function fit(w: length, h: length) { root.width = w; root.height = h; }
     out property <length> read-now-high: read.now-high; out property <length> read-now-gap: read.now-gap; out property <length> read-last-high: read.last-high; out property <length> read-last-gap: read.last-gap; out property <length> read-line: read.line; out property <length> read-room: read.room; out property <length> read-tall: read.height;
     public function read-keys() { read.grab(); }
-    public function copy(t: string) { clip.text = t; clip.select-all(); clip.copy(); clip.text = ""; }
-    clip := TextInput { x: -100px; width: 10px; height: 10px; single-line: false; }
+    // A text field would lay all of it out first: for 3 MB that took 1.5 s and 330 MB. This one only hands it over.
+    public function copy(t: styled-text) { clip.text = t; clip.select-all(); clip.copy(); clip.text = @markdown(""); }
+    clip := StyledText { x: -100px; width: 10px; height: 10px; }
     keys := FocusScope { focus-on-tab-navigation: false; focus-on-click: true;
         key-pressed(e) => { return Do.key(e.text, e.modifiers.control || e.modifiers.meta, e.modifiers.alt, e.modifiers.shift) ? accept : reject; }
         canvas := Rectangle { x: -View.x; y: -View.y; width: root.ww; height: root.hh;
