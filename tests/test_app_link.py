@@ -348,6 +348,16 @@ def test_broll_renders_of_both_machines(pair):
     assert one("on the pc") is None and one("on the laptop")["text"] == "L"
 
 
+def test_each_machine_answers_for_its_own_version(pair):
+    write(pair.laptop.home / "data/update.json", json.dumps({"checked": time.time(), "found": {"version": "99.0.0", "notes": "", "published": ""}}))
+    pair.laptop.stop()
+    pair.laptop.start()
+    wait(lambda: pair.link()["online"])
+    for look in (lambda m: m.get("/api/update"), lambda m: m.get("/api/state")["machine"]["app"]):
+        assert (look(pair.laptop)["next"] or {}).get("version") == "99.0.0" and look(pair.pc)["next"] is None
+    assert not [c for c in pair.wire.calls if c[1] == "/api/update"]
+
+
 def test_offline_shows_the_last_known_with_edits_made_since(pair):
     row = {"project": "video", "clip id": "c1", "decision": "", "status": "Candidate", "title": "A clip", "score": "90", "rank": "1"}
     (pair.pc.fake / "sheet.json").write_text(json.dumps({"shorts": [row], "ideas": []}))

@@ -53,9 +53,12 @@ Rules that keep it light:
 | `engine/jobs.rs`, `claude.rs` | Job queue, also Claude jobs |
 | `engine/sheets.rs`, `channel.rs` | Local copy of the Ideas / Short Videos tabs with a write queue; channel numbers |
 | `engine/attention.rs`, `autopilot.rs`, `notify.rs` | Today list, scheduled work and publishing, desktop notifications |
+| `engine/renders.rs` | How far the B-roll renders are, from the file `broll_kit/progress.py` writes |
+| `engine/update.rs` | The daily look for a release, and starting `app/shell/update-app.sh` |
 | `engine/peer.rs`, `sync.rs`, `previews.rs` | Laptop <-> PC: tunnel, gateway, file sync, small previews and light copies |
 | `app/demo.py` | Demo mode: fake projects, sheets, numbers and jobs; touches nothing real |
-| `app/shell/` | Icon, launcher entry, systemd unit, `install-app.sh` |
+| `app/shell/` | Icon, launcher entry, systemd unit, `install-app.sh`, `release-app.sh` (makes a release on GitHub), `update-app.sh` (installs one) |
+| `tests/test_app_update.py` | Releases and updates, against a stand-in for GitHub |
 | `tests/test_app_engine.py`, `test_app_link.py` | The engine, and two of them with a line that gets cut. `cargo test` in `app/native` runs the small ones |
 
 ## Commands
@@ -114,6 +117,7 @@ Project `id` = folder name (URL-encoded in paths). Times are ISO 8601 with offse
 | `POST /api/projects/<id>/skip-broll` | `{undo?: bool}` | This video gets no B-roll (`brollSkipped` in metadata.json), or it does after all |
 | `POST /api/projects/<id>/upload` | `{keep_checks: bool, announce: {x: bool, substack: bool, email: bool}, publish_at: iso|null, playlist?}` | Starts the upload job; see Publishing |
 | `POST /api/announcements/<id>/<channel>` | `{action: "send|dismiss"}` | Sends or drops one pending post |
+| `POST /api/update` | `{do: "check|install|wait no more"}` | Looks for a release now, installs it (waits while something runs), or stops waiting. Answers like `GET /api/update`: `{"version", "checked", "problem", "whats_new", "next": null or {"version", "notes", "published", "state": "ready|waiting|running|failed", "text"}}`, also in `state.machine.app`. Each machine answers for itself |
 | `POST /api/projects/<id>/open` | `{what: "folder|final|raw"}` | xdg-open on this machine |
 | `PATCH /api/shorts/<project>/<clip>` | any of `decision, status, title, notes` | `status` only Approved/Rejected. Local at once, sheet in the background |
 | `PATCH /api/ideas/<id>` | `{decision?, reason?}` | Same |

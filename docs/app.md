@@ -16,7 +16,7 @@ If a package is missing it prints the `sudo pacman -S --needed ...` line. The la
 to run `ssh arch` without a password prompt.
 
 It builds the app on your computer. The first time takes several minutes; what it needs for that stays in
-`~/.cache/phantom-build` (delete it whenever you like). **Run it again after a `git pull`** that changed the app.
+`~/.cache/phantom-build` (delete it whenever you like). You only do this once on each computer: from then on [the app updates itself](#updates).
 
 To skip the build on the laptop, copy the PC's program over:
 
@@ -34,6 +34,34 @@ settings and data.
 | `phantom app open videos` | Open it on a page |
 | `phantom app status` | Engine, other computer, last sync, conflicts |
 | `phantom app serve --demo --port 8799` | Try it with fake data |
+
+## Updates
+
+Once a day the app looks for a new release on GitHub. When there is one, a green **Update** button with its version shows at the left of the window.
+One click installs it: the app closes for a moment and comes back as the new version. What's new is in **Settings**, where you can also check right away.
+
+* If a job or a B-roll render is running, the update waits until it's done.
+* The code in the repo goes to the same version (`git merge --ff-only` on `master`), because the `phantom` commands belong to it. Your own changes are
+  never touched: if the repo is on another branch, or changes of yours are in the way, it says so and changes nothing.
+* The download is checked (size, SHA-256, that it was made from `master`, that it runs here). If the new version doesn't start, the program and the code
+  you had are put back.
+* Each computer updates itself: press it on the PC and on the laptop.
+
+From a terminal: `phantom app update`, or `phantom app update --check` to only look.
+
+### Making a release
+
+On the PC, by you or any agent (the `release-app` skill tells it how):
+
+```bash
+phantom app release                          # what's new since the last one, and which pull requests are still open
+phantom app release --notes notes.md         # builds the newest master, tries it, publishes it with that change log
+```
+
+`--minor` for new features, `--dry-run` to try without publishing. It always builds what's merged on GitHub, in a folder of its own, whatever is
+checked out here. It needs GitHub's command once: `sudo pacman -S --needed github-cli`, then `gh auth login`.
+
+A release has two files: the program (`phantom-app-<version>-x86_64.gz`) and `phantom-app.json`, which says its version, commit, size and SHA-256.
 
 ## Window and tray
 
@@ -162,6 +190,7 @@ systemctl --user restart phantom-app     # running jobs keep going
 | "Phantom is not running" | Restart the service and read the log above |
 | Laptop says the PC is off, but it is on | Run `ssh -o BatchMode=yes arch true`; if it asks or fails, fix ssh first. Then press refresh |
 | "The projects folder ... is not the one synced before" | Mount the disk. If you really moved or replaced the folder, delete `~/.local/share/phantom-app/sync-state.json` on the laptop. Differing files then become conflict copies |
+| "Update failed" | Press it: Settings says why. The app you had keeps working |
 | Deleted videos came back | The sync record was removed or the folder was new. Delete them again on both computers |
 | Nothing opens from the app (folder, browser) | The service has no desktop session: run `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP`, then restart it |
 | "The app isn't built on this computer yet" | `phantom app install` |

@@ -163,7 +163,7 @@ impl Peer {
     /// The answer of the PC, or of the last known state. None: this engine answers for itself.
     pub fn gateway(&self, method: &str, full: &str, h: &[(String, String)], body: &mut Rest) -> Option<Reply> {
         if head(h, "x-phantom-local").is_some() || !self.laptop() { return None } let path = full.split('?').next().unwrap_or(""); let parts: Vec<String> = path.trim_matches('/').split('/').map(unquote).collect(); let p: Vec<&str> = parts.iter().map(String::as_str).collect();
-        if ["/media/", "/thumb/", "/light/"].iter().any(|x| path.starts_with(x)) { return self.media(method, full, h, &p) } if ["/api/events", "/api/settings", "/api/commands"].contains(&path) || p[1] == "projects" && p.last() == Some(&"open") || p[1] == "jobs" && p.len() > 2 && e().jobs.get(p[2]).is_some() { return None } // about the machine he sits at, or a job of its own
+        if ["/media/", "/thumb/", "/light/"].iter().any(|x| path.starts_with(x)) { return self.media(method, full, h, &p) } if ["/api/events", "/api/settings", "/api/commands", "/api/update"].contains(&path) || p[1] == "projects" && p.last() == Some(&"open") || p[1] == "jobs" && p.len() > 2 && e().jobs.get(p[2]).is_some() { return None } // about the machine he sits at, or a job of its own
         let online = self.online(); if method == "GET" && path == "/api/recordings" && online.is_none() { return None } // recordings made on this laptop can be filed while the PC is off
         let mut given: Option<Vec<u8>> = None; let own = |b: &[u8]| { let (s, v) = local(method, full, b); say(s, v) };
         if method == "POST" && ["/api/refresh", "/api/jobs", "/api/recordings/assign", "/api/light"].contains(&path) {

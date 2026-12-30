@@ -8,6 +8,7 @@ export global Settings {
     callback set-theme(string); in property <string> trouble; callback retry; in property <bool> ready; in property <[Toggle]> auto; in property <[Toggle]> tell; callback flip(string, string, bool); in property <string> daily-at; in property <bool> daily; callback set-daily(string); in property <int> goal; callback set-goal(int);
     in property <string> model; callback set-model(string); in property <[Opt]> modes; in property <string> mode; in property <string> mode-name; callback set-mode(string);
     in property <string> me; in property <string> me-note; in property <bool> has-peer; in property <string> peer; in property <string> peer-note; in property <bool> peer-on; in property <bool> can-sync; callback sync; in property <string> peer-problem; in property <string> conflicts; in property <string> conflict-files; in property <string> deleted; in property <string> deleted-files; in property <string> version;
+    in property <string> next; in property <string> next-state; in property <string> next-text; in property <string> next-notes; in property <string> notes; in property <string> checked; in property <bool> checking; callback update; callback check; callback stop-waiting;
 }
 component Part inherits Rectangle { in property <string> title; in property <string> text; background: C.container; border-radius: 28px; vertical-stretch: 0;
     HorizontalLayout { padding: 24px; spacing: Win.narrow ? 24px : 32px; VerticalLayout { width: Win.narrow ? 190px : 220px; alignment: start; spacing: 4px; Title { text: root.title; } Para { text: root.text; color: C.dim; } } VerticalLayout { horizontal-stretch: 1; alignment: start; @children } } }
@@ -18,6 +19,13 @@ export component SettingsPage inherits Rectangle {
     if Settings.trouble != "": Problem { x: 28px; y: 28px; width: root.width - 52px; height: self.preferred-height; text: Settings.trouble; button: "Try again"; clicked => { Settings.retry(); } }
     if Settings.ready: Scroll { width: root.width; keys: true; content: l.preferred-height; l := VerticalLayout { x: 28px; y: 0px; width: root.w; height: self.preferred-height; padding-top: 28px; padding-bottom: 28px; spacing: 12px; alignment: start;
         Page { height: 60px; vertical-alignment: TextVerticalAlignment.top; text: "Settings"; }
+        if Settings.next != "": Part { title: "Update"; text: "Version " + Settings.next + " is out."; VerticalLayout { spacing: 16px;
+            if Settings.next-state == "failed": Problem { icon: ""; strong: "It wasn't installed."; text: Settings.next-text; }
+            if Settings.next-notes != "": Para { text: Settings.next-notes; }
+            if Settings.next-state == "running" || Settings.next-state == "waiting": Body { text: Settings.next-text; color: C.dim; }
+            HorizontalLayout { alignment: start; spacing: 8px;
+                if Settings.next-state == "ready" || Settings.next-state == "failed": Btn { kind: "go"; label: Settings.next-state == "failed" ? "Try again" : "Update to " + Settings.next; clicked => { Settings.update(); } }
+                if Settings.next-state == "waiting": Btn { label: "Don't update"; clicked => { Settings.stop-waiting(); } } } } }
         Part { title: "Appearance"; text: "Only for the app on this computer."; Tabs { back: C.high; items: [{ key: "system", text: "Same as this computer" }, { key: "light", text: "Light" }, { key: "dark", text: "Dark" }]; value: Look.want; picked(k) => { Settings.set-theme(k); } }
             if Look.want == "system": Label { height: 28px; vertical-alignment: TextVerticalAlignment.bottom; text: Look.desktop == ColorScheme.unknown && !Look.silent-is-light ? "This computer doesn't say light or dark, so it's dark." : "This computer is set to " + (Look.desktop-light ? "light." : "dark."); } }
         Part { title: "Autopilot"; text: "What may start without a click. Nothing is ever published on its own."; for t[i] in Settings.auto: Switch { padding-top: i == 0 ? 0px : 8px; label: t.label; note: t.note; on: t.on; flip(v) => { Settings.flip("autopilot", t.key, v); } } }
@@ -33,5 +41,8 @@ export component SettingsPage inherits Rectangle {
             if Settings.peer-problem != "": Problem { icon: ""; strong: "Syncing has a problem."; text: Settings.peer-problem; }
             if Settings.conflicts != "": Problem { icon: ""; strong: Settings.conflicts; text: "The newer version is in place. The other is kept next to it with \"conflict\" in its name.\n" + Settings.conflict-files; }
             if Settings.deleted != "": VerticalLayout { spacing: 4px; Body { text: Settings.deleted; color: C.dim; } Para { text: "Nothing is deleted on the other one for you.\n" + Settings.deleted-files; color: C.dim; } } } }
-        Part { title: "About Phantom"; text: Settings.version; HorizontalLayout { alignment: start; AboutSlint { width: 200px; } } } } }
+        Part { title: "About Phantom"; text: Settings.version; VerticalLayout { spacing: 16px;
+            if Settings.notes != "": VerticalLayout { spacing: 4px; Strong { text: "New in this version"; color: C.dim; } Para { text: Settings.notes; } }
+            HorizontalLayout { alignment: start; spacing: 12px; Btn { label: "Check for updates"; enabled: !Settings.checking && Settings.next-state != "running"; clicked => { Settings.check(); } } VerticalLayout { alignment: center; Label { text: Settings.checked; } } }
+            HorizontalLayout { alignment: start; AboutSlint { width: 200px; } } } } } }
 }
