@@ -73,6 +73,11 @@ impl Autopilot {
 /// channels: {channel: {state, job, at, error}}. A channel goes pending, sending, sent, or failed or dismissed. "sending" is
 /// on disk before its job exists, so after a crash the worst case is a post that wasn't sent and asks him to check.
 pub struct Publisher { file: PathBuf, all: Mutex<Map<String, Value>>, broken: bool }
+/// How the error of twitter/post_tweet.py starts when the tweet is certainly not out.
+const NOT_POSTED: &str = "Not posted, safe to retry";
+/// Whether a failed post is known not to be out, so it can be sent again without a look first.
+pub fn not_posted(c: &Value) -> bool { c["state"] == "failed" && c.s("error").starts_with(NOT_POSTED) }
+
 impl Publisher {
     pub fn new(file: PathBuf) -> Self { let r = read_json(&file); Publisher { broken: r.is_err(), file, all: Mutex::new(r.ok().flatten().and_then(|v| v.as_object().cloned()).unwrap_or_default()) } }
     fn save(&self, all: &Map<String, Value>) -> Res<()> { if self.broken { return Err(Fail::Broke(format!("{} is damaged, so nothing is published", self.file.display()))) } Ok(write_json(&self.file, &Value::Object(all.clone()), 2)?) }
@@ -108,13 +113,13 @@ impl Publisher {
     /// Records with something for him to send, or to check after a failure.
     pub fn due(&self) -> Vec<(String, Value)> { let all = lock(&self.all).clone(); all.into_iter().filter(|(_, r)| { let any = |s: &str| r["channels"].as_object().is_some_and(|c| c.values().any(|x| x["state"] == s)); any("failed") || (any("pending") && self.is_public(r) && !r.b("send_now")) }).collect() }
     /// The posts of one video, for its page.
-    pub fn describe(&self, id: &str) -> Value { let Some(r) = lock(&self.all).get(id).cloned() else { return json!([]) }; let public = self.is_public(&r); r["channels"].as_object().into_iter().flatten().map(|(n, c)| json!({"channel": n, "label": label(n), "state": c["state"], "error": c["error"], "at": c["at"], "job": c["job"], "can_send": matches!(c.s("state"), "pending" | "failed") && public, "text": if n == "email" { &r["description"] } else { &r["text"] }})).collect() }
+    pub fn describe(&self, id: &str) -> Value { let Some(r) = lock(&self.all).get(id).cloned() else { return json!([]) }; let public = self.is_public(&r); r["channels"].as_object().into_iter().flatten().map(|(n, c)| json!({"channel": n, "label": label(n), "state": c["state"], "error": c["error"], "not_posted": not_posted(c), "at": c["at"], "job": c["job"], "can_send": matches!(c.s("state"), "pending" | "failed") && public, "text": if n == "email" { &r["description"] } else { &r["text"] }})).collect() }
     /// His click on one post, or on "all" the pending ones.
     pub fn act(&self, id: &str, channel: &str, action: &Value, checked: bool) -> Res<()> {
         if channel != "all" && label(channel).is_empty() { return Err(Fail::Gone) } let send = match action.as_str() { Some("send") => true, Some("dismiss") => false, _ => return no("Send or dismiss, nothing else.") };
         let r = lock(&self.all).get(id).cloned().ok_or(Fail::Gone)?; let public = self.is_public(&r); let names = { let mut all = lock(&self.all); let r = all.get_mut(id).ok_or(Fail::Gone)?; let ch = r["channels"].as_object_mut().ok_or(Fail::Gone)?; if channel != "all" && !ch.contains_key(channel) { return Err(Fail::Gone) }
             let names: Vec<String> = if channel == "all" { ch.iter().filter(|c| c.1["state"] == "pending").map(|c| c.0.clone()).collect() } else { vec![channel.into()] }; if names.is_empty() { return clash("There is nothing left to send.") }
-            for n in &names { let s = ch[n].s("state"); if s == "sending" { return clash(format!("It's already being sent to {}.", label(n))) } if s == "sent" || s == "dismissed" { return clash(format!("That was already {s}.")) } if send && s == "failed" && !checked { return clash(format!("It may already have gone out. Look at {} first, then send again.", label(n))) } if send && !public { return clash("The video isn't public yet, so the link wouldn't work.") } }
+            for n in &names { let s = ch[n].s("state"); if s == "sending" { return clash(format!("It's already being sent to {}.", label(n))) } if s == "sent" || s == "dismissed" { return clash(format!("That was already {s}.")) } if send && s == "failed" && !checked && !not_posted(&ch[n]) { return clash(format!("It may already have gone out. Look at {} first, then send again.", label(n))) } if send && !public { return clash("The video isn't public yet, so the link wouldn't work.") } }
             if !send { for n in &names { jobs::set(&mut ch[n], json!({"state": "dismissed", "at": now()})) } self.save(&all)? } names };
         if send { for n in names { self.send(id, &n)? } } e().publish("change", json!({"what": ["today", "projects"], "id": id})); Ok(())
     }
