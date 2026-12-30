@@ -70,7 +70,9 @@ pub fn fill(a: &App, st: &Value) {
     let title = or(p.s("title"), p.s("name")); v.set_title(title.into()); v.set_name(if !p.s("title").is_empty() && p.s("title") != p.s("name") { p.s("name") } else { "" }.into()); v.set_stage(p.s("stage_name").into());
     v.set_public(if p.b("scheduled_date") { format!("public {}", format::when(&format::pub_date(p.s("scheduled_date")))) } else { String::new() }.into()); v.set_yt(p.s("yt_url").into());
     let jobs = st.a("jobs"); let job = jobs.iter().find(|j| p.b("job") && j["id"] == p["job"]).or_else(|| jobs.iter().find(|j| j.s("project") == id && matches!(j.s("status"), "running" | "queued" | "waiting_pc")));
-    v.set_has_job(job.is_some()); if let Some(j) = job { v.set_job_title(j.s("title").into()); v.set_job_progress(j.f("progress").unwrap_or(-1.) as f32); v.set_job_note(match j.s("status") { "waiting_pc" => "Waiting for the PC", "queued" => "In line", _ => or(j.s("progress_text"), "Working on it") }.into()) }
+    v.set_has_job(job.is_some()); v.set_job_open(job.is_some()); v.set_stopped(videos::stopped(p).unwrap_or_default().into());
+    if let Some((at, how)) = videos::rendering(p) { v.set_has_job(true); v.set_job_title(videos::render_name(p).into()); v.set_job_progress(at); v.set_job_note([p["render"].s("text"), &how].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(". ").into()) }
+    else if let Some(j) = job { v.set_job_title(j.s("title").into()); v.set_job_progress(j.f("progress").unwrap_or(-1.) as f32); v.set_job_note(match j.s("status") { "waiting_pc" => "Waiting for the PC", "queued" => "In line", _ => or(j.s("progress_text"), "Working on it") }.into()) }
     v.set_next(or(p.s("next"), "Nothing left to do").into()); let act = &p["action"]; let here = ready && act.s("type") == "open" && act.s("route").trim_start_matches(['#', '/']) == video_route(&id, &tab).trim_start_matches('/');
     let unsure = p["title_reviewed"] == Value::Bool(false); v.set_act(if here { "" } else { act.s("label") }.into()); v.set_act_go(!(tab == "cuts" || (tab == "package" && unsure))); v.set_steps(steps(p.a("steps"))); v.set_tab(tab.as_str().into());
     if !ready { return v.set_ready(false) }

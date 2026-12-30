@@ -106,7 +106,7 @@ Keep `broll/HANDOFF.md` updated after each step so a run can resume after rate l
 6. **Render**: `bash $KIT/heavy.sh bash $KIT/render.sh "<project>/broll"` with `run_in_background` (15-30 min). It renders,
    QCs every frame, delivers `final.mp4`, and writes `research/final-sheet.jpg`: Read it once. If QC fails
    (exit 1), the render breaks, or you change the kit's render path, Read `render.md` first. When the user
-   asks how far along it is: `python3 $KIT/progress.py "<project>/broll"`.
+   asks how far along it is: `python3 $KIT/progress.py "<project>/broll"` (the Phantom app also shows it as a bar on the video's card).
 7. **Report**: the path, the B-roll %, and what the user should check: illustrative numbers, hedged
    claims, the real assets used, what the agent cropped from private pages, and scenes that are still
    drawings because the real asset couldn't be had.

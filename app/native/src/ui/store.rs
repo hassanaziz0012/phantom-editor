@@ -66,6 +66,10 @@ pub fn event(name: &str, d: Value) {
             for p in ["/api/jobs", "/api/state"] { with(p, |e| if let Some(all) = e.data.as_mut().map(Rc::make_mut).and_then(|v| v["jobs"].as_array_mut()) { for j in all.iter_mut().filter(|j| j["id"] == d["id"]) { if let (Some(j), Some(d)) = (j.as_object_mut(), d.as_object()) { for (k, v) in d { j.insert(k.clone(), v.clone()); } } } }) }
             refresh()
         }
+        "render" => {
+            let id = d.s("id"); with("/api/projects", |e| if let Some(all) = e.data.as_mut().map(Rc::make_mut).and_then(|v| v["projects"].as_array_mut()) { for p in all.iter_mut().filter(|p| p.s("id") == id) { p["render"] = d["render"].clone() } });
+            with(&super::project_path(id), |e| if let Some(p) = e.data.as_mut().map(Rc::make_mut) { p["render"] = d["render"].clone() }); refresh()
+        }
         "toast" => shell::toast(shell::Say { title: d.s("title").into(), body: d.s("body").into(), error: d.s("level") == "error", route: d.s("route").into(), undo: None }),
         _ => {}
     }

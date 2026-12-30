@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Render progress for render.sh, deterministic and cheap: one line, no tokens spent reading logs.
     python3 progress.py "<project>/broll"
+    python3 progress.py "<project>/broll" --watch PID     render.sh runs this next to itself (PID = render.sh)
+    python3 progress.py "<project>/broll" --end CODE      and this when it stops
 Follows render.sh's stage (research/render-stage.txt). During 'chrome' it reads the window list render.sh wrote
 (research/render-windows.tsv): a window is done when its renders/win/<sha1>.mp4 exists. For the window being
 rendered (and for a WIN_CACHE=0 render of the whole film) it counts the frames HyperFrames has already encoded into
 work-*/video-only.mp4 (H.264 slices with first_mb == 0 in the mdat). The time left comes from the speed so far. During 'assemble' it reads ffmpeg's -progress file. Reads only the bytes added since the last call (state in
-renders/.progress.json), so it is safe to run every few seconds. render.sh also writes its output to
-research/progress.txt every 30 s.
+renders/.progress.json), so it is safe to run every few seconds. --watch writes the line to research/progress.txt
+and the same thing as numbers to research/progress.json every 3 s; the Phantom app draws its bar from that file
+(app/native/src/engine/renders.rs): {state: running|done|failed, stage, text, share: 0-1 of the whole render,
+left: minutes or null, test, started, at}. A "running" file whose `at` stands still is a render that was cut off.
 """
 import glob
 import json
@@ -21,6 +25,12 @@ from plumbing.core import probe_length  # noqa: E402
 
 FPS = 30
 TAIL_MIN = 2.0   # audio mux, loudness pass, contact sheet, delivery (minutes)
+EVERY = 3.0      # seconds between two looks of --watch
+# How long each part takes against the others, for one bar over the whole render: Chrome draws ~43 s of video a
+# minute, assemble runs at very roughly 1x realtime. Fixed, so the bar never goes back; `left` uses the real speed.
+CHROME_RATE = 43.0
+PREP_MIN = 0.5
+FINISH = {'verify': 0.0, 'qc': 0.1, 'sheet': 0.85, 'deliver': 0.95}   # where in the finishing part each stage starts
 
 
 def duration(path):
@@ -102,7 +112,12 @@ def encoded(broll, folder, since=0.0):
     return st['n'] / FPS, work, vid
 
 
-def windows_line(broll, film):
+def step(line, text, part=0.0, left=None):
+    """What a stage says: the line, the words for the app, how much of the stage is done, the minutes it still needs."""
+    return {'line': line, 'text': text, 'part': min(max(part, 0.0), 1.0), 'left': left}
+
+
+def windows_step(broll, film):
     """Chrome stage, one render per window. None when this render has no window list (WIN_CACHE=0)."""
     tsv = os.path.join(broll, 'research', 'render-windows.tsv')
     try:
@@ -114,86 +129,178 @@ def windows_line(broll, film):
     left = [(p, s) for p, s in todo if not os.path.exists(p)]
     ready, cached = len(rows) - len(left), len(rows) - len(todo)
     if not left:
-        return 'chrome done (%d sections, %d of them cached); next: ffmpeg assemble' % (len(rows), cached)
+        return step('chrome done (%d sections, %d of them cached); next: ffmpeg assemble' % (len(rows), cached), 'Scenes drawn', 1.0, 0.0)
     total = sum(s for _, s in todo)
     done = total - sum(s for _, s in left)
     since = max([start] + [os.path.getmtime(p) for p, _ in todo if os.path.exists(p)])
     done += min(encoded(broll, os.path.join('renders', 'win'), since - 1)[0], left[0][1])
     head = 'chrome %.0f%%  section %d of %d%s  %.0f / %.0f s rendered' % (
         100 * done / total, ready + 1, len(rows), ' (%d cached)' % cached if cached else '', done, total)
+    text = 'Drawing section %d of %d' % (ready + 1, len(rows)) if len(rows) > 1 else 'Drawing the scenes'
     if done < min(20, 0.3 * total):   # Chrome's start-up dominates the first seconds
-        return head + '  (too early to estimate)'
+        return step(head + '  (too early to estimate)', text, done / total)
     eta = (time.time() - start) / 60 * (total - done) / done
-    return head + '  ~%.0f min left (+~%.0f min assemble/finish)' % (eta, film / 60 if film else TAIL_MIN)
+    return step(head + '  ~%.0f min left (+~%.0f min assemble/finish)' % (eta, film / 60 if film else TAIL_MIN), text, done / total, eta)
 
 
-def assemble_line(broll, film):
+def assemble_step(broll, film):
     """ffmpeg -progress file of the assemble stage."""
+    text = 'Putting the film together'
     try:
         kv = dict(l.strip().split('=', 1) for l in open(os.path.join(broll, 'research', 'assemble-progress.txt'))
                   if '=' in l)
     except OSError:
-        return 'assemble: starting ffmpeg'
+        return step('assemble: starting ffmpeg', text)
     done = int(kv.get('out_time_us', '0') or 0) / 1e6
     speed = kv.get('speed', '?').strip()
     if not film:
-        return 'assemble: %.0f s written (%s)' % (done, speed)
+        return step('assemble: %.0f s written (%s)' % (done, speed), text)
     pct = min(100.0, 100 * done / film)
+    left = None
     try:
         sp = float(speed.rstrip('x'))
-        eta = ' ~%.0f min left' % ((film - done) / sp / 60) if sp > 0 and pct >= 5 else ''   # ffmpeg's speed still counts its start-up before that
+        if sp > 0 and pct >= 5:   # ffmpeg's speed still counts its start-up before that
+            left = max(0.0, film - done) / sp / 60
     except ValueError:
-        eta = ''
-    return 'assemble (ffmpeg) %.0f%%  %.0f / %.0f s  %s%s' % (pct, done, film, speed, eta)
+        pass
+    eta = '' if left is None else ' ~%.0f min left' % left
+    return step('assemble (ffmpeg) %.0f%%  %.0f / %.0f s  %s%s' % (pct, done, film, speed, eta), text, pct / 100, left)
 
 
-def main(broll):
+def stage_of(broll):
     try:
-        stage = open(os.path.join(broll, 'research', 'render-stage.txt')).read().strip()
+        return open(os.path.join(broll, 'research', 'render-stage.txt')).read().strip()
     except OSError:
-        stage = ''
+        return ''
+
+
+def look(broll, stage):
+    """The step the render is at."""
     packed_total, film = plan_info(broll)
     if stage == 'assemble':
-        print(assemble_line(broll, film))
-        return
-    if stage in ('verify', 'qc', 'sheet', 'deliver'):
-        print('render finishing: %s (a minute or two)' % stage)
-        return
+        return assemble_step(broll, film)
+    if stage in FINISH:
+        return step('render finishing: %s (a minute or two)' % stage, 'Checking the finished video', FINISH[stage], TAIL_MIN * (1 - FINISH[stage]))
     if stage in ('wait-face', 'build', 'layout'):
-        print('render stage: %s' % stage)
-        return
+        return step('render stage: %s' % stage, 'Getting your face video ready' if stage == 'wait-face' else 'Checking the scenes')
     if stage == 'done':
-        print('render done')
-        return
-    line = windows_line(broll, film) if stage == 'chrome' else None
-    if line:
-        print(line)
-        return
+        return step('render done', 'Done', 1.0, 0.0)
+    found = windows_step(broll, film) if stage == 'chrome' else None
+    if found:
+        return found
+    text = 'Drawing the scenes'
     total = packed_total or duration(os.path.join(broll, 'assets', 'video', 'face.mp4'))
     done_s, work, vid = encoded(broll, 'renders')
     if not work:
-        print('chrome starting' if stage == 'chrome' else 'render not started')
-        return
+        return step('chrome starting' if stage == 'chrome' else 'render not started', text)
     if not vid:
         m = (time.time() - os.path.getmtime(work)) / 60
-        print('chrome preparing: extracting video frames / loading page (%.0f min in)' % m)
-        return
+        return step('chrome preparing: extracting video frames / loading page (%.0f min in)' % m, text)
     mins = max((time.time() - birth(vid)) / 60, 0.01)
     rate = done_s / mins   # seconds of video per minute
     if not total:
-        print('chrome: %.1f s done, %.1f s/min' % (done_s, rate))
-        return
+        return step('chrome: %.1f s done, %.1f s/min' % (done_s, rate), text)
     pct = min(100.0, 100 * done_s / total)
     if pct >= 99.9:
-        print('chrome done (%.0f s); next: ffmpeg assemble' % total)
-        return
-    eta = (total - done_s) / rate if rate > 0 else float('nan')
+        return step('chrome done (%.0f s); next: ffmpeg assemble' % total, text, 1.0, 0.0)
+    eta = (total - done_s) / rate if rate > 0 else None
     tail = film / 60 if film else TAIL_MIN   # assemble runs at very roughly 1x realtime
-    print('chrome %.0f%%  %.1f / %.1f s rendered  %.1f s/min  ~%.0f min left (+~%.0f min assemble/finish)'
-          % (pct, done_s, total, rate, eta, tail))
+    return step('chrome %.0f%%  %.1f / %.1f s rendered  %.1f s/min  ~%s min left (+~%.0f min assemble/finish)'
+                % (pct, done_s, total, rate, '?' if eta is None else '%.0f' % eta, tail), text, pct / 100, eta)
+
+
+def to_draw(broll, packed_total):
+    """Seconds of video this render has to draw: cached windows cost nothing."""
+    try:
+        rows = [l.rstrip('\n').split('\t') for l in open(os.path.join(broll, 'research', 'render-windows.tsv')) if l.strip()]
+        return sum(float(r[4]) for r in rows if r[3] == 'miss')
+    except (OSError, ValueError, IndexError):
+        return packed_total or 60.0
+
+
+def overall(broll, stage, at):
+    """(share of the whole render that is done, minutes left or None)."""
+    packed_total, film = plan_info(broll)
+    parts = {'prep': PREP_MIN, 'chrome': to_draw(broll, packed_total) / CHROME_RATE, 'assemble': (film or 60.0) / 60, 'finish': TAIL_MIN}
+    now = 'finish' if stage in FINISH else stage if stage in parts else 'prep'
+    names = list(parts)
+    after = sum(parts[n] for n in names[names.index(now) + 1:])
+    before = sum(parts[n] for n in names[:names.index(now)])
+    share = (before + at['part'] * parts[now]) / sum(parts.values())
+    return round(share, 4), None if at['left'] is None else round(at['left'] + after, 1)
+
+
+def put(path, text):
+    """Whole or not at all: someone may be reading it."""
+    with open(path + '.tmp', 'w') as f:
+        f.write(text)
+    os.replace(path + '.tmp', path)
+
+
+def note(broll, state, started, share=0.0):
+    """Write progress.txt and progress.json. The share never goes back within one render. Gives the share."""
+    stage = stage_of(broll)
+    at = look(broll, stage)
+    done, left = overall(broll, stage, at)
+    share = max(share, done)
+    try:
+        test = 'test' in open(os.path.join(broll, 'research', 'render-plan.current')).read()
+    except OSError:
+        test = False
+    put(os.path.join(broll, 'research', 'progress.txt'), at['line'] + '\n')
+    put(os.path.join(broll, 'research', 'progress.json'), json.dumps(
+        {'state': state, 'stage': stage, 'text': at['text'], 'share': share, 'left': left, 'test': test, 'started': started, 'at': time.time()}))
+    return share
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def watch(broll, pid):
+    started, share = time.time(), 0.0
+    while alive(pid):
+        try:
+            share = note(broll, 'running', started, share)
+        except Exception as e:   # files change under it: the next look is in 3 s, and a bar is no reason to disturb a render
+            print('progress: %r' % e, file=sys.stderr)
+        time.sleep(EVERY)
+    end(broll, 1)   # render.sh went without saying so
+
+
+def end(broll, code):
+    """The last word on this render: done, or the stage it stopped at."""
+    path = os.path.join(broll, 'research', 'progress.json')
+    try:
+        now = json.load(open(path))
+    except (OSError, ValueError):
+        now = {}
+    stage = stage_of(broll)
+    if code == 0:
+        now.update(state='done', stage='done', text='Done', share=1.0, left=0)
+    else:
+        now.update(state='failed', stage=stage, text=look(broll, stage)['text'], left=None)
+    put(path, json.dumps({**now, 'at': time.time()}))
+    put(os.path.join(broll, 'research', 'progress.txt'), 'render done\n' if code == 0 else 'render stopped at: %s\n' % (stage or 'the start'))
+
+
+def main(argv):
+    if len(argv) not in (1, 3) or (len(argv) == 3 and argv[1] not in ('--watch', '--end')):
+        sys.exit(__doc__)
+    broll = os.path.abspath(argv[0])
+    if len(argv) == 1:
+        print(look(broll, stage_of(broll))['line'])
+    elif argv[1] == '--watch':
+        watch(broll, int(argv[2]))
+    else:
+        end(broll, int(argv[2]))
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 2:
-        sys.exit(__doc__)
-    main(os.path.abspath(sys.argv[1]))
+    main(sys.argv[1:])
