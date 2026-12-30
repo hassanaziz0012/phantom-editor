@@ -25,6 +25,7 @@ from agentic.ask_openrouter import ask_openrouter
 from agentic.logging_setup import configure_logging
 from shared.commands import python_module
 from shared.jsonio import read_cache
+from shared.yt_dlp import yt_dlp_command
 from video_editing.utils import parse_srt_to_text
 from youtube_api.utils import extract_video_id
 
@@ -60,7 +61,7 @@ def download_youtube_audio(video_url: str, output_dir: Path) -> Tuple[Path, Dict
     output_template = str(output_dir / "audio.%(ext)s")
 
     cmd = [
-        "yt-dlp",
+        *yt_dlp_command(),
         "--no-playlist",
         "-x",
         "--audio-format", "flac",

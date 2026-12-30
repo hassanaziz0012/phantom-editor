@@ -210,6 +210,10 @@ def summarize_channel(
                 results.append(existing)
                 continue
 
+            if v.live_broadcast in ("live", "upcoming"):
+                logger.info("[%d/%d] Skipping '%s' (%s) - live stream that hasn't finished.", idx, len(videos), v.title, v.video_id)
+                continue
+
             logger.info("[%d/%d] Processing video: '%s' (%s)...", idx, len(videos), v.title, v.video_id)
             try:
                 if existing and existing.get("ai_summary") and not force:
