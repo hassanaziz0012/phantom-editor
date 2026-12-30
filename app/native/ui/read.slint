@@ -7,7 +7,7 @@ export global Read {
     in property <[Line]> before; in property <Line> last; in property <bool> has-last; in property <Line> now; in property <[Line]> after; in property <bool> none;
     in property <length> shift; in property <float> size: 1.5; in property <bool> focus: true; in property <bool> bare;
     in property <float> done; in property <string> part; in property <string> left;
-    callback open; callback step(int); callback pick(int); callback bigger(int); callback flip; callback stir;
+    callback open; callback choose; callback step(int); callback pick(int); callback bigger(int); callback flip; callback stir;
 }
 component Row inherits Rectangle {
     in property <Line> l; in property <length> em; in property <float> lit; in property <bool> on; callback clicked;

@@ -72,6 +72,10 @@ on lit up and always at the same height near the top of the screen. It splits pa
 
 Bigger words wrap to the screen, so there's never anything to the side. The size is remembered on each computer.
 
+**Custom outline** next to New video on the Videos page (also in `Ctrl K`) opens any Markdown file on your computer in the same view, for videos
+that aren't projects here: Looms, client updates, case studies. Pick **All files** in the chooser for a `.txt`. The file is only read, never
+changed or copied, and it isn't added to your videos. Properties at the top, comments, and the marks around quotes and code are left out.
+
 ## Titles
 
 One click on a title uses it. **Undo** in the message puts the one before back. Every title a video had stays in its
