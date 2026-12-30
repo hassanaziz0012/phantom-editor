@@ -1,21 +1,33 @@
 // Colours, type and sizes from ../../DESIGN.md. Raw colours live in C only.
 import "../fonts/400.ttf"; import "../fonts/500.ttf"; import "../fonts/650.ttf"; import "../fonts/750.ttf"; import "../fonts/800.ttf";
 
+// Light or dark: what he picked in Settings, and until he picks, what the desktop says. See ../src/ui/look.rs
+export global Look {
+    in property <string> want: "system";                       // system, light, dark
+    in property <ColorScheme> desktop: ColorScheme.unknown;    // light, dark, or neither
+    in property <bool> silent-is-light;                        // what it means when the desktop names neither
+    out property <bool> desktop-light: desktop == ColorScheme.light || (desktop == ColorScheme.unknown && silent-is-light);
+    out property <bool> light: want == "light" || (want != "dark" && desktop-light);
+    callback turned;
+}
+
+// Each colour is light ? on light : on dark
 export global C {
-    // surfaces, darkest to lightest
-    out property <color> surface: #121317; out property <color> container: #1d2024; out property <color> high: #282a2f; out property <color> highest: #33353a;
-    out property <color> text: #e2e2e7; out property <color> dim: #c4c6cf; out property <color> outline: #8e9099; out property <color> line: #43474e;
-    out property <color> primary: #96bdff; out property <color> on-primary: #002c5b;
-    out property <color> hero: #9fc2ff; out property <color> on-hero: #001939;
-    out property <color> second: #3e495e; out property <color> on-second: #dbe2f5;
-    out property <color> attention: #004b93; out property <color> on-attention: #cdddff;
-    out property <color> tertiary: #a9d0b3; out property <color> on-tertiary: #12371f;
-    out property <color> tertiary-box: #2b4d36; out property <color> on-tertiary-box: #c5ecce;
-    out property <color> stat: #c5ecce; out property <color> on-stat: #0b2a16;
-    out property <color> mark-sound: #ffaf74; out property <color> mark-repeat: #c9aeff; out property <color> mark-mistake: #ffa5dc;
-    out property <color> error: #ffb4ab; out property <color> on-error: #690005;
-    out property <color> error-box: #7d2b22; out property <color> on-error-box: #ffdad6;
-    out property <color> scrim: #00000099; out property <color> shadow: #00000088; out property <color> screen: #000000;
+    // surfaces, from the window up
+    out property <color> surface: Look.light ? #f9f9ff : #121317; out property <color> container: Look.light ? #eff0f7 : #1d2024; out property <color> high: Look.light ? #e4e5ed : #282a2f; out property <color> highest: Look.light ? #d8dae2 : #33353a;
+    out property <color> text: Look.light ? #1a1b1e : #e2e2e7; out property <color> dim: Look.light ? #43474e : #c4c6cf; out property <color> field: Look.light ? #ffffff : #282a2f; out property <color> field-up: Look.light ? #ffffff : #33353a;   // what he types in; -up is on something raised
+    out property <color> outline: Look.light ? #74777f : #8e9099; out property <color> line: Look.light ? #c4c6cf : #43474e;
+    out property <color> primary: Look.light ? #005db5 : #96bdff; out property <color> on-primary: Look.light ? #ffffff : #002c5b;
+    out property <color> hero: Look.light ? #1e66cc : #9fc2ff; out property <color> on-hero: Look.light ? #ffffff : #001939;
+    out property <color> second: Look.light ? #d1ddfa : #3e495e; out property <color> on-second: Look.light ? #303b52 : #dbe2f5;
+    out property <color> attention: Look.light ? #bfd5ff : #004b93; out property <color> on-attention: Look.light ? #003062 : #cdddff;
+    out property <color> tertiary: Look.light ? #3e6845 : #a9d0b3; out property <color> on-tertiary: Look.light ? #ffffff : #12371f;
+    out property <color> tertiary-box: Look.light ? #c5ecce : #2b4d36; out property <color> on-tertiary-box: Look.light ? #1f4a2b : #c5ecce;
+    out property <color> stat: Look.light ? #a5dcb3 : #c5ecce; out property <color> on-stat: #0b2a16;
+    out property <color> mark-sound: Look.light ? #a65500 : #ffaf74; out property <color> mark-repeat: Look.light ? #7754c9 : #c9aeff; out property <color> mark-mistake: Look.light ? #ac438b : #ffa5dc;
+    out property <color> error: Look.light ? #ba1a1a : #ffb4ab; out property <color> on-error: Look.light ? #ffffff : #690005;
+    out property <color> error-box: Look.light ? #ffdad6 : #7d2b22; out property <color> on-error-box: Look.light ? #7d2b22 : #ffdad6;
+    out property <color> scrim: Look.light ? #00000066 : #00000099; out property <color> shadow: Look.light ? #00000038 : #00000088; out property <color> screen: #000000;
 }
 
 // The window's size and what follows from it

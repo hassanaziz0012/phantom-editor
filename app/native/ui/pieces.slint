@@ -151,7 +151,7 @@ export component TextMenu inherits ContextMenuArea { // cut, copy and paste with
 export component Field inherits Rectangle { // one line; `value` puts new text in it, also when it's one of a list
     in property <string> value; changed value => { if (input.text != root.value) { input.text = root.value; } }
     in-out property <string> text <=> input.text; in property <string> hint; in property <bool> bad; in property <bool> search; in property <bool> mono; in property <bool> centre; in property <bool> bare; in property <bool> enabled: true;
-    in property <color> back: search || !bare ? C.high : transparent; in property <string> name; in property <int> most: 0; in property <bool> focus-now;
+    in property <color> back: search ? C.high : bare ? transparent : C.field; in property <string> name; in property <int> most: 0; in property <bool> focus-now;
     in property <length> size: 14px;
     out property <bool> has-focus: input.has-focus;
     callback edited(string); callback accepted; callback left; callback key(KeyEvent) -> EventResult;
@@ -180,7 +180,7 @@ export component Field inherits Rectangle { // one line; `value` puts new text i
 }
 export component Area inherits Rectangle { // many lines; `stick` keeps the end in view while it's there
     in property <bool> stick;
-    in-out property <string> text <=> input.text; in property <string> hint; in property <bool> mono; in property <bool> large; in property <bool> big; in property <color> back: C.high; in property <length> r: 12px; in property <bool> edge: true; in property <bool> read-only; in property <string> name; in property <bool> focus-now;
+    in-out property <string> text <=> input.text; in property <string> hint; in property <bool> mono; in property <bool> large; in property <bool> big; in property <color> back: C.field; in property <length> r: 12px; in property <bool> edge: true; in property <bool> read-only; in property <string> name; in property <bool> focus-now;
     in property <length> pad-x: 12px; in property <length> pad-y: 10px; in property <color> ink: C.text;
     out property <bool> has-focus: input.has-focus; out property <length> text-height: input.preferred-height + 2 * pad-y;
     callback edited(string); callback left; callback key(KeyEvent) -> EventResult; callback cursor(int);
@@ -209,7 +209,7 @@ export component Area inherits Rectangle { // many lines; `stick` keeps the end 
 export component Drop inherits Rectangle { // a list to pick from
     in property <[Opt]> options; in-out property <string> value; in property <string> hint; in property <bool> bare; in property <string> name;
     in property <string> shown; callback picked(string);
-    height: 40px; min-width: 60px; vertical-stretch: 0; background: bare ? transparent : C.high; border-radius: 12px; border-width: bare ? 0px : 1px; border-color: p.hover ? C.dim : C.outline;
+    height: 40px; min-width: 60px; vertical-stretch: 0; background: bare ? transparent : C.field; border-radius: 12px; border-width: bare ? 0px : 1px; border-color: p.hover ? C.dim : C.outline;
     property <length> list-h: min(8 * 40px + 8px, options.length * 40px + 8px);
     accessible-role: combobox; accessible-label: name; accessible-value: shown;
     Body { x: 12px; width: parent.width - 44px; height: 100%; text: root.shown == "" ? root.hint : root.shown; overflow: elide; color: root.bare ? C.text : C.text; }
@@ -274,11 +274,11 @@ export component Radio inherits HorizontalLayout {
 }
 // Tabs and view switches: one connected group
 export component Tabs inherits FlexboxLayout {
-    in property <[TabItem]> items; in property <string> value; callback picked(string);
+    in property <[TabItem]> items; in property <string> value; in property <color> back: C.container; callback picked(string);
     spacing: 2px; flex-wrap: wrap;
     for t[i] in root.items: Rectangle {
         property <bool> on: t.key == root.value; property <bool> last: i == root.items.length - 1;
-        height: 40px; min-width: r.min-width; background: on ? C.second : C.container;
+        height: 40px; min-width: r.min-width; background: on ? C.second : root.back;
         border-top-left-radius: on || i == 0 ? 20px : 8px; border-bottom-left-radius: self.border-top-left-radius; border-top-right-radius: on || last ? 20px : 8px; border-bottom-right-radius: self.border-top-right-radius;
         r := HorizontalLayout { padding-left: 16px; padding-right: 16px; spacing: 8px; alignment: center; Strong { text: t.text; color: on ? C.on-second : C.dim; } if t.count != "": Body { text: t.count; color: on ? C.on-second : C.dim; } }
         Layer { width: 100%; height: 100%; border-radius: on ? 20px : 8px; ink: C.dim; hover: p.hover; press: p.down || p.focused; }

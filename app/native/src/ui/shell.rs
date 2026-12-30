@@ -8,7 +8,7 @@ pub const NAV: [(&str, &str, &str); 8] = [("today", "Today", "t"), ("videos", "V
 #[derive(Default)] pub struct Say { pub title: String, pub body: String, pub error: bool, pub route: String, pub undo: Option<Box<dyn FnOnce()>> }
 struct Shown { id: i32, say: Say }
 struct State { route: Vec<String>, before: Vec<Vec<String>>, g: Option<Instant>, toasts: Vec<Shown>, answer: Option<Box<dyn FnOnce(bool)>>, idea: Option<Value>, link: bool, hits: Vec<Goes> }
-#[derive(Clone)] enum Goes { Route(String), Over(&'static str), Refresh(&'static str, &'static str) }
+#[derive(Clone)] enum Goes { Route(String), Over(&'static str), Refresh(&'static str, &'static str), Theme(&'static str) }
 thread_local! { static S: RefCell<State> = const { RefCell::new(State { route: vec![], before: vec![], g: None, toasts: vec![], answer: None, idea: None, link: true, hits: vec![] }) }; }
 
 // ── Routes ─────────────────────────────────────────────────────────────────
@@ -107,6 +107,7 @@ fn search(a: &App) {
     for (k, label, key) in NAV { let mut h = hit(label, "Screen", k); h.key1 = "G".into(); h.key2 = key.to_uppercase().into(); all.push((h, String::new(), Goes::Route(format!("/{k}")))) }
     for (text, icon, to) in [("New video", "plus", Goes::Over("new")), ("Custom outline", "folder", Goes::Over("outline")), ("Approve rendered Shorts", "shorts", Goes::Route("/shorts/approve".into())), ("Refresh channel numbers", "refresh", Goes::Refresh("channel", "Refreshing channel numbers")), ("Refresh ideas and Shorts", "refresh", Goes::Refresh("sheets", "Refreshing ideas and Shorts")), ("Keyboard shortcuts", "keys", Goes::Over("keys"))] {
         let mut h = hit(text, "Action", icon); if icon == "keys" { h.key1 = "?".into() } all.push((h, String::new(), to)) }
+    let theme = look::now(); for (k, text, icon) in look::PICKS { if k != theme { all.push((hit(text, "Action", icon), "mode".into(), Goes::Theme(k))) } }
     if let Some(d) = &data { for p in d.a("projects") { let mut h = hit(or(p.s("title"), p.s("name")), p.s("stage_name"), "image"); h.video = true; h.thumb = p.s("thumb").into(); all.push((h, p.s("name").into(), Goes::Route(video_route(p.s("id"), "")))) } }
     let mut hits: Vec<(u8, (Hit, String, Goes))> = all.into_iter().filter_map(|x| { let t = format!("{} {}", x.0.text, x.1).to_lowercase(); words.iter().all(|w| t.contains(w)).then(|| (if words.first().is_some_and(|w| t.starts_with(w)) { 0 } else if words.first().is_some_and(|w| t.contains(&format!(" {w}"))) { 1 } else { 2 }, x)) }).collect();
     hits.sort_by_key(|h| h.0); hits.truncate(40);
@@ -114,7 +115,7 @@ fn search(a: &App) {
 }
 fn pick(i: i32) {
     let to = S.with_borrow(|s| s.hits.get(i.max(0) as usize).cloned()); over("");
-    match to { Some(Goes::Route(r)) => go(&r), Some(Goes::Over("new")) => new_video(None), Some(Goes::Over("outline")) => read::choose(), Some(Goes::Over(o)) => over(o), Some(Goes::Refresh(w, say)) => tell("POST", "/api/refresh", json!({ "what": w }), move |_| note(say, "")), None => {} }
+    match to { Some(Goes::Route(r)) => go(&r), Some(Goes::Over("new")) => new_video(None), Some(Goes::Over("outline")) => read::choose(), Some(Goes::Over(o)) => over(o), Some(Goes::Theme(t)) => look::set(t), Some(Goes::Refresh(w, say)) => tell("POST", "/api/refresh", json!({ "what": w }), move |_| note(say, "")), None => {} }
 }
 
 // ── Full screen ────────────────────────────────────────────────────────────
