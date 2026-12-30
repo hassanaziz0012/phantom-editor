@@ -208,6 +208,15 @@ def clip_span(t0, t1):
     return 'data-start="%d.%03d" data-duration="%d.%03d"' % (s // 1000, s % 1000, (e - s) // 1000, (e - s) % 1000)
 
 
+def shift_span(t0, t1, by):
+    """Film span t0..t1 moved by `by` seconds (whole frames), added up in frame numbers. A cut exactly between two
+    frames must round once: media_start(t0) and clip_span(t0 + by) can round that tie to different frames, and the
+    face then runs one frame off until the clip ends."""
+    fps = CFG['fps']
+    n = round(by * fps)
+    return (round(t0 * fps) + n) / fps, (round(t1 * fps) + n) / fps
+
+
 def media_start(t):
     """data-media-start value for source time t: its frame plus a quarter frame. HyperFrames floors the media
     time, so 621.333 (%.3f of the frame at 621.3333) showed the frame before it (tested, Nov 2026)."""
