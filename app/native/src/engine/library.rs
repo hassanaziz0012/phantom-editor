@@ -7,7 +7,7 @@ use std::{collections::{BTreeSet, HashMap}, fs, io::{Read, Seek, SeekFrom}, os::
 
 /// First line of a cuts.txt he saved but hasn't approved. The pipeline ignores comments; autopilot waits.
 const DRAFT: &str = "# draft: saved in the app, not approved yet";
-const STEPS: [(&str, &str); 8] = [("new", "Started"), ("script", "Outline"), ("thumbnail", "Thumbnail"), ("record", "Recording"), ("review", "Edit"), ("ready", "Ready"), ("schedule", "Date"), ("upload", "Uploaded")];
+const STEPS: [(&str, &str); 9] = [("new", "Started"), ("script", "Outline"), ("thumbnail", "Thumbnail"), ("record", "Recording"), ("edit", "Edit"), ("broll", "B-roll"), ("ready", "Ready"), ("schedule", "Date"), ("upload", "Uploaded")];
 const MAX_TITLE: usize = 100;
 const MAX_DESCRIPTION: usize = 5000;
 
@@ -105,6 +105,7 @@ pub fn upload_info(p: &Project) -> Value {
     let n = title.chars().count(); if n > MAX_TITLE { wrong.push(format!("The title has {n} characters. YouTube allows {MAX_TITLE}.")) } if all.len() > MAX_DESCRIPTION { wrong.push(format!("The full description is {} characters too long for YouTube.", all.len() - MAX_DESCRIPTION)) }
     for (what, t) in [("title", title), ("description", all.as_str())] { if t.contains(['<', '>']) { wrong.push(format!("Remove < and > from the {what}. YouTube doesn't allow them.")) } }
     if let Some(s) = &m.publish { match project::publish_date(s) { Some(t) => { out["publish_at"] = project::minute(t).into(); if t <= chrono::Local::now() { warn.push("The publish date has passed. Pick a new one, or publish now.".into()) } } None => warn.push("The publish date can't be read. Pick a new one.".into()) } }
+    if p.stage == 5 { warn.push(if renders::of(p)["state"] == "running" { "The B-roll is still rendering. This would upload the video without it." } else { "This video has no B-roll yet." }.into()) }
     let long = tweet(&m.tweet, "https://youtu.be/xxxxxxxxxxx", title).chars().count(); if long > 280 { warn.push(format!("The post has {long} characters. X allows 280.")) }
     out["description_preview"] = all.into(); out["post_text"] = m.tweet.into(); out["post_length"] = long.into(); out["ready"] = wrong.is_empty().into(); out["problems"] = json!(wrong); out["warnings"] = json!(warn); out
 }
@@ -194,6 +195,12 @@ impl Library {
           let part = dir.join(format!(".{n}.part")); fs::write(&part, data)?; fs::rename(part, dir.join(&n))? }
         self.written(id); Ok(n)
     }
+    /// The same as `phantom projects skip-broll`: this video gets no B-roll, or with undo it does after all.
+    pub fn skip_broll(&self, id: &str, undo: bool) -> Res<()> {
+        let p = self.project(id)?; if p.yt.is_some() { return clash("This video is already on YouTube.") } if p.broll_made { return clash("The B-roll is already in this video.") }
+        { let _one = lock(&self.edit); let mut d = metadata(&p.path)?; if full(&d["brollSkipped"]) != undo { return Ok(()) } if undo { d.as_object_mut().unwrap().remove("brollSkipped"); } else { d["brollSkipped"] = json!({"skipped_at": chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%:z").to_string()}) } write_metadata(&p.path.join("metadata.json"), &d)? }
+        self.written(id); Ok(())
+    }
     /// The same as `phantom meta skip-repackage`.
     pub fn skip_repackage(&self, id: &str) -> Res<()> {
         let dir = folder(id)?; { let _one = lock(&self.edit); if !dir.join("metadata.json").is_file() { return clash(format!("No metadata.json in {}.", dir.display())) } let mut d = metadata(&dir)?; let c = &mut d["performanceCheck"]; if !c.is_object() { return clash(format!("{id} has no performance check yet (it runs 48h after publish).")) }
@@ -210,26 +217,31 @@ fn describe(s: &mut State, p: &Project) -> Res<Value> {
     let (action, step) = next(p); let public = if p.scheduled.is_some() || p.uploaded.is_some() { project::goes_public(p) } else { None }; let thumb = match thumb { Some(t) => Some(format!("/thumb/{}/{}?w=480&v={}", quote(id, ""), quote(&name(t), "/"), fs::metadata(t)?.mtime())), None => None };
     let mut d = p.json();
     for (k, v) in [("id", json!(id)), ("next", step.into()), ("action", action), ("thumb", json!(thumb)), ("duration", json!(long(s, p.last.as_ref().or(p.raws.first())))), ("has_mistakes", p.path.join("mistakes.txt").is_file().into()), ("has_cuts", p.path.join("cuts.txt").is_file().into()),
-        ("titles_count", titles.into()), ("updated", iso(updated).into()), ("job", Value::Null), ("steps", steps(p)), ("public_at", json!(public.map(project::minute)))] { d[k] = v }
+        ("titles_count", titles.into()), ("updated", iso(updated).into()), ("job", Value::Null), ("steps", steps(p)), ("todo", if p.yt.is_none() && p.last.is_some() && !(p.has_metadata() && !p.thumbs.is_empty()) { let (a, t) = details(p); json!({"action": a, "text": t}) } else { Value::Null }), ("public_at", json!(public.map(project::minute)))] { d[k] = v }
     Ok(d)
 }
-/// The 8 stages, each checked by its own files, like the bar of `phantom projects status`.
+/// The 9 stages, each checked by its own files, like the bar of `phantom projects status`.
 fn steps(p: &Project) -> Value {
-    let (n, last, raw) = (p.stage, p.last.is_some(), !p.raws.is_empty()); let done = [n > 1 || !p.scripts.is_empty() || p.outline.is_some() || raw || last, p.has_outline() || n > 2, !p.thumbs.is_empty(), n > 4 || raw || last, n > 5 || (last && p.has_metadata()), n > 6 || (last && p.has_metadata() && !p.thumbs.is_empty()), n > 7 || p.yt.is_some() || p.uploaded.is_some(), p.yt.is_some()];
-    STEPS.iter().enumerate().map(|(i, (k, l))| json!({"key": k, "label": l, "done": done[i], "current": n < 8 && i == n as usize})).collect()
+    let (n, last, raw) = (p.stage, p.last.is_some(), !p.raws.is_empty()); let done = [n > 1 || !p.scripts.is_empty() || p.outline.is_some() || raw || last, p.has_outline() || n > 2, !p.thumbs.is_empty(), n > 4 || raw || last, n > 4 || last, n > 5 || p.broll_made || p.broll_skipped, n > 7 || (last && p.has_metadata() && !p.thumbs.is_empty()), n > 8 || p.yt.is_some() || p.uploaded.is_some(), p.yt.is_some()];
+    STEPS.iter().enumerate().map(|(i, (k, l))| json!({"key": k, "label": if *k == "broll" && p.broll_skipped && !p.broll_made { "No B-roll" } else { l }, "done": done[i], "current": n < 9 && i == n as usize})).collect()
+}
+/// What's still missing before it can be uploaded, apart from B-roll.
+fn details(p: &Project) -> (Value, String) {
+    let go = |l: &str, tab: &str, s: &str| (open(l, page(&p.name, tab)), s.to_string()); if p.has_metadata() { return go("Add a thumbnail", "package", "Add a thumbnail.") } if p.broken.is_some() { return go("Open details", "details", "The video details can't be read. Fix them.") }
+    let mut m: Vec<String> = p.missing.iter().map(|k| match *k { "titles" => "title ideas", "tweetTemplate" => "post text", "recommendations" => "videos to watch next", "timestamps" => "chapters", "resources" => "links", k => k }.into()).collect(); m.extend(p.blank.iter().map(|k| format!("link for {k}"))); let what = m[..m.len().min(3)].join(", ") + if m.len() > 3 { " and more" } else { "" }; go("Fill in details", "details", &if what.is_empty() { "Fill in the video details.".into() } else { format!("Fill in: {what}.") })
 }
 /// The button, and the next step in plain words.
 fn next(p: &Project) -> (Value, String) {
     let n = &p.name; let go = |l: &str, tab: &str, s: &str| (open(l, page(n, tab)), s.to_string());
     match p.stage {
-        9 => go("Change title and thumbnail", "package", "Fewer people click it than usual. Try a new title or thumbnail."),
-        10 if p.planned => (open("Pick clips", "/shorts/pick"), "Pick which clips become Shorts.".into()),
-        10 => (job("Find Shorts", json!({"type": "claude", "task": "shorts_plan", "project": n})), "Turn it into Shorts.".into()),
-        8 => (Value::Null, "Done.".into()),
-        6 | 7 => go("Review and upload", "upload", if p.reviewed { "Review it and upload." } else { "Pick a title, then upload it." }),
-        5 if p.has_metadata() => go("Add a thumbnail", "package", "Add a thumbnail."),
-        5 if p.broken.is_some() => go("Open details", "details", "The video details can't be read. Fix them."),
-        5 => { let mut m: Vec<String> = p.missing.iter().map(|k| match *k { "titles" => "title ideas", "tweetTemplate" => "post text", "recommendations" => "videos to watch next", "timestamps" => "chapters", "resources" => "links", k => k }.into()).collect(); m.extend(p.blank.iter().map(|k| format!("link for {k}"))); let what = m[..m.len().min(3)].join(", ") + if m.len() > 3 { " and more" } else { "" }; go("Fill in details", "details", &if what.is_empty() { "Fill in the video details.".into() } else { format!("Fill in: {what}.") }) }
+        10 => go("Change title and thumbnail", "package", "Fewer people click it than usual. Try a new title or thumbnail."),
+        11 if p.planned => (open("Pick clips", "/shorts/pick"), "Pick which clips become Shorts.".into()),
+        11 => (job("Find Shorts", json!({"type": "claude", "task": "shorts_plan", "project": n})), "Turn it into Shorts.".into()),
+        9 => (Value::Null, "Done.".into()),
+        7 | 8 => go("Review and upload", "upload", if p.reviewed { "Review it and upload." } else { "Pick a title, then upload it." }),
+        6 => details(p),
+        5 if p.broll_started => (Value::Null, "The B-roll is started, not rendered yet.".into()),
+        5 => (job("Make B-roll", json!({"type": "claude", "task": "long_broll", "project": n})), "Make the B-roll, or skip it for this video.".into()),
         4 if p.path.join("mistakes.txt").is_file() && !p.path.join("cuts.txt").is_file() => go("Mark cuts", "cuts", "Mark what to cut out of the recording."),
         4 if is_draft(&p.path) => go("Check cuts", "cuts", "Check the cuts, then start the edit."),
         4 => (job("Start the edit", process_spec(n, &p.raw().map_or("raw.mp4".into(), |r| name(r)))), "Edit the recording.".into()),

@@ -93,6 +93,13 @@ says which step it's at. It moves by itself, also on the laptop while the PC ren
 `broll/research/progress.json` every 3 seconds and the app reads it. A render that stops says at which step. When the PC is off, the laptop can't
 know how far it is, so it shows no bar.
 
+## Videos without B-roll
+
+After the edit a video waits at **B-roll** until the render delivers it. **Make B-roll** has Claude do it; if you do it in your own Claude session,
+the app sees that it's started and offers nothing. For a video that gets none, press **Skip** on its card or in Today, **Skip B-roll** on its page,
+or tick **None for this video** in its Details, which also works before it's recorded. **Undo** in the message takes it back. The upload page
+warns when a video has no B-roll yet, but it doesn't stop you.
+
 ## Titles
 
 One click on a title uses it. **Undo** in the message puts the one before back. Every title a video had stays in its

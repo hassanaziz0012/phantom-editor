@@ -45,7 +45,7 @@ def project(app, name=NAME, **files):
     folder = app.projects / name
     write(folder / "outline.md", "# Hook\n\nHello\n\n# Outline\n\n- One\n\n[LIKE / SUBSCRIBE]\n")
     for file, data in files.items():
-        write(folder / {"raw": "raw.mp4", "final": "final.mp4", "mistakes": "mistakes.txt", "cuts": "cuts.txt", "metadata": "metadata.json", "thumb": "thumbnail.png"}[file],
+        write(folder / {"raw": "raw.mp4", "final": "final.mp4", "mistakes": "mistakes.txt", "cuts": "cuts.txt", "metadata": "metadata.json", "thumb": "thumbnail.png", "face": "final-face.mp4"}[file],
               json.dumps(data) if isinstance(data, dict) else data)
     wait(lambda: any(p["id"] == name for p in app.get("/api/projects")["projects"]))
     return folder
@@ -476,16 +476,70 @@ def test_the_same_stage_as_the_command_line(app):
              {"metadata": {**full, "url": URL, "uploadedDate": datetime.now().date().isoformat()}},
              {"metadata": {**full, "url": URL, "uploadedDate": "2026-01-01", "performanceCheck": {"checked_at": "2026-01-03T10:00", "needs_repackaging": True, "video": {}, "channel_28d": {}}}},
              {"raw": b"r", "metadata": "{broken"}]
+    skipped = {"brollSkipped": {"skipped_at": "2026-12-30T12:00:00+05:00"}}
+    cases += [{**c, "face": b"f"} for c in cases if "final" in c] + [{"raw": b"r", "metadata": skipped}, {"final": b"f", "metadata": skipped}, {"final": b"f", "thumb": b"t", "metadata": {**full, **skipped}},
+              {"final": b"f", "thumb": b"t", "metadata": {**full, "brollSkipped": None}}]
     for n, files in enumerate(cases):
         project(app, f"case {n}", **files)
     (app.projects / "empty").mkdir()
     write(app.projects / "half/outline.md", "# Hook\n\nHi\n\n# Outline\n\n")
     write(app.projects / "script/script.md", "Hello")
-    wait(lambda: len(app.get("/api/projects")["projects"]) == len(cases) + 3)
+    write(app.projects / "started/final.mp4", b"f")
+    write(app.projects / "started/broll/index.html", "x")
+    write(app.projects / "cut again/broll/index.html", "x")   # its B-roll was made for the final.mp4 before this one
+    write(app.projects / "cut again/final.mp4", b"f", -5)
+    wait(lambda: len(app.get("/api/projects")["projects"]) == len(cases) + 5)
     ours = {p["id"]: p for p in app.get("/api/projects")["projects"]}
     for folder in app.projects.iterdir():
         theirs = pipeline.analyze_project(folder)
-        assert (ours[folder.name]["stage_num"], ours[folder.name]["stage_name"]) == (theirs.stage_num, theirs.stage_name), folder.name
+        ours_, theirs = ours[folder.name], theirs.to_dict()
+        for key in ("stage_num", "stage_name", "next_step", "broll_made", "broll_started", "broll_skipped"):
+            assert ours_[key] == theirs[key], (folder.name, key)
+    assert ours["started"]["broll_started"] and not ours["cut again"]["broll_started"]
+    assert {p["stage_num"] for p in ours.values()} == set(range(1, 12)) - {9}
+
+
+def test_a_video_can_skip_its_broll(app):
+    """Processed videos wait for B-roll, and one can go without: at any time before the upload, and back again."""
+    entry = lambda: next(p for p in app.get("/api/projects")["projects"] if p["id"] == NAME)
+    today = lambda: {i["kind"]: i for i in app.get("/api/state")["today"]}
+    skip = lambda **body: app.ask("POST", HERE + "/skip-broll", body)
+    folder = project(app, raw=b"r")
+    assert not (folder / "metadata.json").exists()
+    assert ok(skip())["broll_skipped"] and entry()["stage_num"] == 4 and json.loads((folder / "metadata.json").read_text())["brollSkipped"]["skipped_at"]
+    ok(skip(undo=True))
+    write(folder / "metadata.json", json.dumps({**METADATA, "mine": 1}), 0)
+    write(folder / "thumbnail.png", b"t")
+    write(folder / "final.mp4", b"f")
+    wait(lambda: entry()["stage_name"] == "B-roll")
+    item = today()["make_broll"]
+    assert item["action"]["spec"]["task"] == "long_broll" and item["secondary"]["path"].endswith("/skip-broll") and "ready_to_upload" not in today()
+    assert app.get(HERE)["upload"]["ready"] and any("no B-roll" in w for w in app.get(HERE)["upload"]["warnings"])
+    assert ok(skip())["stage_name"] == "Ready to Schedule" and ok(skip())["broll_skipped"]
+    assert "make_broll" not in today() and "ready_to_upload" in today() and not app.get(HERE)["upload"]["warnings"]
+    assert [s["label"] for s in entry()["steps"] if s["key"] == "broll"] == ["No B-roll"]
+    assert ok(skip(undo=True))["stage_name"] == "B-roll" and json.loads((folder / "metadata.json").read_text()) == {**METADATA, "mine": 1}
+    write(folder / "broll/index.html", "x")   # someone is making it: no second one
+    app.ask("POST", "/api/refresh", {"what": "projects"})
+    wait(lambda: entry()["broll_started"])
+    assert entry()["action"] is None and "make_broll" not in today()
+    write(folder / "final-face.mp4", b"f")
+    wait(lambda: entry()["stage_name"] == "Ready to Schedule")
+    refused(skip(), "already in")
+
+
+def test_the_command_that_skips_broll(tmp_path):
+    from projects.skip_broll import skip_broll
+    folder = tmp_path / "video"
+    write(folder / "final.mp4", b"f")
+    assert "wasn't skipped" in skip_broll(str(folder), undo=True) and not (folder / "metadata.json").exists()
+    assert "no B-roll" in skip_broll(str(folder)) and "already skipped" in skip_broll(str(folder))
+    assert set(json.loads((folder / "metadata.json").read_text())["brollSkipped"]) == {"skipped_at"}
+    skip_broll(str(folder), undo=True)
+    assert json.loads((folder / "metadata.json").read_text()) == {}
+    write(folder / "final-face.mp4", b"f")
+    with pytest.raises(ValueError, match="already in"):
+        skip_broll(str(folder))
 
 
 def test_edits_to_files(app):

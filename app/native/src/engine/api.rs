@@ -63,6 +63,7 @@ fn route(method: &str, p: &[&str], mut ask: Ask) -> Res<Option<Value>> {
             e.library.save_cuts(id, &b["cuts"], start)?; let job = if start { e.submit(&library::process_spec(id, "raw.mp4"), Default::default())? } else { Value::Null }; json!({"cuts": library::cuts(&v.path), "draft": !start, "job": job}) }
         ("POST", ["projects", id, "thumbnail"]) => { library::folder(id)?; json!({"name": e.library.add_thumbnail(id, &(ask.read)(MAX_IMAGE)?)?}) }
         ("POST", ["projects", id, "skip-repackage"]) => { e.library.skip_repackage(id)?; project(id)? }
+        ("POST", ["projects", id, "skip-broll"]) => { let undo = ask.json()?["undo"] == true; e.library.skip_broll(id, undo)?; project(id)? }
         ("POST", ["projects", id, "upload"]) => e.publisher.upload(id, &ask.json()?)?,
         ("POST", ["announcements", id, channel]) => { let b = ask.json()?; e.publisher.act(id, channel, &b["action"], b["checked"] == true)?; json!({"announcements": e.publisher.describe(id)}) }
         ("POST", ["projects", id, "open"]) => { let v = e.library.project(id)?; let f = match ask.json()?.s("what") { "folder" => Some(v.path.clone()), "final" => v.last.clone(), "raw" => v.raw().cloned(), _ => return no("Open the folder, the finished video or the recording.") }; let Some(f) = f else { return Err(Fail::Say(404, "That video isn't on this computer.".into())) }; done(super::open_file(&f))? }
@@ -85,7 +86,7 @@ fn route(method: &str, p: &[&str], mut ask: Ask) -> Res<Option<Value>> {
         ("POST", ["recordings", "assign"]) => { let b = ask.json()?; let Some(to) = b["project"].as_str() else { return no("Pick a video for this recording.") }; e.assign_recording(&b["file"], to)?; project(to)? }
         ("POST", ["refresh"]) => done(e.refresh(&ask.json()?["what"]))?,
         ("POST", ["light"]) => previews::want(ask.json()?.s("url"))?,
-        (_, ["state" | "projects" | "shorts" | "ideas" | "channel" | "jobs" | "commands" | "settings" | "recordings" | "refresh" | "light"] | ["projects" | "ideas" | "jobs", _] | ["projects", _, "metadata" | "outline" | "cuts" | "thumbnail" | "skip-repackage" | "upload" | "open"] | ["announcements" | "shorts", _, _] | ["jobs", _, "log" | "cancel" | "retry" | "answer"] | ["recordings", "assign"]) => return wrong(),
+        (_, ["state" | "projects" | "shorts" | "ideas" | "channel" | "jobs" | "commands" | "settings" | "recordings" | "refresh" | "light"] | ["projects" | "ideas" | "jobs", _] | ["projects", _, "metadata" | "outline" | "cuts" | "thumbnail" | "skip-repackage" | "skip-broll" | "upload" | "open"] | ["announcements" | "shorts", _, _] | ["jobs", _, "log" | "cancel" | "retry" | "answer"] | ["recordings", "assign"]) => return wrong(),
         _ => return Ok(None),
     };
     Ok(Some(answer))

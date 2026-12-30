@@ -15,7 +15,7 @@ Every top-level directory is a Python package, and the repo is installed into it
 The YT Projects folder defaults to `~/Videos/YT Projects`; set `PHANTOM_PROJECTS_DIR` (in `.env` or the shell) to move it. `phantom projects cleanup` archives finished projects to `~/Videos/YT Archive` by default (it shows the plan and asks first; `--yes` skips the question); set `PHANTOM_ARCHIVE_DIR` to move that. The Chrome profile the browser automations share defaults to `~/Desktop/browser-profiles/p9222`; set `PHANTOM_CDP_PROFILE` to move it.
 
 ### 🎬 [Content Pipelines](pipelines.md)
-End-to-end orchestration for the 8-stage YouTube content lifecycle and single-pass video masking/trimming.
+End-to-end orchestration for the 9-stage YouTube content lifecycle and single-pass video masking/trimming.
 
 * **Main Scripts**: [current_pipeline.py](../projects/current_pipeline.py), [process_video.py](../projects/process_video.py) (with the `pipeline/` package), and [newvideo.py](../projects/newvideo.py)
 

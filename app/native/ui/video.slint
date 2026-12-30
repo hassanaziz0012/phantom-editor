@@ -14,7 +14,7 @@ export struct PostRow { name: string, note: string, failed: bool, send: string, 
 export global Video {
     in property <string> trouble; callback retry; in property <bool> known; in property <bool> ready; in property <string> tab; callback set-tab(string);
     in property <string> title; in property <string> name; in property <string> stage; in property <string> public; in property <string> yt;
-    in property <bool> has-job; in property <bool> job-open; in property <string> stopped; in property <string> job-title; in property <float> job-progress; in property <string> job-note; callback see-job; in property <string> next; in property <string> act; in property <bool> act-go; callback run;
+    in property <bool> has-job; in property <bool> job-open; in property <string> stopped; in property <string> job-title; in property <float> job-progress; in property <string> job-note; callback see-job; in property <bool> broll-due; in property <bool> broll-open; in property <bool> broll-skipped; callback skip-broll(bool); in property <string> next; in property <string> act; in property <bool> act-go; callback run;
     in property <[Step]> steps; in property <[PostRow]> posts; callback post-send(int); callback post-skip(int);
     // watch
     in property <bool> no-video; in property <bool> both; in property <string> which; callback set-which(string); in property <string> took; callback open-on(string);
@@ -150,6 +150,7 @@ component Details inherits HorizontalLayout {
     VerticalLayout { alignment: start; width: Win.pane; Panel {
         Hd { text: "Goes public"; note: Video.date-saved; } When { name: "Goes public"; empty: "No date yet"; value: Video.date; changed-to(v) => { Video.edited("publishDate", v); } }
         Rectangle { height: 8px; } Say { text: Video.date-hint; bad: Video.date-past; } Rectangle { height: 16px; }
+        if Video.broll-open: VerticalLayout { Hd { text: "B-roll"; } Check { label: "None for this video"; on: Video.broll-skipped; flip(on) => { Video.skip-broll(on); } } Rectangle { height: 16px; } }
         Hd { text: "Post for X and Substack"; note: Video.post-saved; } Area { height: 122px; text <=> Video.post; name: "Post for X and Substack"; edited(t) => { Video.edited("tweetTemplate", t); } left => { Video.left("tweetTemplate"); } }
         Rectangle { height: 8px; } Say { text: Video.post-hint; } Rectangle { height: 24px; }
         Hd { text: "Links you promised"; note: Video.links-saved; } Rectangle { height: 2px; }
@@ -192,6 +193,7 @@ export component VideoPage inherits Rectangle {
                         if Video.has-job: VerticalLayout { horizontal-stretch: 1; alignment: center; Title { text: Video.job-title; } Rectangle { height: 8px; } HorizontalLayout { alignment: start; Bar { width: min(420px, root.w * 0.5); v: Video.job-progress; } } Rectangle { height: 6px; } Label { text: Video.job-note; } }
                         if Video.has-job && Video.job-open: VerticalLayout { alignment: center; Btn { label: "See progress"; clicked => { Video.see-job(); } } }
                         if !Video.has-job: VerticalLayout { horizontal-stretch: 1; alignment: center; Label { text: "Next step"; } Title { text: Video.next; wrap: word-wrap; min-width: 0px; } if Video.stopped != "": Label { text: Video.stopped; color: C.error; wrap: word-wrap; min-width: 0px; } }
+                        if !Video.has-job && Video.broll-due: VerticalLayout { alignment: center; Btn { kind: "plain"; label: "Skip B-roll"; clicked => { Video.skip-broll(true); } } }
                         if !Video.has-job && Video.act != "": VerticalLayout { alignment: center; Btn { kind: Video.act-go ? "go" : ""; label: Video.act; clicked => { Video.run(); } } } } } }
             Rectangle { height: Win.lower ? 12px : 16px; }
             HorizontalLayout { padding-left: 4px; padding-right: 4px; WideTrack { horizontal-stretch: 1; steps: Video.steps; } }
