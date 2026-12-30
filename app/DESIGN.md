@@ -1,7 +1,8 @@
 # Phantom app design
 
-The target look for the Phantom window: **Material 3 Expressive, dark, blue**. Picked over
+The target look for the Phantom window: **Material 3 Expressive, blue, in dark and light**. Picked over
 Linear and macOS styles on 28 December 2026. The first version was warm yellow; blue replaced it the same day.
+The light theme came on 30 December 2026.
 
 **Status: built.** It is on every screen.
 This file replaces the older look ("calm dark studio" in `docs/app-plan.md`).
@@ -23,7 +24,14 @@ Blue means "do this next". It is never decoration.
 
 ## Colors
 
-Dark only. `app/native/ui/theme.slint` holds these as the only place raw colors live.
+Two themes from the same roles. `app/native/ui/theme.slint` holds them as the only place raw colors live: `C` has every
+role as light and dark, `Look` says which one is on. Nothing else asks which theme it is, so a new color is a new role there.
+
+The app follows the desktop's light or dark setting, also while it's open, until Light or Dark is picked in Settings
+or with `Ctrl+K`. The pick is kept per computer. When the desktop names neither, it's light on GNOME (its Light style says
+"no preference") and dark everywhere else.
+
+Dark:
 
 ```css
 :root {
@@ -48,10 +56,34 @@ Dark only. `app/native/ui/theme.slint` holds these as the only place raw colors 
   --mark-sound: #ffaf74;         --mark-repeat: #c9aeff;           --mark-mistake: #ffa5dc; /* player timeline only */
   --error: #ffb4ab;              --on-error: #690005;              /* error text, delete button */
   --error-container: #7d2b22;    --on-error-container: #ffdad6;    /* failed job, number that fell */
+  --field: #282a2f;              --field-up: #33353a;              /* what he types in; -up on a raised card */
 }
 ```
 
-- `--hero` and `--stat` are brighter than M3's own dark containers, on purpose. Use each **at most once
+Light:
+
+```css
+:root {
+  color-scheme: light;
+  --surface: #f9f9ff;   --container: #eff0f7;   --container-high: #e4e5ed;   --container-highest: #d8dae2;
+  --on-surface: #1a1b1e;         --on-surface-variant: #43474e;
+  --outline: #74777f;            --outline-variant: #c4c6cf;
+  --field: #ffffff;              --field-up: #ffffff;              /* white, or a field looks switched off */
+
+  --primary: #005db5;            --on-primary: #ffffff;
+  --hero: #1e66cc;               --on-hero: #ffffff;               /* deep where dark's is bright: still the loudest thing */
+  --secondary-container: #d1ddfa; --on-secondary-container: #303b52;
+  --attention-container: #bfd5ff; --on-attention-container: #003062;
+  --tertiary: #3e6845;           --on-tertiary: #ffffff;
+  --tertiary-container: #c5ecce; --on-tertiary-container: #1f4a2b;
+  --stat: #a5dcb3;               --on-stat: #0b2a16;
+  --mark-sound: #a65500;         --mark-repeat: #7754c9;           --mark-mistake: #ac438b;
+  --error: #ba1a1a;              --on-error: #ffffff;
+  --error-container: #ffdad6;    --on-error-container: #7d2b22;
+}
+```
+
+- `--hero` and `--stat` are louder than M3's own containers, on purpose. Use each **at most once
   per screen**, and only on Today and Channel.
 - Every text and background pair above is at least 4.5:1. Check any new pair.
 - Hover adds 8% of the text color over the background, focus and press 10%, drag 16%.
@@ -175,7 +207,7 @@ He reads it from where he records, without glasses, so it breaks the type table 
 Keep every shortcut the app has: `Ctrl+K`, `/`, `?`, `G` then a letter, and each screen's own keys
 (player, Shorts, Ideas, Videos). They win over the defaults in `m3-desktop`. Show them in tooltips and
 the palette. Focus ring: 2px `--on-surface`, 2px away from the control. Inside the hero it is `--on-hero`,
-because a light ring can't be seen there.
+because the usual ring can't be seen there.
 
 ## Trying it
 

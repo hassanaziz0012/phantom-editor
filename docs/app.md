@@ -43,6 +43,15 @@ settings and data.
 * Web links open in your browser.
 * No tray? Your panel needs to show StatusNotifier (AppIndicator) icons. GNOME needs an extension for that.
 
+## Light and dark
+
+The app looks the way the computer is set, light or dark, and changes with it while it's open. To pick one yourself, use
+**Settings → Appearance**, or `Ctrl K` and type "theme". The pick counts for that computer only.
+
+It asks the desktop through `xdg-desktop-portal`, which GNOME and KDE bring along. Without it the app can't know: it's light on GNOME and dark elsewhere until you pick.
+
+![Today in the light theme](app-light.png)
+
 ## Zoom and full screen
 
 | | Touch | Mouse | Keys |

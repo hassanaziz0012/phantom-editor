@@ -1,11 +1,11 @@
-// Autopilot, notifications, machines.
-import { C, Win, T, Body, Para, Strong, Medium, Title, Label, Work, Page } from "theme.slint";
-import { Ic, Layer, Press, Btn, Do, Switch, Time, Field, Drop, Opt, MenuBox, MenuRow, Problem, Scroll, LinkText } from "pieces.slint";
+// Light or dark, autopilot, notifications, machines.
+import { C, Look, Win, T, Body, Para, Strong, Medium, Title, Label, Work, Page } from "theme.slint";
+import { Ic, Layer, Press, Btn, Do, Switch, Time, Field, Drop, Opt, MenuBox, MenuRow, Problem, Scroll, LinkText, Tabs } from "pieces.slint";
 import { AboutSlint } from "std-widgets.slint";
 
 export struct Toggle { key: string, label: string, note: string, on: bool }
 export global Settings {
-    in property <string> trouble; callback retry; in property <bool> ready; in property <[Toggle]> auto; in property <[Toggle]> tell; callback flip(string, string, bool); in property <string> daily-at; in property <bool> daily; callback set-daily(string); in property <int> goal; callback set-goal(int);
+    callback set-theme(string); in property <string> trouble; callback retry; in property <bool> ready; in property <[Toggle]> auto; in property <[Toggle]> tell; callback flip(string, string, bool); in property <string> daily-at; in property <bool> daily; callback set-daily(string); in property <int> goal; callback set-goal(int);
     in property <string> model; callback set-model(string); in property <[Opt]> modes; in property <string> mode; in property <string> mode-name; callback set-mode(string);
     in property <string> me; in property <string> me-note; in property <bool> has-peer; in property <string> peer; in property <string> peer-note; in property <bool> peer-on; in property <bool> can-sync; callback sync; in property <string> peer-problem; in property <string> conflicts; in property <string> conflict-files; in property <string> deleted; in property <string> deleted-files; in property <string> version;
 }
@@ -18,6 +18,8 @@ export component SettingsPage inherits Rectangle {
     if Settings.trouble != "": Problem { x: 28px; y: 28px; width: root.width - 52px; height: self.preferred-height; text: Settings.trouble; button: "Try again"; clicked => { Settings.retry(); } }
     if Settings.ready: Scroll { width: root.width; keys: true; content: l.preferred-height; l := VerticalLayout { x: 28px; y: 0px; width: root.w; height: self.preferred-height; padding-top: 28px; padding-bottom: 28px; spacing: 12px; alignment: start;
         Page { height: 60px; vertical-alignment: TextVerticalAlignment.top; text: "Settings"; }
+        Part { title: "Appearance"; text: "Only for the app on this computer."; Tabs { back: C.high; items: [{ key: "system", text: "Same as this computer" }, { key: "light", text: "Light" }, { key: "dark", text: "Dark" }]; value: Look.want; picked(k) => { Settings.set-theme(k); } }
+            if Look.want == "system": Label { height: 28px; vertical-alignment: TextVerticalAlignment.bottom; text: Look.desktop == ColorScheme.unknown && !Look.silent-is-light ? "This computer doesn't say light or dark, so it's dark." : "This computer is set to " + (Look.desktop-light ? "light." : "dark."); } }
         Part { title: "Autopilot"; text: "What may start without a click. Nothing is ever published on its own."; for t[i] in Settings.auto: Switch { padding-top: i == 0 ? 0px : 8px; label: t.label; note: t.note; on: t.on; flip(v) => { Settings.flip("autopilot", t.key, v); } } }
         Part { title: "Notifications"; text: "Everything else just shows up in the app."; for t[i] in Settings.tell: Switch { padding-top: i == 0 ? 0px : 8px; label: t.label; note: t.note; on: t.on; flip(v) => { Settings.flip("notify", t.key, v); } }
             HorizontalLayout { padding-top: 4px; padding-left: 68px; spacing: 12px; alignment: start; Body { text: "Daily summary at"; color: C.dim; } Time { name: "Daily summary at"; value: Settings.daily-at; enabled: Settings.daily; changed-to(t) => { Settings.set-daily(t); } } } }

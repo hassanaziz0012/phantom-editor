@@ -1,4 +1,4 @@
-//! Autopilot, notifications, machines.
+//! Light or dark, autopilot, notifications, machines.
 use super::*;
 use crate::json::or;
 
@@ -25,6 +25,6 @@ fn save(group: &str, key: &str, x: Value) {
     api("PATCH", PATH, Some(part), |r| if let Err(e) = r { shell::oops(&e); store::load(PATH) })
 }
 pub fn hook(a: &App) {
-    let v = a.global::<Settings>(); v.on_retry(|| store::load(PATH)); v.on_flip(|g, k, on| save(&g, &k, on.into())); v.on_set_daily(|t| save("notify", "daily_at", t.as_str().into())); v.on_set_goal(|n| save("", "schedule_goal_per_week", n.into())); v.on_set_model(|m| save("claude", "model", m.trim().into())); v.on_set_mode(|m| save("claude", "permission_mode", m.as_str().into()));
+    let v = a.global::<Settings>(); v.on_set_theme(|t| look::set(&t)); v.on_retry(|| store::load(PATH)); v.on_flip(|g, k, on| save(&g, &k, on.into())); v.on_set_daily(|t| save("notify", "daily_at", t.as_str().into())); v.on_set_goal(|n| save("", "schedule_goal_per_week", n.into())); v.on_set_model(|m| save("claude", "model", m.trim().into())); v.on_set_mode(|m| save("claude", "permission_mode", m.as_str().into()));
     v.on_sync(|| tell("POST", "/api/refresh", json!({ "what": "sync" }), |_| shell::note("Syncing now", "")));
 }

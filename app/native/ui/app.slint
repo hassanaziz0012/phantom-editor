@@ -1,4 +1,4 @@
-import { C, Win, View } from "theme.slint";
+import { C, Look, Win, View } from "theme.slint";
 import { Do, Draw, Pics, Thumb, Opt, Step, TabItem, Act, Pic } from "pieces.slint";
 import { Shell, Rail, Strips, Toasts, Tip, ZoomChip, ToastChip, Confirm, NewVideo, Palette, KeySheet } from "shell.slint";
 import { Problem } from "pieces.slint";
@@ -13,7 +13,7 @@ import { Jobs, Commands, JobsPage, CommandsPage } from "jobs.slint";
 import { Settings, SettingsPage } from "settings.slint";
 import { Play, FullPlayer } from "player.slint";
 import { Read, Reading } from "read.slint";
-export { C, Win, View, Read, Do, Draw, Pics, Shell, Today, Videos, Video, Upload, Shorts, Ideas, Channel, Jobs, Commands, Settings, Play, Opt, Step, TabItem, Act, Pic }
+export { C, Look, Win, View, Read, Do, Draw, Pics, Shell, Today, Videos, Video, Upload, Shorts, Ideas, Channel, Jobs, Commands, Settings, Play, Opt, Step, TabItem, Act, Pic }
 
 export component App inherits Window {
     in property <string> heading: "Phantom"; title: heading; preferred-width: 1280px; preferred-height: 820px; min-width: 640px / View.z; min-height: 480px / View.z; background: C.surface; icon: @image-url("phantom.svg");
@@ -21,7 +21,9 @@ export component App inherits Window {
     // The page's own size. Zoomed, the window shows a part of it: see zoom.rs
     property <length> ww: View.z == 1 ? self.width : round(self.width * View.z / 0.02px) * 0.02px; property <length> hh: View.z == 1 ? self.height : round(self.height * View.z / 0.02px) * 0.02px; property <length> sw: self.width; property <length> sh: self.height;
     changed ww => { Win.w = root.ww; } changed hh => { Win.h = root.hh; } changed sw => { Win.seen-w = root.sw; } changed sh => { Win.seen-h = root.sh; }
-    init => { Std.color-scheme = ColorScheme.dark; Win.w = root.ww; Win.h = root.hh; Win.seen-w = root.sw; Win.seen-h = root.sh; keys.focus(); }
+    function turn() { Std.color-scheme = Look.light ? ColorScheme.light : ColorScheme.dark; Look.turned(); }   // the toolkit's own menus, and the window's frame
+    property <bool> light: Look.light; changed light => { root.turn(); } property <ColorScheme> desktop: Look.desktop; changed desktop => { root.turn(); }
+    init => { root.turn(); Win.w = root.ww; Win.h = root.hh; Win.seen-w = root.sw; Win.seen-h = root.sh; keys.focus(); }
     public function refocus() { keys.focus(); }
     public function fit(w: length, h: length) { root.width = w; root.height = h; }
     out property <length> read-now-high: read.now-high; out property <length> read-now-gap: read.now-gap; out property <length> read-last-high: read.last-high; out property <length> read-last-gap: read.last-gap; out property <length> read-line: read.line; out property <length> read-room: read.room; out property <length> read-tall: read.height;
@@ -62,6 +64,9 @@ export component App inherits Window {
         Tip { }
     }
 }
+
+// What the desktop is set to, followed while the app runs. Never shown: the toolkit keeps its answer per component, and the App above writes over its own.
+export component Desktop inherits Window { out property <ColorScheme> says: Std.color-scheme; callback said; changed says => { root.said(); } }
 
 export component Tray inherits SystemTrayIcon {
     icon: @image-url("phantom.svg"); title: "Phantom"; tooltip: "Phantom"; in property <string> waiting: "Today"; callback open(string); callback leave;

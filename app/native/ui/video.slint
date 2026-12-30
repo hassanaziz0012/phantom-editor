@@ -155,8 +155,8 @@ component Details inherits HorizontalLayout {
         Hd { text: "Links you promised"; note: Video.links-saved; } Rectangle { height: 2px; }
         if Video.links.length == 0: Say { text: "None found in this video."; }
         VerticalLayout { spacing: 12px; for l[i] in Video.links: Rectangle { background: C.high; border-radius: 16px; border-width: l.url == "" ? 2px : 0px; border-color: C.primary; VerticalLayout { padding: 12px; spacing: 6px;
-            HorizontalLayout { spacing: 8px; Field { back: C.highest; horizontal-stretch: 1; name: "Link name"; hint: "Name"; value: l.name; edited(t) => { Video.link-edit(i, true, t); } left => { Video.left("resources"); } } Btn { width: 40px; kind: "plain"; icon: "x"; tip: "Remove this link"; clicked => { Video.link-drop(i); } } }
-            Field { back: C.highest; name: "Link address"; hint: "https://"; value: l.url; edited(t) => { Video.link-edit(i, false, t); } left => { Video.left("resources"); } }
+            HorizontalLayout { spacing: 8px; Field { back: C.field-up; horizontal-stretch: 1; name: "Link name"; hint: "Name"; value: l.name; edited(t) => { Video.link-edit(i, true, t); } left => { Video.left("resources"); } } Btn { width: 40px; kind: "plain"; icon: "x"; tip: "Remove this link"; clicked => { Video.link-drop(i); } } }
+            Field { back: C.field-up; name: "Link address"; hint: "https://"; value: l.url; edited(t) => { Video.link-edit(i, false, t); } left => { Video.left("resources"); } }
             if l.hint != "": Say { text: l.hint; } } } }
         Rectangle { height: 16px; } HorizontalLayout { alignment: start; Btn { kind: "plain"; icon: "plus"; label: "Add a link"; clicked => { Video.link-add(); } } } } }
 }

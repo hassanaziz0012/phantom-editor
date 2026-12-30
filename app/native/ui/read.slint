@@ -54,7 +54,7 @@ export component Reading inherits Rectangle {
         now := Row { x: root.left; width: root.wide; y: root.line + Read.shift - self.gap; visible: !Read.none; l: Read.now; em: root.em; lit: max(root.calm, 1 - root.come); on: root.on; clicked => { Read.step(1); } }
         VerticalLayout { x: root.left; width: root.wide; height: self.preferred-height; y: now.y + now.height; for l[i] in Read.after: Row { l: l; em: root.em; lit: root.calm; on: root.on; clicked => { Read.pick(i + 1); } } }
         if !Read.none && Read.focus: Rectangle { x: max(8px, root.left - max(20px, root.em * 0.5)); y: now.y + now.gap; width: max(5px, min(12px, root.em * 0.12)); height: now.words; border-radius: self.width / 2; background: C.hero; opacity: 1 - root.come; }
-        // The words come out of the dark at the top and go into it at the bottom
+        // The words come out of nothing at the top and go into it at the bottom
         Rectangle { y: 0px; height: min(root.line * 0.6, 160px); background: @linear-gradient(180deg, C.surface 0%, C.surface 20%, C.surface.transparentize(1) 100%); }
         Rectangle { y: parent.height - self.height; height: 140px; background: @linear-gradient(0deg, C.surface 0%, C.surface.transparentize(1) 100%); }
         Rectangle { y: 0px; height: 6px; background: C.container; Rectangle { x: 0px; width: parent.width * Read.done; background: C.primary; border-top-right-radius: 3px; border-bottom-right-radius: 3px; animate width { duration: 350ms; easing: cubic-bezier(0.27, 1.06, 0.18, 1); } } }
