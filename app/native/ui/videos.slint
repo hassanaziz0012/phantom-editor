@@ -2,6 +2,7 @@
 import { C, Win, T, Body, Para, Strong, Medium, Title, Label, Page } from "theme.slint";
 import { Ic, Layer, Ring, Press, Btn, Do, Thumb, KindTile, Bar, Track, Step, Tabs, TabItem, Field, Drop, Opt, Empty, Problem, Scroll, LinkText } from "pieces.slint";
 import { Shell } from "shell.slint";
+import { Read } from "read.slint";
 
 export struct VideoLine { kind: int, y: length, h: length, first: bool, last: bool, id: string, title: string, note: string, count: string, thumb: string, dur: string, when: string, steps: [Step], act: string, working: bool, progress: float } // kind: 0 heading, 1 video, 2 show more
 export struct Recording { file: string, when: string, note: string, writing: bool, pick: string }
@@ -43,9 +44,10 @@ component RecordingsPart inherits VerticalLayout {
 component Top inherits HorizontalLayout {
     height: 72px; padding-bottom: 20px; spacing: 12px;
     Page { text: "Videos"; }
-    VerticalLayout { alignment: center; f := Field { width: 260px; search: true; hint: "Filter"; name: "Filter videos"; text <=> Videos.query; edited(t) => { Videos.searched(t); } key(e) => { if (e.text == Key.Escape) { self.text = ""; Videos.searched(""); Shell.closed(); return accept; } return reject; } property <int> now: Do.find-tick; changed now => { self.grab(); } } }
+    VerticalLayout { alignment: center; f := Field { width: Win.narrow ? 180px : 260px; search: true; hint: "Filter"; name: "Filter videos"; text <=> Videos.query; edited(t) => { Videos.searched(t); } key(e) => { if (e.text == Key.Escape) { self.text = ""; Videos.searched(""); Shell.closed(); return accept; } return reject; } property <int> now: Do.find-tick; changed now => { self.grab(); } } }
     VerticalLayout { alignment: center; Tabs { items: [{ key: "list", text: "List" }, { key: "board", text: "Board" }]; value: Videos.view; picked(k) => { Videos.set-view(k); } } }
     VerticalLayout { alignment: center; Btn { icon: "plus"; label: "New video"; clicked => { Shell.new-video(); } } }
+    VerticalLayout { alignment: center; Btn { icon: "folder"; label: "Custom outline"; tip: "Read any Markdown file full screen"; clicked => { Read.choose(); } } }
     Rectangle { }
 }
 export component VideosPage inherits Rectangle {

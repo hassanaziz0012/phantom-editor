@@ -105,7 +105,7 @@ fn search(a: &App) {
     let sh = a.global::<Shell>(); let q = sh.get_query().to_lowercase(); let words: Vec<&str> = q.split_whitespace().collect(); let data = store::data("/api/projects");
     let hit = |text: &str, kind: &str, icon: &str| Hit { text: text.into(), kind: kind.into(), icon: icon.into(), ..Default::default() }; let mut all: Vec<(Hit, String, Goes)> = vec![];
     for (k, label, key) in NAV { let mut h = hit(label, "Screen", k); h.key1 = "G".into(); h.key2 = key.to_uppercase().into(); all.push((h, String::new(), Goes::Route(format!("/{k}")))) }
-    for (text, icon, to) in [("New video", "plus", Goes::Over("new")), ("Approve rendered Shorts", "shorts", Goes::Route("/shorts/approve".into())), ("Refresh channel numbers", "refresh", Goes::Refresh("channel", "Refreshing channel numbers")), ("Refresh ideas and Shorts", "refresh", Goes::Refresh("sheets", "Refreshing ideas and Shorts")), ("Keyboard shortcuts", "keys", Goes::Over("keys"))] {
+    for (text, icon, to) in [("New video", "plus", Goes::Over("new")), ("Custom outline", "folder", Goes::Over("outline")), ("Approve rendered Shorts", "shorts", Goes::Route("/shorts/approve".into())), ("Refresh channel numbers", "refresh", Goes::Refresh("channel", "Refreshing channel numbers")), ("Refresh ideas and Shorts", "refresh", Goes::Refresh("sheets", "Refreshing ideas and Shorts")), ("Keyboard shortcuts", "keys", Goes::Over("keys"))] {
         let mut h = hit(text, "Action", icon); if icon == "keys" { h.key1 = "?".into() } all.push((h, String::new(), to)) }
     if let Some(d) = &data { for p in d.a("projects") { let mut h = hit(or(p.s("title"), p.s("name")), p.s("stage_name"), "image"); h.video = true; h.thumb = p.s("thumb").into(); all.push((h, p.s("name").into(), Goes::Route(video_route(p.s("id"), "")))) } }
     let mut hits: Vec<(u8, (Hit, String, Goes))> = all.into_iter().filter_map(|x| { let t = format!("{} {}", x.0.text, x.1).to_lowercase(); words.iter().all(|w| t.contains(w)).then(|| (if words.first().is_some_and(|w| t.starts_with(w)) { 0 } else if words.first().is_some_and(|w| t.contains(&format!(" {w}"))) { 1 } else { 2 }, x)) }).collect();
@@ -114,7 +114,7 @@ fn search(a: &App) {
 }
 fn pick(i: i32) {
     let to = S.with_borrow(|s| s.hits.get(i.max(0) as usize).cloned()); over("");
-    match to { Some(Goes::Route(r)) => go(&r), Some(Goes::Over("new")) => new_video(None), Some(Goes::Over(o)) => over(o), Some(Goes::Refresh(w, say)) => tell("POST", "/api/refresh", json!({ "what": w }), move |_| note(say, "")), None => {} }
+    match to { Some(Goes::Route(r)) => go(&r), Some(Goes::Over("new")) => new_video(None), Some(Goes::Over("outline")) => read::choose(), Some(Goes::Over(o)) => over(o), Some(Goes::Refresh(w, say)) => tell("POST", "/api/refresh", json!({ "what": w }), move |_| note(say, "")), None => {} }
 }
 
 // ── Full screen ────────────────────────────────────────────────────────────

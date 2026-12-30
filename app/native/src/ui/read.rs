@@ -116,19 +116,41 @@ fn keep() { let turn = next_id(); S.with_borrow_mut(|s| s.turn = turn); later(60
 thread_local! { static STIRRED: Cell<u64> = const { Cell::new(0) }; }
 /// The buttons show while something moves, then leave the words alone.
 pub fn stir() { let Some(a) = app() else { return }; let t = next_id(); STIRRED.set(t); a.global::<Read>().set_bare(false); later(3000, move || if STIRRED.get() == t && let Some(a) = app() && on(&a) { a.global::<Read>().set_bare(true); a.global::<Do>().set_tip_on(false) }) }
-/// Read this video's outline. It opens where he left it as long as the window was open.
-pub fn open(id: &str) {
-    let Some(a) = app() else { return }; if on(&a) { return } let text = a.global::<Video>().get_outline().to_string(); let r = a.global::<Read>();
+/// Read this video's outline.
+pub fn open(id: &str) { if let Some(a) = app() { show_text(&a, id, a.global::<Video>().get_outline().into()) } }
+/// Read a Markdown file from anywhere on the computer, for the videos that never become a project here.
+pub fn choose() {
+    if CHOSE.replace(Some(Instant::now())).is_some_and(|t| t.elapsed() < Duration::from_secs(2)) { return } let folder = settings("read_folder");
+    aside(move || { let Some(file) = super::portal::script(&folder) else { return Err("The file chooser didn't open".to_string()) }; if file.as_os_str().is_empty() { return Ok(None) } outside(&file).map(|t| Some((file, t))) }, |r| {
+        let Some(a) = app() else { return };
+        match r { Ok(None) => {} Err(e) => shell::bad(&e), Ok(Some((file, text))) => { if let Some(f) = file.parent() { set_setting("read_folder", &f.to_string_lossy()) } show_text(&a, &file.to_string_lossy(), text) } }
+    })
+}
+thread_local! { static CHOSE: Cell<Option<Instant>> = const { Cell::new(None) }; }   // a double click opens one chooser, and one that never answers doesn't stop the next
+/// The words of such a file, without what other programs keep in it: properties at the top, comments, marks around quotes and code.
+fn outside(file: &std::path::Path) -> Result<String, String> {
+    let name = file.file_name().unwrap_or_default().to_string_lossy(); let no = |why: &str| format!("Can't read {name}: {why}");
+    let size = std::fs::metadata(file).map_err(|e| no(&e.to_string()))?.len(); if size > 1 << 20 { return Err(no("it's too big for a script")) }
+    let bytes = std::fs::read(file).map_err(|e| no(&e.to_string()))?; if bytes.contains(&0) { return Err(no("it isn't text")) } Ok(bare(&String::from_utf8_lossy(&bytes)))
+}
+fn bare(text: &str) -> String {
+    let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n"); let top = regex_lite::Regex::new(r"^---[ \t]*\n(?:[^\n]*\n)*?(?:---|\.\.\.)[ \t]*(?:\n|$)").unwrap(); let comment = regex_lite::Regex::new(r"(?s)<!--.*?-->").unwrap(); let quote = regex_lite::Regex::new(r"(?m)^[ \t]*(?:>[ \t]?)+").unwrap(); let fence = regex_lite::Regex::new(r"(?m)^[ \t]*(?:```|~~~).*$").unwrap();
+    let text = if text.lines().nth(1).is_some_and(|l| l.split_once(':').is_some_and(|(k, _)| !k.is_empty() && !k.contains(' '))) { top.replace(&text, "") } else { text.as_str().into() };
+    fence.replace_all(&quote.replace_all(&comment.replace_all(&text, ""), ""), "").into()
+}
+/// It opens where he left it as long as the window was open. `id` is a video's, or the path of a file from outside.
+fn show_text(a: &App, id: &str, text: String) {
+    if on(a) { return } let r = a.global::<Read>();
     r.set_size(settings("read_size").parse::<f32>().unwrap_or(1.5).clamp(SIZE.0, SIZE.1)); r.set_focus(settings("read_focus") != "off");
     let new = S.with_borrow_mut(|s| { let new = s.id != id; s.id = id.into(); s.lines = lines(&text); s.text = text; s.shift = 0.; s.go = Move::Still; new }); let (f, e) = (first(), end()); S.with_borrow_mut(|s| s.at = if new { f } else { s.at.clamp(f, e.max(f)) });
-    shell::fill_screen(&a, true); shell::over("script"); show(&a); a.invoke_read_keys(); stir()
+    shell::fill_screen(a, true); shell::over("script"); show(a); a.invoke_read_keys(); stir()
 }
 /// Called by shell::over, whatever closes it.
 pub fn closed_now(a: &App) { shell::fill_screen(a, false); S.with_borrow_mut(|s| { s.lines.clear(); s.text.clear(); s.go = Move::Still; s.beat = None }); let r = a.global::<Read>(); r.set_now(Line::default()); r.set_last(Line::default()); r.set_before(Default::default()); r.set_after(Default::default()); drop_rows("read/"); later(900, shell::give_back) }
 /// The outline changed on the other computer while he reads: the words change, his place stays.
-pub fn changed(a: &App, text: &str) { if !on(a) || S.with_borrow(|s| s.text == text) { return } S.with_borrow_mut(|s| { s.lines = lines(text); s.text = text.into(); s.at = s.at.min(s.lines.len().saturating_sub(1)) }); show(a) }
+pub fn changed(a: &App, text: &str) { if !on(a) || S.with_borrow(|s| s.id.starts_with('/') || s.text == text) { return } S.with_borrow_mut(|s| { s.lines = lines(text); s.text = text.into(); s.at = s.at.min(s.lines.len().saturating_sub(1)) }); show(a) }
 pub fn hook(a: &App) {
-    let r = a.global::<Read>(); r.on_open(|| open(&shell::part(1))); r.on_step(|d| { if d.abs() > 1 { go(if d > 0 { end() } else { 0 }) } else { step(d) } }); r.on_pick(|d| { let at = S.with_borrow(|s| s.at as i64); go((at + d as i64).max(0) as usize) }); r.on_bigger(size);
+    let r = a.global::<Read>(); r.on_open(|| open(&shell::part(1))); r.on_choose(choose); r.on_step(|d| { if d.abs() > 1 { go(if d > 0 { end() } else { 0 }) } else { step(d) } }); r.on_pick(|d| { let at = S.with_borrow(|s| s.at as i64); go((at + d as i64).max(0) as usize) }); r.on_bigger(size);
     r.on_flip(|| if let Some(a) = app() { let r = a.global::<Read>(); r.set_focus(!r.get_focus()); keep(); stir() }); r.on_stir(stir);
 }
 
@@ -139,6 +161,10 @@ pub fn hook(a: &App) {
         let t: Vec<(i32, &str, i32, bool, &str)> = l.iter().map(|l| (l.kind, l.lead.as_str(), l.deep, l.near, l.text.as_str())).collect();
         assert_eq!(t, [(0, "", 0, false, "Notes: ask Umair"), (1, "", 0, false, "Hook"), (0, "", 0, false, "Most agents are idle. Here is how I keep mine busy, all day long."), (0, "", 0, true, "It works."), (1, "", 0, false, "Outline"), (2, "1", 0, false, "Start with one job"),
             (0, "•", 1, true, "Use cron, e.g. every hour."), (0, "", 1, true, "Then read this twice."), (0, "•", 1, true, "Slow is fine"), (3, "", 0, false, "LIKE / SUBSCRIBE"), (0, "", 0, false, "If this saved you time, hit like."), (2, "2", 0, false, "Next")]);
+    }
+    #[test] fn reads_a_file_from_outside() {
+        assert_eq!(bare("\u{feff}---\r\ntitle: Loom for Acme\r\ntags: [a]\r\n---\r\n# Hook\r\n<!-- smile\nmore -->\n> Quoted\n> > twice\n```bash\nls\n```\n"), "# Hook\n\nQuoted\ntwice\n\nls\n\n");
+        for same in ["---\n\nHi there.\n\n---\n\nBye.\n", "# One\n\nWords: more\n", "5 > 3 is true", ""] { assert_eq!(bare(same), same) }
     }
     #[test] fn sentences_end_where_they_end() { assert_eq!(sentences("I asked Dr. Khan about version 2.0 of it. \"Really?\" was all I got. No."), ["I asked Dr. Khan about version 2.0 of it.", "\"Really?\" was all I got.", "No."]); assert_eq!(plain("snake_case_name and 2 * 3 * 4"), "snake_case_name and 2 * 3 * 4") }
 }
