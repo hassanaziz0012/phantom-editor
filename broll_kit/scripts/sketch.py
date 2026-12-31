@@ -610,6 +610,11 @@ class Sk:
         """The last n added parts stay put on screen while the camera moves (a mini-map, a running title)."""
         self.over |= set(range(len(self.parts) - n, len(self.parts)))
 
+    def crop_ok(self, *sids):
+        """These may be cut by the frame edge while the camera is zoomed in (layout.py's zoom_cut stops the render otherwise)."""
+        for sid in sids:
+            self.jsl.append("document.getElementById('@@-%s').dataset.crop='1';" % sid)
+
     def pull(self, t, d=0.9, ease='power2.inOut', snd=True):
         """Camera back to the whole board."""
         self._cam_to((1.0, 0.0, 0.0), t, d, ease, snd)

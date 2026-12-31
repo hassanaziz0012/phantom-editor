@@ -54,6 +54,8 @@ to this video. The reference build is in `reference/`.
   phrase. Never dump all the words.
 - Write `scenes.py` in 2-3 big `Write` calls (Read the template once first). Apply fix rounds as one
   Python string-replace script, not many small `Edit`s.
+- A third-party clip that plays with its own sound (a quote from another video) goes in before setup.sh:
+  `phantom edit insert-clip <project> <clip> --at <time|"phrase">`. Keep the board a face segment while it plays.
 - Subagents do the bulky work: `broll-assets` fetches and checks assets, `broll-reviewer` looks at contact
   sheets. Don't redo their image reads.
 - No test render for a normal video. Render once, then one Read of `research/final-sheet.jpg`.

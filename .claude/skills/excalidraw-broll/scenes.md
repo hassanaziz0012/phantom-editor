@@ -106,7 +106,9 @@ cast.load(k, b, [('b0', 'security', t1, RED, RED_BG), ('b1', 'EVERYTHING', t2, O
 
 - Moods: calm happy smug sneaky shock panic sleep sad strain. List the ones you use in `moods=`.
 - Characters span cy-220*s to cy+40*s. Stand them on a drawn ground line at cy + 38*s, at s 1.3-1.6 so faces read.
-- Pushed text may be cut by the frame edge; the phrase being quoted may not, nor sit under the face square.
+- While a push holds, no drawn text, label, logo or character may be cut by the frame edge or sit under the face square
+  (`zoom_cut`, `zoom_under_face`: they stop the render). Zoom less, shift the view with `at=(x, y)`, or pan far enough that it leaves
+  completely. Text inside a screenshot may be cut, except the phrase being quoted. `k.crop_ok('sid')` allows a cut you mean.
 
 ## Custom JS / HTML (k.js, k.raw): the render rules you must keep
 

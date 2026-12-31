@@ -60,6 +60,10 @@ is unclear, read only its docstring: `sed -n 1,30p scripts/plumbing/<tool>.py`.
   Example: the Rambler status page was a `frontend/` folder plus a 10-line `wails/runtime.js` stub returning
   `{status: {state: "idle", label: "Ready", ...}}`. A frontend that needs a build step (React/Vite) is built
   with its own `npm run build` only if `node_modules` exists; otherwise report it as failed.
+- **A desktop app that can't be rendered that way** (a real click, menu or typing in a native app): `phantom edit drive-desktop`
+  (`--help` has the steps file). It takes over the user's mouse and keyboard, so use it only when the request says the user
+  agreed for this run; else report it as needing their OK. Record small areas, cover private spots with `cover` bars and delete shots
+  that show anything private.
 - **GitHub**: find the repo with `gh repo list` / `gh release list` and shoot the public repo or release
   page with shoot.py. A private repo's page needs Claude in Chrome; report it as needing the user's OK
   unless the request says they gave it.

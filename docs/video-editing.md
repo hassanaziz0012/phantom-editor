@@ -15,6 +15,19 @@ Mixes a background music (BGM) track into a video's audio track. Loops the music
   - `--volume <percentage>`: Set the BGM volume (1-100). Default is `10`%.
   - `-R`, `--recursive`: Recursively process videos if the input path is a folder. If not specified, folder mode only processes top-level videos.
 
+### [insert_clip.py](../video_editing/insert_clip.py)
+Puts a third-party clip into a project's `final.mp4`, in the pause closest to a time or right after a spoken phrase, at the film's loudness.
+
+* **CLI Command**: `phantom edit insert-clip <project> <clip> --at <time|"phrase"> [--style framed|full] [--theme dark|light] [--from <time>] [--to <time>] [--dry-run]`
+* Only the frames between the cut and its neighbouring keyframes are re-encoded. `trimmed.srt`, `trimmed-1word.srt`, the chapters in `metadata.json` and `processed-audio.wav` move with it. The film without the clip is kept as `final-before-clip.mp4`; `clips.json` lists the inserts. Run it once per clip.
+* Do it before the B-roll: it refuses when a B-roll cut exists (`final-face.mp4`).
+
+### [drive_desktop.py](../video_editing/drive_desktop.py)
+Screenshots and recordings of any desktop app (GNOME on Wayland), from a JSON steps file with mouse and keyboard steps.
+
+* **CLI Command**: `phantom edit drive-desktop <steps.json> --out <folder> --user-ok`, or `--info` to check the machine. `--help` has the steps.
+* It takes over the real mouse and keyboard, so ask the user before every run. Input only goes to the window named in the file.
+
 ### [auto_caption.py](../video_editing/auto_caption.py)
 Transcribes audio from a video with Groq Cloud's Whisper API (via `transcribe_cloud.py`), generates a subtitles `.srt` file, and burns the captions directly into the video using `ffmpeg` with custom styling or presets (e.g. for shorts and longs).
 

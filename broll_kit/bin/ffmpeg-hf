@@ -2,9 +2,14 @@
 # ffmpeg as HyperFrames sees it (lib.sh hf_render sets HYPERFRAMES_FFMPEG_PATH to this file).
 # HyperFrames' --gpu VAAPI encoder hardcodes /dev/dri/renderD128, which on some boots is the GTX 660
 # on nouveau (it can't encode). Point it at the Intel iGPU lib.sh found; everything else passes through.
-args=()
+# HF_KEYFRAMES (render.sh, comma list of seconds): the encode gets a keyframe there, so the render can be split.
+args=(); enc=
 for a in "$@"; do
   [ "$a" = /dev/dri/renderD128 ] && a="${PHANTOM_VAAPI_DEVICE:-$a}"
+  case "$a" in h264_vaapi|libx264) enc=1 ;; esac
   args+=("$a")
 done
+if [ -n "${HF_KEYFRAMES:-}" ] && [ -n "$enc" ]; then   # an output option: it goes right before the output file
+  n=$((${#args[@]} - 1)); args=("${args[@]:0:n}" -force_key_frames "$HF_KEYFRAMES" "${args[n]}")
+fi
 exec ffmpeg "${args[@]}"

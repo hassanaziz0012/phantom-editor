@@ -44,8 +44,8 @@ scaled to about 0.43, whatever the beat's layout. The storyboard says which beat
 
 ## What to look for
 
-Geometry (overflow, overlaps, text off canvas, things under the face square) is already checked by a
-script. Skip it unless it is glaring. Look for what a script can't judge:
+Geometry (overflow, overlaps, text off canvas, things under the face square, texts cut by a camera zoom) is already
+checked by a script. Skip it unless it is glaring. Look for what a script can't judge:
 
 - **Doodle overlaps**: a drawn shape (figure, icon, arrow, ring) running through text or another element.
   The script measures text boxes only, not drawn shapes, and nobody else looks at the sheets for this.
