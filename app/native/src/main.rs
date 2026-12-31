@@ -15,6 +15,6 @@ fn main() {
 fn status() -> i32 {
     let Ok(s) = net::ask("GET", "/api/state", None) else { println!("Engine: not running (systemctl --user status phantom-app.service)"); return 1 }; let m = &s["machine"];
     println!("Engine: running on {} ({}, {}), version {}", net::address(""), json::or(m.s("role"), "?"), json::or(m.s("name"), "?"), json::or(m["app"].s("version"), "?")); let p = &m["peer"];
-    if p.is_object() { println!("{}: {}, last sync {}, {} conflict(s)", p.s("name"), if p.b("online") { "online" } else { "offline" }, json::or(p.s("last_sync"), "never"), p.i("conflicts")); for (label, key) in [("Problem", "problem"), ("Conflict", "conflict_files"), ("Deleted", "deleted")] { for v in p[key].as_array().cloned().unwrap_or_else(|| vec![p[key].clone()]) { if !v.text().is_empty() { println!("  {label}: {}", v.text()) } } } }
+    if p.is_object() { println!("{}: {}", p.s("name"), if p.b("online") { "online" } else { "offline" }) }
     println!("Today: {}", s["counts"].i("today")); 0
 }

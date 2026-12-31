@@ -32,7 +32,7 @@ settings and data.
 |---|---|
 | `phantom app` | Open the window (starts the engine if needed) |
 | `phantom app open videos` | Open it on a page |
-| `phantom app status` | Engine, other computer, last sync, conflicts |
+| `phantom app status` | Engine, other computer |
 | `phantom app serve --demo --port 8799` | Try it with fake data |
 
 ## Updates
@@ -164,36 +164,29 @@ lighter copy, and a video being edited takes what the editing itself needs.
 
 ## Two computers
 
+The videos live on the PC's disk. No files are copied between the computers. The laptop reaches
+them over the network: the PC's disk is mounted at `~/PC/PC-HDD`, and the laptop's projects folder
+is a link into it:
+
+```bash
+ln -s ~/"PC/PC-HDD/YT Projects" ~/"Videos/YT Projects"    # on the laptop
+```
+
 While the PC is on, the laptop shows the PC's state and your clicks run there. While it is off:
 
 * You see the last known state.
-* Edits are made on the laptop and copied over later.
+* Ideas and Shorts picks still save, and are sent when the PC is back.
+* Video files can't be opened or changed (outlines, titles, new videos).
 * Jobs wait and are sent once when the PC is back. Uploads and posts are not queued: press the
   button again when the PC is on.
 * Finished videos and Shorts play as small previews, if the PC made them while it was on.
 
+A recording made on the laptop and filed into a video is moved to the PC in the background. A
+message says when it has arrived. If it fails, it stays on the laptop.
+
 **Popups.** The PC decides what is worth one and the laptop shows the same popup, once. If the
 PC's desktop reports that you are using it, the laptop stays quiet. Some desktops don't report
 this, and then both computers show it.
-
-## Sync rules
-
-The laptop copies the small files of each video both ways: every minute, shortly after an edit,
-and when something changes on the PC. Videos, audio, hidden files, `node_modules`, `broll/`
-folders and files over 20 MB are not copied.
-
-* **Changed on one side:** copied to the other.
-* **Changed on both:** the newer one wins. The other is kept next to it as
-  `<name>.conflict-<computer>-<time>`. Delete it when you no longer need it.
-* **Deleted on one side:** it is not deleted on the other, and never comes back on the side where
-  you deleted it. This includes whole videos removed by `phantom projects cleanup`.
-* **A file written in the last 10 seconds** waits for the next round.
-* **Replaced files** are kept for 30 days in `~/.local/share/phantom-app/sync-backups/`.
-* A `raw.mp4` that is only on the laptop is sent to the PC once it has stopped changing (and after
-  its `mistakes.txt`). An interrupted transfer carries on where it stopped. The laptop keeps its copy.
-
-**Before the first sync**, delete old project folders on the laptop that you don't want on the PC:
-the first round merges both folders.
 
 ## Troubleshooting
 
@@ -208,9 +201,7 @@ systemctl --user restart phantom-app     # running jobs keep going
 |---|---|
 | "Phantom is not running" | Restart the service and read the log above |
 | Laptop says the PC is off, but it is on | Run `ssh -o BatchMode=yes arch true`; if it asks or fails, fix ssh first. Then press refresh |
-| "The projects folder ... is not the one synced before" | Mount the disk. If you really moved or replaced the folder, delete `~/.local/share/phantom-app/sync-state.json` on the laptop. Differing files then become conflict copies |
 | "Update failed" | Press it: Settings says why. The app you had keeps working |
-| Deleted videos came back | The sync record was removed or the folder was new. Delete them again on both computers |
 | Nothing opens from the app (folder, browser) | The service has no desktop session: run `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP`, then restart it |
 | "The app isn't built on this computer yet" | `phantom app install` |
 | No sound in the player | It goes through PulseAudio or PipeWire's `pipewire-pulse`: check that one runs |

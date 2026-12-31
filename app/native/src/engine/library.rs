@@ -123,12 +123,16 @@ fn looks(dir: &Path) -> std::io::Result<Looks> {
     let mut out = vec![]; for x in fs::read_dir(dir)? { let x = x?; let n = x.file_name(); if n.as_encoded_bytes().starts_with(b".") { continue } let p = x.path(); let m = fs::metadata(&p)?; out.push((p.clone(), stamp(&m), m.len())); if n == "shorts" && m.is_dir() { out.extend(looks(&p)?) } } out.sort(); Ok(out)
 }
 
+/// Read one video's folder, if it changed. True: it did.
+fn read(s: &mut State, dir: &Path, n: &str) -> bool { let Ok(l) = looks(dir) else { return false }; if s.looks.get(n) == Some(&l) { return false } let p = project::analyze(dir); let Ok(d) = describe(s, &p) else { return false }; s.entries.insert(n.into(), (p, d)); s.looks.insert(n.into(), l); true }
+
 impl Library {
     /// Read the folders that changed.
     pub fn scan(&self) {
+        if e().role_laptop() { return } // the folder is the PC's, over the network: the PC reads it all and tells
         let mut changed = vec![]; let root = &e().projects;
         { let mut s = lock(&self.s); let names: BTreeSet<String> = fs::read_dir(root).into_iter().flatten().flatten().filter(|x| x.path().is_dir()).filter_map(|x| x.file_name().into_string().ok()).filter(|n| !n.starts_with('.')).collect();
-          for n in &names { let dir = root.join(n); let Ok(l) = looks(&dir) else { continue }; if s.looks.get(n) == Some(&l) { continue } let p = project::analyze(&dir); let Ok(d) = describe(&mut s, &p) else { continue }; s.entries.insert(n.clone(), (p, d)); s.looks.insert(n.clone(), l); changed.push(n.clone()) }
+          for n in &names { if read(&mut s, &root.join(n), n) { changed.push(n.clone()) } }
           let gone: Vec<String> = s.entries.keys().filter(|k| !names.contains(*k)).cloned().collect(); for n in gone { s.entries.remove(&n); s.looks.remove(&n); changed.push(n) }
           s.long.retain(|p, _| p.exists()) }
         if !changed.is_empty() { let mut d = json!({"what": ["projects", "today", "shorts"]}); if changed.len() == 1 { d["id"] = changed.remove(0).into() } e().publish("change", d) }
@@ -140,7 +144,7 @@ impl Library {
     fn entry(&self, id: &str) -> Option<Value> { let (p, mut d) = lock(&self.s).entries.get(id)?.clone(); d["job"] = e().running_job(id).into(); d["render"] = renders::of(&p); Some(d) }
     /// Every video with the B-roll render it has going, if any.
     pub fn renders(&self) -> Vec<(String, Value)> { let all: Vec<Project> = lock(&self.s).entries.values().map(|x| x.0.clone()).collect(); all.into_iter().map(|p| { let r = renders::of(&p); (p.name, r) }).collect() }
-    pub fn project(&self, id: &str) -> Res<Project> { folder(id)?; self.scan(); lock(&self.s).entries.get(id).map(|x| x.0.clone()).ok_or(Fail::Gone) }
+    pub fn project(&self, id: &str) -> Res<Project> { let dir = folder(id)?; if e().role_laptop() { read(&mut lock(&self.s), &dir, id); } else { self.scan() } lock(&self.s).entries.get(id).map(|x| x.0.clone()).ok_or(Fail::Gone) }
     pub fn seconds(&self, p: Option<&PathBuf>) -> Option<f64> { long(&mut lock(&self.s), p) }
 
     pub fn detail(&self, id: &str) -> Res<Value> {
@@ -156,7 +160,7 @@ impl Library {
     }
 
     // ── Editing ───────────────────────────────────────────────────────────
-    fn written(&self, id: &str) { self.invalidate(Some(id)); e().local_changed() }
+    fn written(&self, id: &str) { self.invalidate(Some(id)) }
     pub fn create(&self, wanted: &str, notes: &str) -> Res<String> {
         let n = wanted.trim(); if n.is_empty() { return no("Project name cannot be empty.") } if n.contains(['/', '\\']) || n.contains("..") { return no("Project name cannot contain '/', '\\' or '..'.") } if n.starts_with('.') || n.len() > 200 || n.contains(|c: char| c < ' ') { return no("That name can't be used for a folder.") }
         let root = &e().projects; if fs::read_dir(root).into_iter().flatten().flatten().any(|x| x.file_name().to_string_lossy().to_lowercase() == n.to_lowercase()) { return clash("There is already a video with that name.") }
@@ -264,11 +268,29 @@ pub fn recordings() -> Vec<Value> {
 pub fn assign(file: &Value, dir: &Path) -> Res<()> {
     let videos = &e().videos; let Some(f) = file.as_str().filter(|f| recorded(f).is_some() && videos.join(f).is_file()) else { return Err(Fail::Say(404, "That recording isn't there any more.".into())) }; if recordings().iter().any(|r| r["file"] == *f && r.b("writing")) { return clash("That recording is still being written.") }
     let (from, notes, into) = (videos.join(f), videos.join(f).with_extension("txt"), dir.join("mistakes.txt")); if listed(dir).iter().any(|x| name(x).starts_with("raw.")) { return clash("This video already has a recording.") } if notes.is_file() && into.exists() { return clash("This video already has a list of mistakes.") }
-    if notes.is_file() { rename(&notes, &into)? } // first: with raw.mp4 alone, the edit could start without the cuts
-    rename(&from, &dir.join("raw.mp4")).map_err(|x| { if !notes.exists() && into.exists() { let _ = rename(&into, &notes); } if let Fail::Broke(t) = x { Fail::Say(500, format!("The recording could not be moved: {t}.")) } else { x } })
+    if notes.is_file() && !rename(&notes, &into)? { copy_over(&notes, &into).map_err(failed)? } // first: with raw.mp4 alone, the edit could start without the cuts
+    let (raw, title) = (dir.join("raw.mp4"), name(dir)); let undo = move |notes: &Path, into: &Path| { if !notes.exists() && into.exists() && matches!(rename(into, notes), Ok(false)) { let _ = copy_over(into, notes); } };
+    match rename(&from, &raw) {
+        Ok(true) => Ok(()),
+        // Another disk (the laptop, filing into the PC's folder): copied in the background, it can take minutes
+        Ok(false) => { if !lock(&MOVING).insert(from.clone()) { return clash("That recording is already being moved.") }
+            go("move recording", move || { let done = copy_over(&from, &raw); lock(&MOVING).remove(&from);
+                let (t, text, kind) = match done { Ok(()) => ("The recording is on the PC", title, "success"), Err(x) => { undo(&notes, &into); ("The recording was not moved", format!("{title}: {x}. It's still on this computer."), "error") } };
+                e().notify.toast(t, &text, None, kind); e().notify.send(&format!("move:{}", name(&from)), t, &text, None, kind); e().publish("change", json!({"what": ["today", "projects"]})) }); Ok(()) }
+        Err(x) => { undo(&notes, &into); Err(if let Fail::Broke(t) = x { failed(t) } else { x }) }
+    }
 }
-/// A rename that fails instead of overwriting: a hard link refuses an existing name.
-fn rename(from: &Path, to: &Path) -> Res<()> { match fs::hard_link(from, to) { Err(x) if x.kind() == std::io::ErrorKind::AlreadyExists => return clash(format!("{} is already there.", name(to))), r => r? } fs::remove_file(from)?; Ok(()) }
+fn failed(x: impl std::fmt::Display) -> Fail { Fail::Say(500, format!("The recording could not be moved: {x}.")) }
+/// Recordings being copied to another disk right now.
+static MOVING: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+/// Copy `from` to `to` on another disk, then remove it. `to` only appears once it is whole, and nothing is overwritten.
+fn copy_over(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind}; let part = to.with_file_name(format!(".{}.part", name(to))); let same = |n: u64| Ok::<bool, Error>(fs::metadata(from)?.len() == n);
+    let done = (|| { let n = fs::copy(from, &part)?; fs::File::open(&part)?.sync_all()?; if !same(n)? || fs::metadata(&part)?.len() != n { return Err(Error::other("the copy is not complete")) } if to.exists() { return Err(Error::new(ErrorKind::AlreadyExists, format!("{} is already there", name(to)))) } fs::rename(&part, to)?; fs::remove_file(from) })();
+    if done.is_err() { let _ = fs::remove_file(&part); } done
+}
+/// A rename that fails instead of overwriting: a hard link refuses an existing name. False: `to` is on another disk.
+fn rename(from: &Path, to: &Path) -> Res<bool> { match fs::hard_link(from, to) { Err(x) if x.kind() == std::io::ErrorKind::AlreadyExists => return clash(format!("{} is already there.", name(to))), Err(x) if x.kind() == std::io::ErrorKind::CrossesDevices => return Ok(false), r => r? } fs::remove_file(from)?; Ok(true) }
 
 #[cfg(test)] mod tests {
     use super::*;

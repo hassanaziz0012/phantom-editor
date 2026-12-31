@@ -52,13 +52,13 @@ pub fn fill(a: &App) {
     sh.set_running(rows("running", jobs.iter().filter(|j| j.s("status") == "running").take(2).map(|j| RunningJob { id: j.s("id").into(), title: j.s("title").into(), progress: j.f("progress").unwrap_or(-1.) as f32 }).collect()));
     let (m, peer) = (&st["machine"], &st["machine"]["peer"]); let away = m.s("role") == "laptop" && peer.is_object() && !peer.b("online");
     sh.set_has_machine(m.is_object()); sh.set_away(away); sh.set_peer_off(away); sh.set_peer_name(peer.s("name").into());
-    let (name, note) = if m.b("demo") { ("Demo data".into(), "nothing here is real".into()) } else { (m.s("name").to_string(), if peer.is_object() { if peer.b("syncing") { "syncing".into() } else { format!("{} {}", peer.s("name"), if peer.b("online") { "connected" } else { "offline" }) } } else if m.s("role") == "pc" { "this PC".into() } else { "this laptop".to_string() }) };
+    let (name, note) = if m.b("demo") { ("Demo data".into(), "nothing here is real".into()) } else { (m.s("name").to_string(), if peer.is_object() { format!("{} {}", peer.s("name"), if peer.b("online") { "connected" } else { "offline" }) } else if m.s("role") == "pc" { "this PC".into() } else { "this laptop".to_string() }) };
     sh.set_machine(name.into()); sh.set_machine_note(note.into());
     let u = &m["app"]["next"]; let v = u.s("version"); sh.set_update(v.into()); sh.set_update_state(u.s("state").into());
     sh.set_update_tip(match u.s("state") { "failed" => format!("Version {v} wasn't installed. See why"), "running" => format!("Installing version {v}"), "waiting" => format!("Version {v} is installed when the running work is done"), _ => format!("Install version {v}. The app closes for a moment and comes back") }.into());
     if m.is_object() { setup::updated(m["app"].s("version")) }
     let waits = jobs.iter().filter(|j| j.s("status") == "waiting_pc").count();
-    if away { sh.set_peer_note(format!("Last seen {}. Outlines, titles, ideas and Shorts picks still save here. Processing and rendering wait for it{}.", format::ago(peer.s("last_seen")), if waits > 0 { format!(" ({waits} waiting)") } else { String::new() }).into()) }
+    if away { sh.set_peer_note(format!("Last seen {}. Ideas and Shorts picks still save here. Processing and rendering wait for it{}. Videos can't be changed until it's back.", format::ago(peer.s("last_seen")), if waits > 0 { format!(" ({waits} waiting)") } else { String::new() }).into()) }
     let title = match page { "video" | "upload" => r.get(1).cloned().unwrap_or_default(), p => NAV.iter().find(|n| n.0 == p).map_or("Phantom", |n| n.1).to_string() };
     a.set_heading(if page == "today" && count("today") > 0 { format!("{title} ({})", count("today")) } else { title }.into());
     sh.set_lost(!S.with_borrow(|s| s.link));
@@ -177,7 +177,7 @@ pub fn hook(a: &App) {
     let s = a.global::<Shell>(); s.set_keys(sheet()); s.on_nav(|k| go(&format!("/{k}"))); s.on_new_video(|| new_video(None)); s.on_find(|| over("palette")); s.on_closed(|| over("")); s.on_create(create); s.on_pick(pick); s.on_retry(|| store::load("/api/state"));
     let w = a.as_weak(); s.on_searched(move |_| if let Some(a) = w.upgrade() { search(&a) });
     s.on_update_now(|| match store::peek("/api/state").map_or(String::new(), |s| s["machine"]["app"]["next"].s("state").into()).as_str() { "ready" => setup::update(), _ => go("/settings") });
-    s.on_look_for_peer(|| { let n = store::peek("/api/state").map_or(String::new(), |s| s["machine"]["peer"].s("name").into()); tell("POST", "/api/refresh", json!({ "what": "sync" }), move |_| note(&format!("Looking for {n}"), "")) });
+    s.on_look_for_peer(|| { let n = store::peek("/api/state").map_or(String::new(), |s| s["machine"]["peer"].s("name").into()); tell("POST", "/api/refresh", json!({ "what": "peer" }), move |_| note(&format!("Looking for {n}"), "")) });
     s.on_answer(|y| { let f = S.with_borrow_mut(|s| s.answer.take()); over(""); if let Some(f) = f { f(y) } });
     s.on_toast_undo(|id| if let Some(f) = take(id).and_then(|t| t.undo) { f() }); s.on_toast_open(|id| if let Some(t) = take(id) { go(&t.route) }); s.on_toast_close(|id| { take(id); });
 }

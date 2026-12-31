@@ -1,6 +1,6 @@
 //! The engine: one light process that holds everything together and answers the window, the phantom commands and the other
 //! computer. Work that needs Google, YouTube or a browser runs as a separate process, so its memory is given back.
-pub mod util; pub mod project; pub mod library; pub mod claude; pub mod jobs; pub mod sheets; pub mod channel; pub mod notify; pub mod autopilot; pub mod attention; pub mod api; pub mod server; pub mod previews; pub mod sync; pub mod peer; pub mod renders; pub mod update;
+pub mod util; pub mod project; pub mod library; pub mod claude; pub mod jobs; pub mod sheets; pub mod channel; pub mod notify; pub mod autopilot; pub mod attention; pub mod api; pub mod server; pub mod previews; pub mod peer; pub mod renders; pub mod update;
 use crate::{json::J, re};
 use serde_json::{Value, json};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}, sync::{Mutex, OnceLock, atomic::{AtomicU16, Ordering::Relaxed}, mpsc}};
@@ -64,25 +64,26 @@ impl Engine {
     pub fn publish(&self, event: &str, data: Value) { self.hub.publish(event, &data) }
     pub fn role_laptop(&self) -> bool { self.config.get("peer")["role"] == "laptop" }
     pub fn machine(&self) -> &str { if self.demo.is_some() { "arch" } else { host() } }
-    pub fn peer_status(&self) -> Value { if self.demo.is_some() { json!({"name": "laptop", "online": true, "last_seen": now(), "last_sync": project::minute((chrono::Local::now() - chrono::TimeDelta::minutes(4)).fixed_offset()), "syncing": false, "conflicts": 0}) } else { self.peer.get().map_or(Value::Null, peer::Peer::status) } }
+    pub fn peer_status(&self) -> Value { if self.demo.is_some() { json!({"name": "laptop", "online": true, "last_seen": now()}) } else { self.peer.get().map_or(Value::Null, peer::Peer::status) } }
+    pub fn machine_state(&self) -> Value { json!({"role": self.config.get("peer")["role"], "name": self.machine(), "demo": self.demo.is_some(), "peer": self.peer_status(), "app": self.updates.status()}) }
     pub fn state(&self) -> Value {
         let today = attention::build(); let jobs = self.jobs.list(); let clips = self.sheets.clips(); let n = |i: usize| Value::from(i);
-        json!({"machine": {"role": self.config.get("peer")["role"], "name": self.machine(), "demo": self.demo.is_some(), "peer": self.peer_status(), "app": self.updates.status()},
+        json!({"machine": self.machine_state(),
             "today": today, "jobs": jobs, "counts": {"today": today.len(), "videos": n(self.library.projects().iter().filter(|p| p.stage != 9).count()), "shorts": n(clips.iter().filter(|c| attention::undecided(c) || c["status"] == "Rendered").count()), "ideas": n(self.sheets.idea_list().iter().filter(|i| i.s("decision").is_empty()).count()),
                 "jobs": n(jobs.iter().filter(|j| jobs::is_active(j) || j["status"] == "needs_answer").count())}, "channel": self.channel.brief(), "settings": self.config.settings()})
     }
     pub fn running_job(&self, project: &str) -> Option<String> { self.jobs.active_for(project).iter().filter(|j| !j.b("_hidden")).min_by_key(|j| j["status"] != "running").map(|j| j.s("id").into()) }
-    pub fn local_changed(&self) { if let Some(p) = self.peer.get() { p.local_changed() } }
 
     // ── Doing things ──────────────────────────────────────────────────────
     /// Queue the job a POST /api/jobs body describes. `internal`: the app's own upload and posts.
     pub fn submit(&'static self, spec: &Value, how: How) -> Res<Value> {
-        let project = match &spec["project"] { v if !full(v) => None, Value::String(p) => { library::folder(p)?; Some(p.as_str()) } _ => return no("The video must be a name.") }; let here = match spec.get("where") { None => false, Some(w) if w == "pc" => false, Some(w) if w == "local" => true, _ => return no("A job runs on the PC or here.") };
+        let away = self.role_laptop() && !self.projects.is_dir(); // the folder is on the PC, which checks the name when it gets the job
+        let project = match &spec["project"] { v if !full(v) => None, Value::String(p) => { if !away { library::folder(p)?; } Some(p.as_str()) } _ => return no("The video must be a name.") }; let here = match spec.get("where") { None => false, Some(w) if w == "pc" => false, Some(w) if w == "local" => true, _ => return no("A job runs on the PC or here.") };
         let wanted = spec["title"].as_str().filter(|t| !t.is_empty());
         let (kind, title, lane, command, needs_pc) = if spec["type"] == "claude" { let t = api::check_claude(spec)?; ("claude", wanted.unwrap_or(t.title).to_string(), "claude", format!("claude: {}", t.key), true) }
         else if spec["type"] == "command" {
             let c = api::check_command(&spec["argv"], how.internal)?; let (usual, line) = api::describe_command(&c, &spec["argv"]); if c.lane == "publish" && self.role_laptop() && !here { return no("The PC is offline. Publish when it's back.") }
-            if (c.group.as_str(), c.name.as_str()) == ("projects", "process") && let Some(p) = project { self.check_can_process(p)?; self.library.approve_cuts(p)?; self.autopilot.tried(p) } ("command", wanted.map_or(usual, Into::into), c.lane, line, c.needs_pc())
+            if (c.group.as_str(), c.name.as_str()) == ("projects", "process") && let Some(p) = project { self.check_can_process(p)?; if !away { self.library.approve_cuts(p)? } self.autopilot.tried(p) } ("command", wanted.map_or(usual, Into::into), c.lane, line, c.needs_pc())
         } else { return no("A job is a command or a task for Claude.") };
         Ok(self.jobs.submit(jobs::Submit { kind, title: cut(&title, 200), project: project.map(Into::into), lane: lane.into(), command, spec: spec.clone(), meta: how.meta, id: how.id, hidden: how.hidden, quiet: how.quiet, needs_pc: needs_pc && !here }))
     }
@@ -114,8 +115,8 @@ impl Engine {
         self.publisher.job_ended(j, &output); if project.is_empty() { self.library.scan() } else { self.library.invalidate(Some(project)) }
         if status == "done" && (matches!(j["_spec"].a("argv").first().map(J::text), Some("shorts" | "ideas")) || matches!(j["_spec"].s("task"), "shorts_plan" | "shorts_broll")) { e().sheets.refresh() } self.notify.job_ended(j)
     }
-    pub fn assign_recording(&self, file: &Value, project: &str) -> Res<()> { library::assign(file, &library::folder(project)?)?; self.library.invalidate(Some(project)); self.local_changed(); Ok(()) }
-    pub fn refresh(&'static self, what: &Value) -> Res<()> { match what.as_str() { Some("sheets") => self.sheets.refresh(), Some("channel") => self.channel.refresh(), Some("status") if self.role_laptop() => return clash("The PC does this check. It's offline right now."), Some("status") => self.autopilot.run_status(), Some("sync") => self.local_changed(), _ => return no("Refresh sheets, channel, status or sync.") } Ok(()) }
+    pub fn assign_recording(&self, file: &Value, project: &str) -> Res<()> { library::assign(file, &library::folder(project)?)?; self.library.invalidate(Some(project)); Ok(()) }
+    pub fn refresh(&'static self, what: &Value) -> Res<()> { match what.as_str() { Some("sheets") => self.sheets.refresh(), Some("channel") => self.channel.refresh(), Some("status") if self.role_laptop() => return clash("The PC does this check. It's offline right now."), Some("status") => self.autopilot.run_status(), Some("peer") => if let Some(p) = self.peer.get() { p.refresh() }, _ => return no("Refresh sheets, channel, status or peer.") } Ok(()) }
 
     // ── The outside, or its stand-ins in demo mode (app/demo.py) ───────────
     fn demo_env(root: &Path) -> HashMap<String, String> { [("PATH", std::env::var("PATH").unwrap_or_default()), ("PYTHONUNBUFFERED", "1".into()), ("HOME", root.to_string_lossy().into()), ("LANG", "C.UTF-8".into())].into_iter().map(|(k, v)| (k.into(), v)).collect() }
