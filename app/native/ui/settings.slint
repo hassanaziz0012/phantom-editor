@@ -1,17 +1,20 @@
 // Light or dark, autopilot, notifications, machines.
 import { C, Look, Win, T, Body, Para, Strong, Medium, Title, Label, Work, Page } from "theme.slint";
 import { Ic, Layer, Press, Btn, Do, Switch, Time, Field, Drop, Opt, MenuBox, MenuRow, Problem, Scroll, LinkText, Tabs } from "pieces.slint";
-import { AboutSlint } from "std-widgets.slint";
 
 export struct Toggle { key: string, label: string, note: string, on: bool }
+// A line of a change log. kind: 0 words, 1 a heading, 2 a point
+export struct News { kind: int, deep: int, text: string }
 export global Settings {
     callback set-theme(string); in property <string> trouble; callback retry; in property <bool> ready; in property <[Toggle]> auto; in property <[Toggle]> tell; callback flip(string, string, bool); in property <string> daily-at; in property <bool> daily; callback set-daily(string); in property <int> goal; callback set-goal(int);
     in property <string> model; callback set-model(string); in property <[Opt]> modes; in property <string> mode; in property <string> mode-name; callback set-mode(string);
     in property <string> me; in property <string> me-note; in property <bool> has-peer; in property <string> peer; in property <string> peer-note; in property <bool> peer-on; callback check-peer; in property <string> version;
-    in property <string> next; in property <string> next-state; in property <string> next-text; in property <string> next-notes; in property <string> notes; in property <string> checked; in property <bool> checking; callback update; callback check; callback stop-waiting;
+    in property <string> next; in property <string> next-state; in property <string> next-text; in property <[News]> next-news; in property <[News]> news; in property <string> news-of; in property <string> news-missing; in property <string> checked; in property <bool> checking; callback update; callback check; callback stop-waiting;
 }
 component Part inherits Rectangle { in property <string> title; in property <string> text; background: C.container; border-radius: 28px; vertical-stretch: 0;
     HorizontalLayout { padding: 24px; spacing: Win.narrow ? 24px : 32px; VerticalLayout { width: Win.narrow ? 190px : 220px; alignment: start; spacing: 4px; Title { text: root.title; } Para { text: root.text; color: C.dim; } } VerticalLayout { horizontal-stretch: 1; alignment: start; @children } } }
+component ChangeLog inherits VerticalLayout { in property <[News]> lines; spacing: 6px;
+    for l in root.lines: HorizontalLayout { padding-left: l.deep * 16px; spacing: 10px; if l.kind == 2: Para { text: "•"; color: C.dim; } if l.kind == 1: Strong { text: l.text; wrap: word-wrap; min-width: 0px; horizontal-stretch: 1; } if l.kind != 1: Para { text: l.text; horizontal-stretch: 1; } } }
 component Machine inherits HorizontalLayout { in property <string> name; in property <string> note; in property <bool> on; spacing: 12px;
     VerticalLayout { padding-top: 6px; alignment: start; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: root.on ? C.tertiary : transparent; border-width: root.on ? 0px : 2px; border-color: C.outline; } } VerticalLayout { horizontal-stretch: 1; alignment: start; Strong { text: root.name; } Label { text: root.note; wrap: word-wrap; min-width: 0px; } } @children }
 export component SettingsPage inherits Rectangle {
@@ -21,7 +24,7 @@ export component SettingsPage inherits Rectangle {
         Page { height: 60px; vertical-alignment: TextVerticalAlignment.top; text: "Settings"; }
         if Settings.next != "": Part { title: "Update"; text: "Version " + Settings.next + " is out."; VerticalLayout { spacing: 16px;
             if Settings.next-state == "failed": Problem { icon: ""; strong: "It wasn't installed."; text: Settings.next-text; }
-            if Settings.next-notes != "": Para { text: Settings.next-notes; }
+            if Settings.next-news.length > 0: ChangeLog { lines: Settings.next-news; }
             if Settings.next-state == "running" || Settings.next-state == "waiting": Body { text: Settings.next-text; color: C.dim; }
             HorizontalLayout { alignment: start; spacing: 8px;
                 if Settings.next-state == "ready" || Settings.next-state == "failed": Btn { kind: "go"; label: Settings.next-state == "failed" ? "Try again" : "Update to " + Settings.next; clicked => { Settings.update(); } }
@@ -39,7 +42,6 @@ export component SettingsPage inherits Rectangle {
         Part { title: "Machines"; text: "The videos are on the PC."; VerticalLayout { spacing: 16px; if Settings.me != "": Machine { name: Settings.me; note: Settings.me-note; on: true; }
             if Settings.has-peer: Machine { name: Settings.peer; note: Settings.peer-note; on: Settings.peer-on; VerticalLayout { alignment: center; Btn { label: "Check now"; clicked => { Settings.check-peer(); } } } } if !Settings.has-peer: Body { text: "No second machine is set up."; color: C.dim; } } }
         Part { title: "About Phantom"; text: Settings.version; VerticalLayout { spacing: 16px;
-            if Settings.notes != "": VerticalLayout { spacing: 4px; Strong { text: "New in this version"; color: C.dim; } Para { text: Settings.notes; } }
             HorizontalLayout { alignment: start; spacing: 12px; Btn { label: "Check for updates"; enabled: !Settings.checking && Settings.next-state != "running"; clicked => { Settings.check(); } } VerticalLayout { alignment: center; Label { text: Settings.checked; } } }
-            HorizontalLayout { alignment: start; AboutSlint { width: 200px; } } } } } }
+            if Settings.news-of != "": VerticalLayout { spacing: 8px; Strong { text: "New in version " + Settings.news-of; } if Settings.news.length > 0: ChangeLog { lines: Settings.news; } if Settings.news-missing != "": Para { text: Settings.news-missing; color: C.dim; } } } } } }
 }

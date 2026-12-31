@@ -178,6 +178,8 @@ Keep the existing reduced-motion rule.
   to one line at the top then, so they don't cover the window.
 - **Adding an idea** (Ideas): a quiet button with a plus, left of the source list. The dialog is 560 wide: the idea at 16 on 102 high, notes on 62, then a text
   button at the left and at most two at the right, the usual one in `--primary`. What he typed survives closing it. Over 400 letters an idea shows at 22 on the card.
+- **Change log** (Settings, for the new version and for the one he has): points in `--on-surface` with a `--on-surface-variant` bullet, 6 apart, wrapped lines
+  under the words and not under the bullet. No badges or logos of what the app is made with.
 - **Empty states:** one icon tile, one sentence, one button.
 
 ## Screens

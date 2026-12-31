@@ -38,7 +38,8 @@ settings and data.
 ## Updates
 
 Once a day the app looks for a new release on GitHub. When there is one, a green **Update** button with its version shows at the left of the window.
-One click installs it: the app closes for a moment and comes back as the new version. What's new is in **Settings**, where you can also check right away.
+One click installs it: the app closes for a moment and comes back as the new version. What's new is in **Settings**, where you can also check right away. After it,
+**Settings → About Phantom** keeps the change log of the version you have, from its release on GitHub. It's loaded once and stays, also offline.
 
 * If a job or a B-roll render is running, the update waits until it's done.
 * The code in the repo goes to the same version (`git merge --ff-only` on `master`), because the `phantom` commands belong to it. Your own changes are

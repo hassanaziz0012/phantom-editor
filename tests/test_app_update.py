@@ -368,3 +368,53 @@ def test_the_app_finds_a_release_and_installs_it_with_one_click(machine, hub):
     machine.start()
     assert machine.get("/api/update")["next"]["version"] == "99.0.0"
     wait(lambda: machine.get("/api/update")["next"]["version"] == "99.0.1", 30)
+
+
+@needs_engine
+def test_the_change_log_of_the_version_he_has(machine, hub):
+    """Whoever installed it and whatever the last look found: it comes from this version's own release, and stays."""
+    file = machine.home / "data/update.json"
+    look = lambda: machine.ask("POST", "/api/update", {"do": "check"})
+    news = lambda: machine.get("/api/update")["whats_new"]
+    mine = machine.get("/api/update")["version"].split("-")[0]
+    if mine == "0.0.0":
+        pytest.skip("built without the tags, so it doesn't know its version")
+
+    def own(**release):
+        (hub.hub / f"latest/v{mine}").mkdir(parents=True, exist_ok=True)
+        (hub.hub / f"latest/v{mine}/phantom-app.json").write_text(json.dumps({"version": mine, "published": "", **release}))
+
+    def restart(**known):
+        machine.stop()
+        file.write_text(json.dumps(known))
+        machine.start()
+
+    # Installed by hand a minute after it came out: the last daily look still knows the one before
+    now, before = time.time(), {"version": "0.0.1", "notes": "- Old", "published": ""}
+    own(notes="- Mine\n- And this")
+    restart(checked=now, tried=now, found=before)
+    wait(lambda: news() and news()["notes"], 30)
+    assert news() == {"version": mine, "notes": "- Mine\n- And this", "problem": None}
+    assert machine.get("/api/state")["machine"]["app"]["whats_new"] == news()
+    # A newer one is out: his own stays, next to what's new in that one
+    hub.publish("99.0.0", "a" * 40)
+    assert look()[1]["next"]["notes"] == "- Something new" and news()["notes"] == "- Mine\n- And this"
+    # Kept for good: it isn't asked for again
+    shutil.rmtree(hub.hub / "latest")
+    look()
+    kept = json.loads(file.read_text())
+    restart(**kept)
+    assert news()["notes"] == "- Mine\n- And this"
+    # Installed with the button: the change log it showed before is this version's now, at once
+    restart(checked=now, tried=now, found={"version": mine, "notes": "- Shown before the update", "published": ""})
+    assert news()["notes"] == "- Shown before the update"
+    # A release without one, then one that's there after all: Check for updates asks again
+    restart(checked=now, tried=now, found=before, own={"version": "0.0.1", "notes": "- Old"})
+    assert look()[0] == 200 and news() == {"version": mine, "notes": None, "problem": None}
+    own(notes="- Late")
+    assert look()[1]["whats_new"]["notes"] == "- Late"
+    # GitHub's answer makes no sense: it says so, and what he had isn't lost
+    restart(checked=now, tried=now, found=before)
+    own(version="rubbish")
+    look()
+    assert news()["notes"] is None and "described" in news()["problem"]

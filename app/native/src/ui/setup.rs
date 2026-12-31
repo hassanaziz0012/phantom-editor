@@ -7,6 +7,18 @@ const AUTO: [(&str, &str, &str); 4] = [("refresh", "Keep numbers fresh", "Checks
 const TELL: [(&str, &str, &str); 4] = [("jobs", "Jobs", "When something finishes, fails or has a question."), ("upload_window", "Time to upload", "When the last video has gone quiet."), ("underperforming", "Video underperforming", "When a new video gets fewer clicks than usual."), ("daily", "Waiting on you", "One summary a day, only if something waits.")];
 const MODES: [(&str, &str); 3] = [("auto", "Decide for itself, with safety checks"), ("acceptEdits", "Edit files, nothing riskier"), ("plan", "Only look and plan")];
 
+/// A change log from GitHub in lines. A line that isn't a point, a heading or empty goes on where the one before it stopped.
+fn news(t: &str) -> Vec<News> {
+    let mut out: Vec<News> = vec![]; let mut open = false;
+    for l in t.lines() {
+        let x = l.trim(); let deep = (l.len() - l.trim_start().len()).div_ceil(4).min(3) as i32; if x.is_empty() || x.chars().all(|c| matches!(c, '-' | '*' | '_' | '#' | '=')) { open = false; continue }
+        if let Some(p) = ["- ", "* ", "+ ", "• "].iter().find_map(|b| x.strip_prefix(b)) { out.push(News { kind: 2, deep, text: read::plain(p).into() }); open = true }
+        else if x.starts_with('#') { out.push(News { kind: 1, deep: 0, text: read::plain(x.trim_start_matches('#')).into() }); open = false }
+        else if let Some(b) = out.last_mut().filter(|_| open) { b.text = format!("{} {}", b.text, read::plain(x)).into() }
+        else { out.push(News { kind: 0, deep: 0, text: read::plain(x).into() }); open = true }
+    }
+    out
+}
 pub fn fill(a: &App, st: &Value) {
     let v = a.global::<Settings>(); let d = store::data(PATH); v.set_trouble(if d.is_none() { store::error(PATH).map_or(String::new(), |e| e.text) } else { String::new() }.into()); let Some(d) = d else { return v.set_ready(false) };
     let list = |g: &str, l: &[(&str, &str, &str)]| l.iter().map(|(k, t, n)| Toggle { key: (*k).into(), label: (*t).into(), note: (*n).into(), on: d[g].b(k) }).collect(); v.set_auto(rows("settings/auto", list("autopilot", &AUTO))); v.set_tell(rows("settings/tell", list("notify", &TELL)));
@@ -16,9 +28,9 @@ pub fn fill(a: &App, st: &Value) {
     v.set_has_peer(p.is_object()); v.set_peer(p.s("name").into()); v.set_peer_on(p.b("online")); 
     v.set_peer_note(if p.b("online") { "Connected.".into() } else { format!("Offline, last seen {}.", format::ago(p.s("last_seen"))).into() });
     let u = &m["app"]; let n = &u["next"]; let own = u.s("version"); let (base, extra) = own.split_once('-').unwrap_or((own, "")); // 1.2.3-4-gabc1234: built here from later code
-    v.set_version(format!("{}. The window is made with Slint.", match (base, extra) { ("0.0.0" | "", _) => "Built on this computer".into(), (b, "") => format!("Version {b}"), (b, _) => format!("Version {b} and later changes, built on this computer") }).into());
-    let list = |t: &str| t.lines().map(|l| l.strip_prefix("- ").or(l.strip_prefix("* ")).map_or(l.trim_start_matches('#').trim().to_string(), |x| format!("• {x}"))).collect::<Vec<_>>().join("\n");
-    v.set_next(n.s("version").into()); v.set_next_state(n.s("state").into()); v.set_next_text(n.s("text").into()); v.set_next_notes(list(n.s("notes")).into()); v.set_notes(list(u.s("whats_new")).into());
+    v.set_version(format!("{}.", match (base, extra) { ("0.0.0" | "", _) => "Built on this computer".into(), (b, "") => format!("Version {b}"), (b, _) => format!("Version {b} and later changes, built on this computer") }).into());
+    v.set_next(n.s("version").into()); v.set_next_state(n.s("state").into()); v.set_next_text(n.s("text").into()); v.set_next_news(rows("settings/next", news(n.s("notes"))));
+    let w = &u["whats_new"]; let own = news(w.s("notes")); v.set_news_missing(if w.is_null() || !own.is_empty() { "".into() } else if w.b("problem") { format!("The change log couldn't be loaded. {} The app tries again within the hour.", w.s("problem")) } else { "This version has no change log.".into() }.into()); v.set_news_of(w.s("version").into()); v.set_news(rows("settings/news", own));
     v.set_checked(if u.b("problem") { u.s("problem").to_string() } else if u.b("checked") { format!("{} Checked {}.", if n.is_null() { "You have the newest version." } else { "" }, format::ago(u.s("checked"))).trim().into() } else { "Not checked yet.".into() }.into()); v.set_ready(true)
 }
 /// One click: the engine starts app/shell/update-app.sh, or waits for the work that's running.
@@ -39,4 +51,14 @@ pub fn hook(a: &App) {
     v.on_update(update); v.on_stop_waiting(|| tell("POST", "/api/update", json!({ "do": "wait no more" }), |_| store::load("/api/state")));
     v.on_check(|| { if let Some(a) = app() { a.global::<Settings>().set_checking(true) } api("POST", "/api/update", Some(json!({ "do": "check" })), |r| { if let Some(a) = app() { a.global::<Settings>().set_checking(false) } if let Err(e) = r { shell::oops(&e) } store::load("/api/state") }) });
     v.on_check_peer(|| tell("POST", "/api/refresh", json!({ "what": "peer" }), |_| shell::note("Looking for it now", "")));
+}
+
+#[cfg(test)] mod tests {
+    use super::*;
+    #[test] fn a_change_log_in_lines() {
+        let l = |t: &str| news(t).into_iter().map(|n| (n.kind, n.deep, n.text.to_string())).collect::<Vec<_>>(); let is = |k: i32, d: i32, t: &str| (k, d, t.to_string());
+        assert_eq!(l("- One thing\n- **Another**, with `code`"), [is(2, 0, "One thing"), is(2, 0, "Another, with code")]);
+        assert_eq!(l("## New\r\n\r\nSome words\r\nthat go on\r\n\r\n* A point\r\n  that goes on\r\n  * below it\r\n---\r\nThe end"), [is(1, 0, "New"), is(0, 0, "Some words that go on"), is(2, 0, "A point that goes on"), is(2, 1, "below it"), is(0, 0, "The end")]);
+        assert!(l("").is_empty() && l(" \n\n").is_empty());
+    }
 }

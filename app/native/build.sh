@@ -51,9 +51,11 @@ if [ "$(cat "$HERE/winit/patched/.made-from" 2>/dev/null)" != "$made_from" ]; th
 fi
 
 # The version it says it is: a release gives it (app/shell/release-app.sh). Built here, it's the release its code comes after, so this only
-# changes, and the app is only built again, when app/native did.
+# changes, and the app is only built again, when app/native did. With the same app/native as the newest release here, it is that release.
 if [ -z "${PHANTOM_VERSION:-}" ]; then
     commit="$(git -C "$HERE" log -1 --format=%H -- . 2>/dev/null || true)"
+    tag="$(git -C "$HERE" describe --tags --match 'v[0-9]*' --abbrev=0 2>/dev/null || true)"
+    if [ -n "$tag" ] && git -C "$HERE" diff --quiet "$tag" HEAD -- . 2>/dev/null; then commit="$tag"; fi
     PHANTOM_VERSION="$(git -C "$HERE" describe --tags --match 'v[0-9]*' ${commit:+"$commit"} 2>/dev/null || echo "0.0.0${commit:+-${commit:0:7}}")"
 fi
 export PHANTOM_VERSION="${PHANTOM_VERSION#v}"

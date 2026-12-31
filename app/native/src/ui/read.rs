@@ -23,7 +23,7 @@ fn sentences(p: &str) -> Vec<String> {
     if !s.trim().is_empty() { out.push(s.trim().into()) } out
 }
 /// The words without the marks around them: **bold**, _slanted_, `code` and [a link](address).
-fn plain(t: &str) -> String {
+pub(super) fn plain(t: &str) -> String {
     let link = regex_lite::Regex::new(r"!?\[([^\]]*)\]\([^)]*\)").unwrap(); let slant = regex_lite::Regex::new(r"(^|[\s(\x22“])[*_]([^*_\s](?:[^*_]*[^*_\s])?)[*_]($|[\s).,!?:;\x22”])").unwrap(); let t = link.replace_all(t, "$1").replace("**", "").replace("__", "").replace('`', "");
     slant.replace_all(&t, "$1$2$3").trim().into()
 }
