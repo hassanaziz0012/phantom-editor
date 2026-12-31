@@ -138,6 +138,13 @@ def final_checks(project: Path, video: Path | None = None, full: bool = False, c
     if face.is_file() and face.resolve() != video.resolve():
         # final.mp4 is the B-roll film: it must run exactly as long as the face cut it was built on (C3).
         jobs.append(run(cache.run, "final.film_length", [video, face], lambda: _film_length(video, face)))
+    # The uncompressed audio final.mp4 was encoded from: the B-roll film's mix, or the voice of a face cut without music
+    # (with music there is no such file, and the check says so).
+    mix = project / "broll" / "renders" / "broll.mix.flac"
+    source = mix if face.is_file() else processed
+    if source.is_file():
+        jobs.append(run(cache.run, "final.encoded_sound", [video, source],
+                        lambda: C.encoded_sound("final.encoded_sound", video, source)))
     jobs.append(run(cache.run, "final.encode_stamp", [video],
                     lambda: C.encode_stamp("final.encode_stamp", video, _relight_requested(project))))
     out += _parallel(jobs)

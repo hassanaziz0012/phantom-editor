@@ -101,8 +101,14 @@ Found while verifying (not in the list below):
 - **Found** 2026-12-31: final.mp4 at +3 dBTP though its mix was limited to -1.5; a single 21 ms frame had blown up
 - **Cause**: TNS (on by default) in ffmpeg 9.1's native `aac` encoder. 6-8 damaged frames per 15-20 min mix, at 192k and
   384k alike. The limiter runs before the encoder, so it can't help.
+- **Since**: the ffmpeg 9.0.2 -> 9.1 upgrade (2026-11-21 on the PC). The same input gives the +3 dBTP pop on 9.1 and not on 9.0.2
+  (9.0.2 is coarser everywhere, but has no pops). Films rendered 2026-12-22/23 have 0-4 damaged frames in their first
+  5 minutes, none of them loud.
+- **Why it got through**: every check measured the voice before the B-roll mix, or the loudness of the whole file. Nothing
+  compared the encoded film with its own mix.
 - **Fix**: `-aac_tns 0` on every AAC encode: 0 damaged frames on the same two mixes.
-- **Check**: `test_every_aac_encode_turns_tns_off`; `final.true_peak` catches the loud ones.
+- **Check**: `final.encoded_sound` and the kit's `qc.py` compare every AAC frame with the uncompressed mix (so a future encoder
+  bug is caught too); `test_every_aac_encode_turns_tns_off`; `final.true_peak` catches the loud ones.
 
 ### A3. Corrupt final.mp4 from a local encode fallback
 - **Session** 5ad79657 · 2026-11-17

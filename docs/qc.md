@@ -22,7 +22,7 @@ so a re-run on unchanged files is instant.
 | `phantom publish yt` | final + audio of the file being uploaded | refuses to upload; `--skip-qc` overrides |
 | `phantom shorts status --approve` | each Short being approved | that Short isn't approved; `--skip-qc` overrides |
 | `phantom shorts post yt` (and `--dry-run`) | each queued Short | nothing is uploaded; `--skip-qc` overrides |
-| B-roll `render.sh` (stage `qc`) | the kit's own `qc.py`: black frames, frozen face, face a frame off at cuts | the film isn't delivered (`QC_FORCE=1`) |
+| B-roll `render.sh` (stage `qc`) | the kit's own `qc.py`: black frames, frozen face, face a frame off at cuts, sound damaged by the encoder | the film isn't delivered (`QC_FORCE=1`) |
 | `uv run pytest tests/` | the cut / encode / mix code paths on generated media | a code change broke one of the properties below |
 
 ## The checks
@@ -39,6 +39,7 @@ so a re-run on unchanged files is instant.
 | `keyframes` | largest gap between keyframes (packet flags, no decode) | > 1.05 s | A4 |
 | `fps` | frame rate | not 30; WARN when the recording was another rate | A11 |
 | `true_peak` | EBU R128 true peak | > -1.0 dBTP | A8 |
+| `encoded_sound` | every AAC frame against the uncompressed audio it was encoded from (`broll/renders/broll.mix.flac`, or processed-audio.wav for a face cut without music) | any damaged frame (a pop); SKIP when there is no matching source | A12 |
 | `voice` | the voice from processed-audio.wav inside each channel of final.mp4: median gain over 200 ms blocks of speech, and the cross-correlation lag, in 5 excerpts | gain off by > 0.3 dB, or shifted > 20 ms (WARN over 2 ms) | A6, A7, A9 |
 | `encode_stamp` | the `phantom-encode/relit=…/video=…/bgm=…` comment the encode writes | `--relight` was requested and the file isn't relit | E1, E2 |
 | `broll_qc` | the B-roll kit's `research/qc.txt` (incl. every HARD layout.py finding: rings cutting text, text on text...) | it failed; WARN when older than final.mp4 | C1, C2, C4, D1, D2 |

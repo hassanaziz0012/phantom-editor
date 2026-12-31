@@ -105,6 +105,8 @@ class RunSummary:
     inline_video_qc: bool = False
     # False when the verify step found final.mp4 truncated or stuck on one frame.
     encode_integrity_ok: bool = True
+    # The verify step's render QC failures and warnings ("FAIL check: detail"); None when it didn't run this time.
+    qc_problems: list[str] | None = None
     # Which encoder made final.mp4 on this run (empty when the encode step was skipped).
     encoder: str = ""
     output_files: list[str] = field(default_factory=list)
@@ -203,6 +205,11 @@ def write_summary(summary: RunSummary, review_step_index: int, repetition_step_i
         if summary.repetition_note:
             repetition_body = f"Note: {summary.repetition_note}\n{repetition_body}"
 
+    if summary.qc_problems is None:
+        qc_body = "not run this time (see `phantom qc check`)"
+    else:
+        qc_body = "\n".join(f"- {p}" for p in summary.qc_problems) or "none"
+
     cuts_line = ""
     if summary.cuts:
         cuts_line = f"Cuts (cuts.txt): {', '.join(format_cut(c) for c in summary.cuts)}\n"
@@ -213,6 +220,9 @@ def write_summary(summary: RunSummary, review_step_index: int, repetition_step_i
 BGM: {summary.bgm_track or "none"}
 Input: {summary.raw_input_filename} ({summary.resolution}, {fps_str}fps) -> final.mp4 ({format_timestamp(summary.final_duration)})
 {encoder_line}{cuts_line}{steps_line}
+
+## QC
+{qc_body}
 
 ## Review flags
 {review_body}
