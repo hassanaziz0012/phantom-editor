@@ -10,6 +10,8 @@ SKILL.md: one place per rule, no dates or stories.
    piece, cached by content in `renders/win/<sha1>.mp4`; all missing pieces are drawn in one Chrome run and split at their keyframes, so
    after a scene fix a re-run draws only the scenes that changed (`research/render-windows.log`; `WIN_CACHE=0` = no cache).
    `assemble.py` then rebuilds the film with ffmpeg (face gaps from face.mp4, face square from pip.mp4, voice + BGM + SFX).
+   After a fix it encodes only the seconds that changed and copies the rest from the last `renders/broll.mp4` (what each second was made of is in
+   `research/broll.mp4.recipe.json`; `ASSEMBLE_FULL=1` = whole film). Untagged clips (no color range / bt709) break the face square's pop-in.
    It waits for the face encode, delivers the result as `<project>/final.mp4` (the face-only original
    becomes `final-face.mp4`), prints duration and loudness, writes `research/final-sheet.jpg` (24 frames)
    and prints a timing table per stage (wait-face, build, chrome, assemble, verify, qc, sheet, deliver), also
