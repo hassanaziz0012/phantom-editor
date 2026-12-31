@@ -126,6 +126,25 @@ def test_old_noise_reduction_would_fail(tmp_path, speech_excerpt):
     assert r.status == FAIL, r.detail
 
 
+def test_quiet_recording_is_not_gated(tmp_path, speech_excerpt):
+    """A2b: DeepFilterNet zeroes frames under -70 dBFS; a quiet recording crackled. The script must not, the bare
+    tool must (else this test and the check prove nothing), and the level must come back unchanged."""
+    import shutil
+    if not shutil.which("deep-filter"):
+        pytest.skip("deep-filter not installed")
+    quiet, out = tmp_path / "quiet.wav", tmp_path / "nr.wav"
+    gain = -42 - C.media.loudness(speech_excerpt).integrated
+    ffmpeg("-i", str(speech_excerpt), "-t", "40", "-af", f"volume={gain}dB", "-c:a", "pcm_s16le", str(quiet))
+    subprocess.run([str(REPO / "audio_processing" / "noise_reduction.sh"), str(quiet), "--output-file", str(out)],
+                   check=True, capture_output=True)
+    assert C.audio_gating("g", quiet, out).status == PASS
+    assert C.processed_matches_raw("x", quiet, out).status == PASS
+    r, p = C._rms_db_file(quiet, 0.01), C._rms_db_file(out, 0.01)
+    assert abs(np.percentile(r, 95) - np.percentile(p, 95)) < 1.0, "level changed"
+    subprocess.run(["deep-filter", "-D", "-o", str(tmp_path / "bare"), str(quiet)], check=True, capture_output=True)
+    assert C.audio_gating("g", quiet, tmp_path / "bare" / "quiet.wav").status != PASS
+
+
 # ---------------------------------------------------------------- mixes (A6, A7, A8)
 
 @pytest.fixture

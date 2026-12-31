@@ -88,6 +88,15 @@ Found while verifying (not in the list below):
 - **Check**: cross-correlate processed vs source audio (lag ≈ 0); sample count equal to input; no
   near-zero RMS windows at chunk boundaries (multiples of 20 s) where the source has speech.
 
+### A2b. Noise reduction crackled on quiet recordings ("the mic is glitching")
+- **Found** 2026-12-31, by ear, in the five videos recorded 2026-12-30
+- **Cause**: `deep-filter` outputs digital silence for every 10 ms frame below -70 dBFS. Those recordings (speech
+  near -40 LUFS) had their room noise at that level: the background switched on/off 150-250 times a minute, and the
+  loudness step then raised it ~22-25 dB. Not new: most recordings since 2026-10-27 have 45-185 a minute; the louder
+  ones (2026-10-08, 2026-12-09) have 0-17.
+- **Fix**: `noise_reduction.sh` raises the voice to -20 LUFS before `deep-filter` and takes the gain off after.
+- **Check**: `audio.gating` (switches per minute).
+
 ### A3. Corrupt final.mp4 from a local encode fallback
 - **Session** 5ad79657 · 2026-11-17
 - **Symptom**: final.mp4 "full of H.264 and AAC decode errors" (`Invalid NAL unit size`); Step 7 failed.

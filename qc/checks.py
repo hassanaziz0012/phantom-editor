@@ -295,6 +295,31 @@ def find_holes(levels: np.ndarray, win: float, floor: float = -65.0, below_speec
     return out
 
 
+def gate_switches(raw_db: np.ndarray, proc_db: np.ndarray, below_speech: float = 70.0) -> np.ndarray:
+    """Indexes of the 10 ms windows where the processed track snaps to (or back from) silence (`below_speech` dB under
+    its speech level, the 90th percentile window) although the raw track has sound there (the raw level is taken over +-40 ms: DeepFilterNet's frames are offset)."""
+    n = min(len(raw_db), len(proc_db))
+    padded = np.pad(raw_db[:n], 4, mode="edge")
+    alive = np.lib.stride_tricks.sliding_window_view(padded, 9).min(axis=1) > -100   # not silent in the recording
+    speech = np.percentile(proc_db[:n], 90) if n else 0.0
+    off = (proc_db[:n] < speech - below_speech) & alive
+    return np.flatnonzero(np.diff(off.astype(np.int8))) + 1
+
+
+def audio_gating(check: str, raw: Path, processed: Path, warn: float = 10.0, fail: float = 60.0) -> Result:
+    """The background doesn't snap on and off. DeepFilterNet zeroes every 10 ms frame under -70 dBFS, so a quiet
+    recording fed to it at its own level came out crackling (A2b): 150-250 switches a minute, against ~1 now."""
+    def run():
+        r, p = _rms_db_file(raw, 0.01), _rms_db_file(processed, 0.01)
+        at = gate_switches(r, p) * 0.01
+        rate = len(at) / max(len(p) * 0.01 / 60, 1e-9)
+        status = FAIL if rate >= fail else WARN if rate >= warn else PASS
+        tail = "" if status == PASS else " (sounds like a glitching mic): run the audio step again"
+        return Result(check, status, f"background switches on/off {rate:.0f}x a minute{tail}", ("A2b",),
+                      {"per_minute": round(rate, 1)})
+    return _guard(check, ("A2b",), run)
+
+
 def audio_dropouts(check: str, raw: Path, processed: Path, win: float = 0.002, fail_len: float = 0.024) -> list[Result]:
     """Holes of silence punched into speech, over the whole processed track (chunk lengths are 20-60 s now, so no
     fixed grid) and the raw track it was made from. Three results:

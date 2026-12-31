@@ -48,6 +48,7 @@ so a re-run on unchanged files is instant.
 | Check | Measures | Fails when | Guards |
 |---|---|---|---|
 | `alignment` | sample counts and lag (start, middle, end) | counts differ, or lag > 1 ms | A2 |
+| `gating` | how often the processed track snaps to digital silence and back where the recording has sound | ≥ 60 a minute (WARN from 10) | A2b |
 | `dropouts.processing` | abrupt holes (≥ 6 ms under -65 dB with speech both sides, 2 ms resolution) in the processed track that the raw track doesn't have | a hole ≥ 24 ms where the raw audio is speaking | A2 |
 | `dropouts.word_ends` | shorter holes where the raw audio fades out (DeepFilterNet cutting a word's tail) | WARN only, with times | A2 |
 | `dropouts.recording` | holes already in the recording (dropped audio packets in OBS) | WARN only, with times | |
