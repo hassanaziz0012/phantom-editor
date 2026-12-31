@@ -18,6 +18,7 @@ so a re-run on unchanged files is instant.
 
 | When | What | On a FAIL |
 |---|---|---|
+| `phantom projects process` (Audio step) | `audio.gating` on the new processed-audio.wav (or the existing one, when the step is skipped) | the run stops: no encode, no metadata |
 | `phantom projects process` (Verify step) | final + audio | warning in the run and in summary.md; intermediates are kept |
 | `phantom publish yt` | final + audio of the file being uploaded | refuses to upload; `--skip-qc` overrides |
 | `phantom shorts status --approve` | each Short being approved | that Short isn't approved; `--skip-qc` overrides |

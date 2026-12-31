@@ -3,7 +3,7 @@
 from projects.pipeline.context import PipelineContext
 from projects.pipeline.runner import Decision, Step
 from projects.pipeline.steps import raw
-from projects.pipeline.steps.audio import process_audio, processed_audio_legacy_complete
+from projects.pipeline.steps.audio import audio_skipped, process_audio, processed_audio_legacy_complete
 from projects.pipeline.steps.metadata import create_metadata
 from projects.pipeline.steps.repetition import repetition_skip_check, restore_repetition, review_repetition
 from projects.pipeline.steps.review import (
@@ -43,7 +43,7 @@ def build_steps(ctx: PipelineContext) -> list[Step]:
         key="audio", name="Audio Processing", title="Process Audio (DeepFilterNet + Normalize)",
         description="Process audio (DeepFilterNet + normalize) -> processed-audio.wav",
         run=process_audio, outputs=lambda o: (o.processed_audio,),
-        legacy_complete=processed_audio_legacy_complete,
+        legacy_complete=processed_audio_legacy_complete, on_skip=audio_skipped,
     )
     metadata = dict(
         key="metadata", name="Auto Create Metadata", title="Generate Project Metadata",
