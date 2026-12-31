@@ -300,3 +300,16 @@ def test_pipeline_final_encode(tmp_path, encoder, with_bgm, music):
     for check in (C.av_duration("x", final), C.keyframes("x", final), C.frame_rate("x", final, FPS),
                   C.stream_integrity("x", final), C.voice_level("x", final, processed), C.true_peak("x", final)):
         assert check.status == PASS, f"{check.check}: {check.detail}"
+
+
+def test_every_aac_encode_turns_tns_off():
+    """Static guard (A12): ffmpeg 9.1's AAC encoder with TNS (its default) blows up single frames into loud pops."""
+    bad = []
+    for path in [*REPO.rglob("*.py"), *REPO.rglob("*.sh")]:
+        rel = path.relative_to(REPO)
+        if rel.parts[0] in ("tests", "app", "qc", "site") or any(p.startswith(".") or p == "node_modules" for p in rel.parts):
+            continue
+        for i, line in enumerate(path.read_text(errors="ignore").splitlines(), 1):
+            if re.search(r"-c:a['\"]?,? ['\"]?aac\b", line) and "aac_tns" not in line:
+                bad.append(f"{rel}:{i}")
+    assert not bad, f"add -aac_tns 0: {bad}"

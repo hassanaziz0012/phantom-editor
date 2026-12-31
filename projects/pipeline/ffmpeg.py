@@ -14,7 +14,7 @@ X264_ARGS = [
     "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
     "-g", str(KEYFRAME_INTERVAL), "-keyint_min", str(KEYFRAME_INTERVAL),
 ]
-AAC_ARGS = ["-c:a", "aac", "-b:a", "384k"]
+AAC_ARGS = ["-c:a", "aac", "-aac_tns", "0", "-b:a", "384k"]
 
 DEFAULT_BGM_DIR = Path.home() / "Videos" / "Asset Library" / "BGM"
 

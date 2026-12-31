@@ -249,7 +249,7 @@ def setup(project, clip_dir):
         parts = ''.join('[0:a]atrim=%.3f:%.3f,asetpts=PTS-STARTPTS[a%d];' % (a, z, i) for i, (a, z) in enumerate(segments))
         sh(['ffmpeg', '-v', 'error', '-y', '-i', face_src, '-filter_complex',
             parts + ''.join('[a%d]' % i for i in range(len(segments))) + 'concat=n=%d:v=0:a=1[o]' % len(segments),
-            '-map', '[o]', '-c:a', 'aac', '-b:a', '192k', voice])
+            '-map', '[o]', '-c:a', 'aac', '-aac_tns', '0', '-b:a', '192k', voice])
     bgm = os.path.join(B, 'assets/audio/bgm.m4a')
     if not os.path.exists(bgm):
         src = os.path.join(parent, 'assets/audio/bgm.m4a')
@@ -262,7 +262,7 @@ def setup(project, clip_dir):
             pre = ['-stream_loop', '-1', '-i', bgm_lib.pick(project)]   # the long video's track (picked and saved if none yet)
             norm = ',loudnorm=I=-16:TP=-1.5'
         sh(['ffmpeg', '-v', 'error', '-y'] + pre + ['-t', '%.3f' % (total + 0.5), '-af',
-            'afade=t=in:d=0.4,afade=t=out:st=%.3f:d=1.2%s' % (max(0.0, total - 1.2), norm), '-c:a', 'aac', '-b:a', '160k', bgm])
+            'afade=t=in:d=0.4,afade=t=out:st=%.3f:d=1.2%s' % (max(0.0, total - 1.2), norm), '-c:a', 'aac', '-aac_tns', '0', '-b:a', '160k', bgm])
 
     # what the long-form build drew for these spans (to reuse its assets and ideas)
     rows = parent_scenes(parent, segments)

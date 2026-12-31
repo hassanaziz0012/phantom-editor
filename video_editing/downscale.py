@@ -49,7 +49,7 @@ def downscale_video(input_path: Path, output_path: Path, crf: str = "20", preset
     if audio in ("aac", "mp3", "ac3"):
         audio_args = ["-c:a", "copy"]
     elif audio:
-        audio_args = ["-c:a", "aac", "-b:a", "384k"]
+        audio_args = ["-c:a", "aac", "-aac_tns", "0", "-b:a", "384k"]
     else:
         audio_args = ["-an"]
 

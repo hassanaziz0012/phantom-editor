@@ -139,7 +139,7 @@ process_video() {
     esac
     ffmpeg -y -loglevel error -threads 0 -i "$VIDEO_FILE" -stream_loop -1 -i "$BGM_FILE" \
         -filter_complex "$FILTER" -map 0:v:0 -map "[mix]" \
-        "${VCODEC_ARGS[@]}" -c:a aac -b:a 256k \
+        "${VCODEC_ARGS[@]}" -c:a aac -aac_tns 0 -b:a 256k \
         -shortest "$OUTPUT_FILE" -progress "$TEMP_PROGRESS_FILE" &
 
     local FFMPEG_PID=$!

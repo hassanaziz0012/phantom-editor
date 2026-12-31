@@ -366,7 +366,7 @@ def insert(project: Path, clip: Path, at: str, style: str, theme: str | None, st
         with ThreadPoolExecutor(3) as pool:   # picture, sound and voice track don't need each other
             jobs = [pool.submit(build_video, film, clip, work, cut, total, keys, delay, frames, info, clip_info, span, style, theme, fps),
                     pool.submit(splice_audio, film, clip, work / "audio.m4a", t, length, span[0], gain, sound,
-                                (int(a["sample_rate"]), int(a["channels"])), ["-c:a", "aac", "-b:a", "192k"])]
+                                (int(a["sample_rate"]), int(a["channels"])), ["-c:a", "aac", "-aac_tns", "0", "-b:a", "192k"])]
             if w:
                 jobs.append(pool.submit(splice_audio, wav, clip, new_wav, t, length, span[0], 0.0 if own <= -69 else gain + level - voice, sound,
                                         (int(w["sample_rate"]), int(w["channels"])), ["-c:a", w["codec_name"]]))

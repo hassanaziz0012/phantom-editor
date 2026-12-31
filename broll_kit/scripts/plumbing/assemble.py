@@ -293,7 +293,7 @@ def encode(plan, packed, out, s0, s1, audio=True, loc=''):
     return use_vaapi
 
 
-AAC = ['-map', '[afin]', '-c:a', 'aac', '-b:a', '192k']
+AAC = ['-map', '[afin]', '-c:a', 'aac', '-aac_tns', '0', '-b:a', '192k']
 
 
 # ---------------------------------------------------------------- after a fix: only the changed seconds

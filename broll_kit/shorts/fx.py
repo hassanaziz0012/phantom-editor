@@ -13,7 +13,7 @@ if not labels:
 lines.append('%samix=inputs=%d:normalize=0:dropout_transition=0,apad,atrim=0:%.3f,aresample=48000,'
              'aformat=channel_layouts=stereo[o]' % (''.join(labels), len(labels), ev['total']))
 r = subprocess.run(['ffmpeg', '-v', 'error', '-y'] + args + ['-filter_complex', ';'.join(lines), '-map', '[o]',
-                    '-c:a', 'aac', '-b:a', '192k', 'renders/fx.m4a'], capture_output=True, text=True)
+                    '-c:a', 'aac', '-aac_tns', '0', '-b:a', '192k', 'renders/fx.m4a'], capture_output=True, text=True)
 if r.returncode:
     sys.exit('fx mix failed:\n' + r.stderr[-2000:])
 print('fx.m4a: %d sfx%s' % (len(ev['sfx']), ' + bgm' if ev['bgm'] else ''))

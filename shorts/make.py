@@ -854,7 +854,7 @@ def _render_clip(project: Path, segments: list[Segment], scenes, out: Path, face
             "-filter_complex", ";".join(filters),
             "-map", "[vout]", "-map", "[aout]",
             *video_args,
-            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+            "-c:a", "aac", "-aac_tns", "0", "-b:a", "192k", "-movflags", "+faststart",
             str(part.resolve()),
         ]
         subprocess.run(cmd, check=True, cwd=tmpd)
