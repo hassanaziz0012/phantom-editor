@@ -75,8 +75,8 @@ fi
 # or too small for the estimated working set.
 TMP_DIR=""
 if [[ -d "/dev/shm" && -w "/dev/shm" ]]; then
-    # Peak working set ≈ 5x the input WAV (input copy + chunked copy +
-    # filtered chunks + concatenated output) plus a small safety margin.
+    # Peak working set ≈ 5x the input WAV (chunked copy + filtered chunks +
+    # trimmed 24-bit chunks + 24-bit concatenated output) plus a small safety margin.
     INPUT_SIZE_MB=$(du -m "$INPUT_FILE" 2>/dev/null | awk '{printf "%d", $1 + 1}')
     NEEDED_MB=$(( ${INPUT_SIZE_MB:-0} * 5 + 32 ))
     AVAIL_MB=$(df -Pm /dev/shm 2>/dev/null | awk 'NR==2 {print $4}')
@@ -159,19 +159,32 @@ for (( START = 0; START < TOTAL_SAMPLES; START += CHUNK_SAMPLES )); do
     INDEX=$(( INDEX + 1 ))
 done
 
+# deep-filter writes digital silence for every 10 ms frame below about -70 dBFS (a fixed threshold in its
+# library). In a quiet recording (speech near -40 LUFS) the room noise between and inside words sits right at that
+# level, so the background snapped on and off up to 250 times a minute: a crackling, "glitching mic" sound
+# once the loudness step added its ~25 dB. So the voice goes in at -20 LUFS and comes back out at its own level.
+# The limiter only touches peaks that process_audio.sh's -16 LUFS / -1.5 dBFS pass limits further anyway.
+LUFS=$(ffmpeg -hide_banner -nostats -i "$INPUT_FILE" -af ebur128=framelog=quiet -f null - 2>&1 \
+    | awk '/Integrated loudness:/ {s=1} s && $1 == "I:" {print $2; exit}')
+GAIN=0
+if [[ "$LUFS" =~ ^-[0-9]+(\.[0-9]+)?$ && "$LUFS" != "-70.0" ]]; then
+    GAIN=$(awk -v i="$LUFS" 'BEGIN {g = -20 - i; printf "%.2f", g < 0 ? 0 : (g > 40 ? 40 : g)}')
+fi
+echo "Input at ${LUFS:-?} LUFS: +${GAIN} dB into deep-filter, taken off again after it."
+
 filter_chunk() {
     local INDEX=$1 CUT_START=$2 CUT_END=$3 SKIP=$4 KEEP=$5
     local NAME="chunk_$INDEX.wav"
     ffmpeg -hide_banner -loglevel error -i "$INPUT_FILE" \
-        -af "atrim=start_sample=$CUT_START:end_sample=$CUT_END,apad=pad_len=$TAIL_SAMPLES" \
+        -af "atrim=start_sample=$CUT_START:end_sample=$CUT_END,apad=pad_len=$TAIL_SAMPLES,volume=${GAIN}dB:precision=float,alimiter=limit=0.89:level=false:latency=1" \
         -c:a pcm_s16le "$CHUNK_DIR/$NAME"
     deep-filter -D -o "$OUT_CHUNK_DIR" "$CHUNK_DIR/$NAME"
     ffmpeg -hide_banner -loglevel error -i "$OUT_CHUNK_DIR/$NAME" \
-        -af "atrim=start_sample=$SKIP:end_sample=$(( SKIP + KEEP ))" \
-        -c:a pcm_s16le "$FINAL_CHUNK_DIR/$NAME"
+        -af "atrim=start_sample=$SKIP:end_sample=$(( SKIP + KEEP )),volume=-${GAIN}dB:precision=float" \
+        -c:a pcm_s24le "$FINAL_CHUNK_DIR/$NAME"
 }
 export -f filter_chunk
-export INPUT_FILE CHUNK_DIR OUT_CHUNK_DIR FINAL_CHUNK_DIR TAIL_SAMPLES
+export INPUT_FILE CHUNK_DIR OUT_CHUNK_DIR FINAL_CHUNK_DIR TAIL_SAMPLES GAIN
 
 # Dynamic work queue: xargs keeps exactly $JOBS chunk jobs in flight and
 # dispatches the next chunk the instant any core frees up, so total wall time

@@ -188,6 +188,8 @@ def audio_checks(project: Path, cache: Cache | None = None) -> list[Result]:
     return _parallel([
         functools.partial(cache.run, "audio.alignment", [raw, processed],
                           lambda: C.processed_matches_raw("audio.alignment", raw, processed)),
+        functools.partial(cache.run, "audio.gating", [raw, processed],
+                          lambda: C.audio_gating("audio.gating", raw, processed)),
         functools.partial(cache.run, "audio.dropouts", [raw, processed],
                           lambda: C.audio_dropouts("audio.dropouts", raw, processed)),
     ])

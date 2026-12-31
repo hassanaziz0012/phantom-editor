@@ -30,7 +30,7 @@ Runs the entire audio processing pipeline (extraction, noise filtering, loudness
     - Saves final video results into a sibling directory named `audio-processed/` relative to the input folder, preserving original subdirectory structures. With `--pipeline-mode` it saves only the processed audio, as `<name>.wav`. Does not require the `yt-projects/` folder structure.
 * **Pipeline steps**:
   1. Extracts raw WAV audio.
-  2. Runs noise reduction via `deep-filter`.
+  2. Runs noise reduction via `deep-filter`, fed at -20 LUFS (it silences everything under -70 dBFS, which made quiet recordings crackle) and returned to the original level.
   3. Levels the loudness once at 48 kHz: measures the integrated loudness (`ebur128`), applies one gain to -16 LUFS and a -1.5 dBTP limiter that runs at 4x the sample rate (so inter-sample peaks are caught). It keeps the recording's own dynamics. `PHANTOM_FAST_LOUDNESS=0` uses FFmpeg's dynamic `loudnorm` (I -16, TP -1.5, LRA 11) instead, about 4x slower.
   4. Combines the processed audio track back into the video (AAC, 48 kHz) using `ffmpeg` with copy on the video stream.
 
