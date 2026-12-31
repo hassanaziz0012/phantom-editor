@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 from urllib.parse import quote
 
 import pytest
@@ -134,24 +135,18 @@ def test_online_it_shows_the_pc_and_acts_there(pair):
     assert (pair.pc.projects / "filed 1/raw.mp4").read_bytes() == b"pc"
 
 
-def test_broll_renders_of_both_machines(pair):
-    """The PC tells the laptop of its renders, and the laptop adds its own."""
-    def note(machine, video, text):
-        write(machine.projects / video / "broll/research/progress.json", json.dumps({"state": "running", "text": text, "share": 0.5, "left": 9, "at": time.time()}), 0)
-
+def test_broll_renders_show_on_both_machines(pair):
+    """A render writes its progress into the video's folder, wherever it runs, and the PC reads it."""
     for video in ("on the pc", "on the laptop"):
         write(pair.pc.projects / video / "outline.md", "x")
     pair.settle()
-    note(pair.pc, "on the pc", "P")
-    note(pair.laptop, "on the laptop", "L")
+    for machine, video, text in ((pair.pc, "on the pc", "P"), (pair.laptop, "on the laptop", "L")):
+        write(machine.projects / video / "broll/research/progress.json", json.dumps({"state": "running", "text": text, "share": 0.5, "left": 9, "at": time.time()}), 0)
     seen = lambda machine: {p["id"]: (p["render"] or {}).get("text") for p in machine.get("/api/projects")["projects"]}
-    assert seen(pair.laptop) == {"on the pc": "P", "on the laptop": "L"}
-    assert seen(pair.pc) == {"on the pc": "P", "on the laptop": None}
-    one = lambda video: pair.laptop.get(f"/api/projects/{quote(video)}")["render"]
-    assert (one("on the pc")["text"], one("on the laptop")["text"]) == ("P", "L")
+    assert seen(pair.laptop) == seen(pair.pc) == {"on the pc": "P", "on the laptop": "L"}
+    assert pair.laptop.get("/api/projects/on%20the%20pc")["render"]["text"] == "P"
     pair.down()
-    wait(lambda: seen(pair.laptop) == {"on the pc": None, "on the laptop": "L"})
-    assert one("on the pc") is None and one("on the laptop")["text"] == "L"
+    assert set(seen(pair.laptop).values()) == {None}, "nobody knows how far the PC's are now"
 
 
 def test_each_machine_answers_for_its_own_version(pair):

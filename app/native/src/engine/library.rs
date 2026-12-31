@@ -123,13 +123,16 @@ fn looks(dir: &Path) -> std::io::Result<Looks> {
     let mut out = vec![]; for x in fs::read_dir(dir)? { let x = x?; let n = x.file_name(); if n.as_encoded_bytes().starts_with(b".") { continue } let p = x.path(); let m = fs::metadata(&p)?; out.push((p.clone(), stamp(&m), m.len())); if n == "shorts" && m.is_dir() { out.extend(looks(&p)?) } } out.sort(); Ok(out)
 }
 
+/// Read one video's folder, if it changed. True: it did.
+fn read(s: &mut State, dir: &Path, n: &str) -> bool { let Ok(l) = looks(dir) else { return false }; if s.looks.get(n) == Some(&l) { return false } let p = project::analyze(dir); let Ok(d) = describe(s, &p) else { return false }; s.entries.insert(n.into(), (p, d)); s.looks.insert(n.into(), l); true }
+
 impl Library {
     /// Read the folders that changed.
     pub fn scan(&self) {
-        if e().role_laptop() { return } // the folder is the PC's, over the network: the PC reads it and tells
+        if e().role_laptop() { return } // the folder is the PC's, over the network: the PC reads it all and tells
         let mut changed = vec![]; let root = &e().projects;
         { let mut s = lock(&self.s); let names: BTreeSet<String> = fs::read_dir(root).into_iter().flatten().flatten().filter(|x| x.path().is_dir()).filter_map(|x| x.file_name().into_string().ok()).filter(|n| !n.starts_with('.')).collect();
-          for n in &names { let dir = root.join(n); let Ok(l) = looks(&dir) else { continue }; if s.looks.get(n) == Some(&l) { continue } let p = project::analyze(&dir); let Ok(d) = describe(&mut s, &p) else { continue }; s.entries.insert(n.clone(), (p, d)); s.looks.insert(n.clone(), l); changed.push(n.clone()) }
+          for n in &names { if read(&mut s, &root.join(n), n) { changed.push(n.clone()) } }
           let gone: Vec<String> = s.entries.keys().filter(|k| !names.contains(*k)).cloned().collect(); for n in gone { s.entries.remove(&n); s.looks.remove(&n); changed.push(n) }
           s.long.retain(|p, _| p.exists()) }
         if !changed.is_empty() { let mut d = json!({"what": ["projects", "today", "shorts"]}); if changed.len() == 1 { d["id"] = changed.remove(0).into() } e().publish("change", d) }
@@ -141,7 +144,7 @@ impl Library {
     fn entry(&self, id: &str) -> Option<Value> { let (p, mut d) = lock(&self.s).entries.get(id)?.clone(); d["job"] = e().running_job(id).into(); d["render"] = renders::of(&p); Some(d) }
     /// Every video with the B-roll render it has going, if any.
     pub fn renders(&self) -> Vec<(String, Value)> { let all: Vec<Project> = lock(&self.s).entries.values().map(|x| x.0.clone()).collect(); all.into_iter().map(|p| { let r = renders::of(&p); (p.name, r) }).collect() }
-    pub fn project(&self, id: &str) -> Res<Project> { folder(id)?; self.scan(); lock(&self.s).entries.get(id).map(|x| x.0.clone()).ok_or(Fail::Gone) }
+    pub fn project(&self, id: &str) -> Res<Project> { let dir = folder(id)?; if e().role_laptop() { read(&mut lock(&self.s), &dir, id); } else { self.scan() } lock(&self.s).entries.get(id).map(|x| x.0.clone()).ok_or(Fail::Gone) }
     pub fn seconds(&self, p: Option<&PathBuf>) -> Option<f64> { long(&mut lock(&self.s), p) }
 
     pub fn detail(&self, id: &str) -> Res<Value> {

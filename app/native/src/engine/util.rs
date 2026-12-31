@@ -65,7 +65,6 @@ pub fn name(p: &Path) -> String { p.file_name().unwrap_or_default().to_string_lo
 /// What's in a folder, without the hidden ones, in name order.
 pub fn listed(dir: &Path) -> Vec<PathBuf> { let mut v: Vec<PathBuf> = fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| !name(p).starts_with('.')).collect(); v.sort(); v }
 pub const VIDEOS: [&str; 11] = [".mp4", ".webm", ".mov", ".mkv", ".avi", ".m4v", ".flv", ".wmv", ".mpg", ".mpeg", ".3gp"];
-pub const SOUNDS: [&str; 7] = [".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus"];
 
 // ── Text ──────────────────────────────────────────────────────────────────
 /// The lines of a text, ended by anything that ends a line.
