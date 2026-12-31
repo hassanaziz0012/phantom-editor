@@ -52,7 +52,7 @@ to this video. The reference build is in `reference/`.
 - Read the transcript once with `tools.py plan`, plus `outline.md` if it exists. Get all anchors in one
   call: `tools.py find "phrase 1" "phrase 2" ...`. `tools.py words FROM TO` only for a gap you can't
   phrase. Never dump all the words.
-- Write `scenes.py` in 2-3 big `Write` calls (Read the template once first). Apply fix rounds as one
+- Write `scenes.py` in 2-3 big `Write` calls (Read the template once first). Your own fixes go in one
   Python string-replace script, not many small `Edit`s.
 - A third-party clip that plays with its own sound (a quote from another video) goes in before setup.sh:
   `phantom edit insert-clip <project> <clip> --at <time|"phrase">`. Keep the board a face segment while it plays.
@@ -100,8 +100,9 @@ Keep `broll/HANDOFF.md` updated after each step so a run can resume after rate l
      those). Fix everything it prints, except `text_on_image` for a callout you placed on purpose.
    - Look: `bash $KIT/heavy.sh bash $KIT/snap.sh "<project>/broll"`, then update the storyboard if scenes changed and spawn
      Agent `subagent_type: "broll-reviewer"`, `model: "sonnet"`, with the broll path, the snap folder and
-     the storyboard. Don't Read the contact sheets yourself. Apply the fixes you agree with in one
-     replace script.
+     the storyboard. Don't Read the contact sheets yourself. Pass the findings you
+     agree with (plus layout.py's) to Agent `subagent_type: "broll-fixer"` with the broll path. It edits scenes.py, so don't touch
+     that file meanwhile. You keep the storyboard, new scenes and render.sh; for a second round SendMessage the same fixer.
    - `bash $KIT/heavy.sh python3 scripts/tools.py check` (it opens Chrome): fix errors and `line_unread` warnings.
    - After fixes: layout.py on the changed scenes (and every scene whose asset arrived or was re-shot since), `bash $KIT/heavy.sh bash $KIT/snap.sh <broll> snap2 "t1,t2,..."`, and
      SendMessage the same reviewer the snap2 folder plus the scene ids in frame order.
