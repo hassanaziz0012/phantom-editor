@@ -18,7 +18,6 @@ import pytest
 REPO = Path(__file__).resolve().parent.parent
 BINARY = Path(os.environ.get("PHANTOM_APP_BINARY") or REPO / "app/native/bin/phantom-app")
 needs_engine = pytest.mark.skipif(not BINARY.exists(), reason="phantom-app isn't built (phantom app install)")
-CONFLICT = re.compile(r"\.conflict-[A-Za-z0-9-]+-\d{8}-\d{6}(-\d+)?$")
 OLD = 3600  # seconds: well past the time a file has to be still
 
 # Stands in for Python in the engine's repo: the sheet and the channel come from files in $FAKE
@@ -138,12 +137,7 @@ class Machine:
         file = self.fake / "ran.txt"
         return [line for line in file.read_text().splitlines() if "|notify-send " not in line] if file.exists() else []
 
-    def tree(self) -> dict:
-        return {p.relative_to(self.projects).as_posix(): p.read_bytes() for p in sorted(self.projects.rglob("*"))
-                if p.is_file() and not p.is_symlink() and p.name != ".phantom-sync"}
 
-    def conflicts(self) -> dict:
-        return {k: v for k, v in self.tree().items() if CONFLICT.search(k)}
 
 
 class Wire:

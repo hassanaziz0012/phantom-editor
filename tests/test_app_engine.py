@@ -592,7 +592,7 @@ def test_only_the_window_gets_in(app):
         assert app.ask("GET", f"/media/{project_}/secret.txt")[0] == 404
     assert app.ask("GET", "/api/state", headers={"Host": "evil.example"})[0] == 403
     for headers in ({"Origin": "http://evil.example"}, {"X-Phantom": ""}, {"Host": "evil.example"}):
-        assert app.ask("POST", "/api/refresh", {"what": "sync"}, headers=headers)[0] == 403
+        assert app.ask("POST", "/api/refresh", {"what": "peer"}, headers=headers)[0] == 403
     listening = [line.split()[1] for line in open("/proc/net/tcp") if line.split()[3] == "0A" and line.split()[1].endswith(f":{app.port:04X}")]
     assert listening == [f"0100007F:{app.port:04X}"], "on this computer only"
     status, data = app.ask("GET", "/media/My%20video/final.mp4", headers={"Range": "bytes=-3"}, raw=True)

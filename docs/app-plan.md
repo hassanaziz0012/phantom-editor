@@ -7,7 +7,7 @@ A desktop app on top of the `phantom` commands. It shows what needs Hassan now, 
 | Topic | Decision |
 |---|---|
 | Machines | Used on both. Heavy work (renders, processing) runs only on the PC (`arch`) unless he says otherwise for that job. |
-| Files | Small files (outline, metadata, thumbnails, cuts...) sync both ways. The laptop gets small previews of finished videos and Shorts. Raw recordings go to the PC and stay there. |
+| Files | Nothing is copied. The videos stay on the PC's disk; the laptop mounts it and links its projects folder into it. The laptop gets small previews of finished videos and Shorts. |
 | App type | Small desktop window with tray icon and launcher entry. Closing the window frees its memory. The first version used the system's web engine; at about 1 GB with a video open that was too much, so it was rewritten as a native program the same day. |
 | Memory | 100 MB at most, with everything open. |
 | First draft | Video pipeline, Shorts review, Ideas inbox, Channel stats. |
@@ -55,7 +55,7 @@ Rules that keep it light:
 | `engine/attention.rs`, `autopilot.rs`, `notify.rs` | Today list, scheduled work and publishing, desktop notifications |
 | `engine/renders.rs` | How far the B-roll renders are, from the file `broll_kit/progress.py` writes |
 | `engine/update.rs` | The daily look for a release, and starting `app/shell/update-app.sh` |
-| `engine/peer.rs`, `sync.rs`, `previews.rs` | Laptop <-> PC: tunnel, gateway, file sync, small previews and light copies |
+| `engine/peer.rs`, `previews.rs` | Laptop <-> PC: tunnel, gateway, small previews and light copies |
 | `app/demo.py` | Demo mode: fake projects, sheets, numbers and jobs; touches nothing real |
 | `app/shell/` | Icon, launcher entry, systemd unit, `install-app.sh`, `release-app.sh` (makes a release on GitHub), `update-app.sh` (installs one) |
 | `tests/test_app_update.py` | Releases and updates, against a stand-in for GitHub |
@@ -76,7 +76,7 @@ Project `id` = folder name (URL-encoded in paths). Times are ISO 8601 with offse
 `GET /api/state` everything the shell needs at once:
 ```json
 {"machine": {"role": "pc|laptop", "name": "arch", "demo": false,
-             "peer": {"name": "arch", "online": true, "last_seen": "...", "last_sync": "...", "syncing": false, "conflicts": 0}},
+             "peer": {"name": "arch", "online": true, "last_seen": "..."}},
  "today": [Attention], "jobs": [Job], "counts": {"today": 4, "videos": 12, "shorts": 7, "ideas": 23, "jobs": 1},
  "channel": ChannelBrief, "settings": Settings}
 ```
@@ -141,9 +141,9 @@ Project `id` = folder name (URL-encoded in paths). Times are ISO 8601 with offse
 
 **Refresh** (PC only, gentle): project files every 60 s by mtime and only while something listens or autopilot needs it; sheets every 10 min; channel every 3 h; `projects status` (48 h check + sheet sync) every 3 h. Nothing runs while a machine is on battery below 30%.
 
-**Two machines.** The laptop engine opens `ssh -N -L <port>:127.0.0.1:8765 <host>` and keeps it up. While the PC is reachable, the laptop window shows the PC's state and sends its actions there. While it isn't: last known state, edits go to the laptop's own copies of the small files and to the sheet, heavy jobs wait as `waiting_pc`. The laptop never runs `projects status` with sheet sync: without the videos its folders look unfinished and would write wrong stages to the sheet.
+**Two machines.** The laptop engine opens `ssh -N -L <port>:127.0.0.1:8765 <host>` and keeps it up. While the PC is reachable, the laptop window shows the PC's state and sends its actions there. While it isn't: last known state, Shorts and ideas picks go to the sheet, video files wait, heavy jobs wait as `waiting_pc`. The laptop never runs `projects status` with sheet sync: without the videos its folders look unfinished and would write wrong stages to the sheet.
 
-**File sync.** Three-way, by content hash against the last synced version. Changed on one side: copied. Changed on both: newer wins, the other is kept next to it as `<name>.conflict-<machine>-<time>`. Deleted on one side: never brought back, never deleted on the other; listed for him. Files being written (mtime under 10 s old) wait. All writes are temp file + rename. Synced: files up to 20 MB, not video/audio, not `node_modules`, not hidden, not `broll/` builds. A `raw.mp4` that exists only on the laptop is sent to the PC.
+**Files.** No file sync. A recording filed on the laptop is moved into the PC's folder (copied in the background, then removed).
 
 ## Changed while building
 

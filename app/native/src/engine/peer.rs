@@ -1,23 +1,24 @@
 //! The laptop and PC link.
 //!
 //! On the laptop it keeps an ssh tunnel to the PC's engine up, sends the window's requests there (gateway), answers from the
-//! last known state while the PC is off, relays the PC's events, runs the file sync and hands over jobs that waited. On the
+//! last known state while the PC is off, relays the PC's events and hands over jobs that waited. No files are copied: the
+//! laptop's projects folder is a link into the PC's disk, mounted over the network. On the
 //! PC it serves /api/peer/* (api). Which side this is comes from the settings (peer.role); PHANTOM_APP_PEER_URL points
 //! straight at a PC engine without ssh (tests).
-use super::{api, e, library, server::{Body, Reply, Rest, file, head, say}, sync::{self, Syncer, Trouble}, util::{self, *}};
+use super::{api, e, library, server::{Body, Reply, Rest, file, head, say}, util::{self, *}};
 use crate::json::{J, or};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{collections::{HashMap, HashSet}, fs, io::{self, BufRead, BufReader, Read, Write}, net::{TcpListener, TcpStream, ToSocketAddrs}, path::PathBuf, process::{Child, Command, Stdio}, sync::{Condvar, Mutex, MutexGuard}, time::{Duration, Instant}};
 
-const PC_PORT: u16 = 8765; const ONLINE_POLL: u64 = 15; const SYNC_EVERY: u64 = 60;
+const PC_PORT: u16 = 8765; const ONLINE_POLL: u64 = 15; const ROUND_EVERY: u64 = 60;
 
 /// The PC can't be reached. The flag says that the request may have arrived there.
 #[derive(Debug)] struct Away(bool);
 impl std::fmt::Display for Away { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("The PC is not reachable.") } } impl std::error::Error for Away {}
 fn away(sent: bool) -> io::Error { io::Error::other(Away(sent)) }
 fn sent(x: &io::Error) -> Option<bool> { x.get_ref()?.downcast_ref::<Away>().map(|a| a.0) }
-pub fn is_remote(x: &io::Error) -> bool { sent(x).is_some() }
+fn is_remote(x: &io::Error) -> bool { sent(x).is_some() }
 
 /// The PC's engine, seen from the laptop.
 #[derive(Clone)] pub struct Remote { host: String, port: u16, me: String, name: String }
@@ -42,8 +43,8 @@ fn network() -> String { fs::read_to_string("/proc/net/route").unwrap_or_default
 
 #[derive(Default)] struct Bell { on: Mutex<bool>, c: Condvar }
 impl Bell { fn ring(&self) { *lock(&self.on) = true; self.c.notify_all() } fn wait(&self, secs: f64) -> bool { let g: MutexGuard<bool> = lock(&self.on); *self.c.wait_timeout_while(g, Duration::from_secs_f64(secs.clamp(0., 1e6)), |on| !*on).unwrap().0 } fn quiet(&self) -> bool { std::mem::take(&mut *lock(&self.on)) } fn rung(&self) -> bool { *lock(&self.on) } }
-#[derive(Default)] struct State { online: bool, seen: Option<String>, syncing: bool, outdated: bool, sync_at: Option<Instant>, sheets_at: Option<Instant>, remote: Option<Remote>, ssh: Option<(Child, String)>, laptop: Value, told: Value }
-#[derive(Default)] pub struct Peer { s: Mutex<State>, stopping: Bell, link: Bell, sync: Bell, syncer: Mutex<Option<Syncer>>, hashes: std::sync::OnceLock<sync::Hashes>, runs: Mutex<HashSet<String>> }
+#[derive(Default)] struct State { online: bool, seen: Option<String>, outdated: bool, due: bool, sheets_at: Option<Instant>, remote: Option<Remote>, ssh: Option<(Child, String)>, laptop: Value }
+#[derive(Default)] pub struct Peer { s: Mutex<State>, stopping: Bell, link: Bell, round: Bell, runs: Mutex<HashSet<String>> }
 
 /// B-roll renders that run on this laptop, laid over what the PC says. broll/ isn't synced, so the PC doesn't know of them.
 fn renders_here(d: &mut Value, list: bool) {
@@ -53,7 +54,7 @@ fn renders_here(d: &mut Value, list: bool) {
 }
 
 impl Peer {
-    pub fn new() -> Self { let p = Peer::default(); let c = &e().config; let _ = fs::create_dir_all(c.cache.join("peer-cache")); { let mut s = lock(&p.s); s.outdated = true; s.laptop = read_cache(&c.data.join("peer-laptop.json")); s.told = read_cache(&c.data.join("sync-state.json")); } let _ = p.hashes.set(sync::Hashes::new(c.cache.join("manifest-hashes.json"))); p }
+    pub fn new() -> Self { let p = Peer::default(); let c = &e().config; let _ = fs::create_dir_all(c.cache.join("peer-cache")); { let mut s = lock(&p.s); s.outdated = true; s.laptop = read_cache(&c.data.join("peer-laptop.json")); } p }
     // ── Who am I ──────────────────────────────────────────────────────────
     fn url() -> Option<(String, u16)> { let u = std::env::var("PHANTOM_APP_PEER_URL").ok()?; let a = u.split_once("://")?.1.trim_end_matches('/'); let (h, p) = a.rsplit_once(':')?; Some((h.into(), p.parse().ok()?)) }
     fn laptop(&self) -> bool { Self::url().is_some() || { let p = e().config.get("peer"); p["role"] == "laptop" && !p.s("ssh_host").is_empty() } }
@@ -61,12 +62,11 @@ impl Peer {
     fn online(&self) -> Option<Remote> { let s = lock(&self.s); if s.online { s.remote.clone() } else { None } }
 
     // ── Life ──────────────────────────────────────────────────────────────
-    pub fn start(&'static self) { go("link", || self.link_loop()); go("sync", || self.sync_loop()); go("peer events", || self.event_loop()); go("previews", || self.preview_loop()) }
-    pub fn stop(&self) { self.stopping.ring(); self.link.ring(); self.sync.ring(); self.stop_ssh() }
-    /// He asked: try the PC now and sync.
-    fn refresh(&self) { self.link.ring(); self.request_sync(0.) }
-    pub fn local_changed(&self) { self.request_sync(sync::SETTLE + 1.) } // files are copied once they have been still for a while
-    fn request_sync(&self, delay: f64) { { let mut s = lock(&self.s); let t = Instant::now() + Duration::from_secs_f64(delay); s.sync_at = Some(s.sync_at.map_or(t, |a| a.min(t))) } self.sync.ring() }
+    pub fn start(&'static self) { go("link", || self.link_loop()); go("rounds", || self.round_loop()); go("peer events", || self.event_loop()); go("previews", || self.preview_loop()) }
+    pub fn stop(&self) { self.stopping.ring(); self.link.ring(); self.round.ring(); self.stop_ssh() }
+    /// He asked: try the PC now.
+    pub fn refresh(&self) { self.link.ring(); self.soon() }
+    fn soon(&self) { lock(&self.s).due = true; self.round.ring() }
 
     // ── The tunnel ────────────────────────────────────────────────────────
     fn stop_ssh(&self) { let ssh = lock(&self.s).ssh.take(); if let Some((mut p, _)) = ssh { unsafe { libc::kill(p.id() as i32, libc::SIGTERM); } for _ in 0..50 { if p.try_wait().is_ok_and(|s| s.is_some()) { return } std::thread::sleep(Duration::from_millis(100)) } let _ = p.kill(); let _ = p.wait(); } }
@@ -82,7 +82,7 @@ impl Peer {
     }
     /// Ask the PC if it is there.
     fn check(&self) -> bool { let r = lock(&self.s).remote.clone(); let ok = r.is_some_and(|r| r.call("GET", "/api/peer/hello", None, &[], 8).is_ok_and(|mut a| a.status == 200 && a.whole().is_ok())); self.set_online(ok); ok }
-    fn set_online(&self, ok: bool) { let changed = { let mut s = lock(&self.s); if ok { s.seen = Some(now()) } let c = s.online != ok; s.online = ok; if c && ok { s.outdated = true } c }; if changed { println!("the PC is {}", if ok { "reachable" } else { "not reachable" }); if ok { self.request_sync(0.) } e().publish("change", json!({"what": ["peer", "projects", "shorts", "ideas", "channel", "jobs", "today"]})) } }
+    fn set_online(&self, ok: bool) { let changed = { let mut s = lock(&self.s); if ok { s.seen = Some(now()) } let c = s.online != ok; s.online = ok; if c && ok { s.outdated = true } c }; if changed { println!("the PC is {}", if ok { "reachable" } else { "not reachable" }); if ok { self.soon() } e().publish("change", json!({"what": ["peer", "projects", "shorts", "ideas", "channel", "jobs", "today"]})) } }
     fn link_loop(&self) {
         let mut delay = 5.; while !self.stopping.rung() {
             if !self.laptop() { self.stop_ssh(); self.link.wait(10.); self.link.quiet(); continue } self.connect(); if self.check() { delay = 5.; self.link.wait(ONLINE_POLL as f64); self.link.quiet(); continue }
@@ -98,30 +98,25 @@ impl Peer {
     fn event_loop(&self) { while !self.stopping.rung() { if let Some(r) = self.online().filter(|_| self.laptop()) && let Ok(a) = r.call("GET", "/api/events", None, &[], 90) && a.status == 200 { lock(&self.s).outdated = true; self.relay(a) } self.stopping.wait(2.); } }
     fn relay(&self, a: Answer) { let mut r = a.from; let (mut l, mut name, mut data) = (String::new(), String::from("message"), String::new()); while !self.stopping.rung() { l.clear(); if r.read_line(&mut l).unwrap_or(0) == 0 { return } let t = l.trim_end_matches(['\r', '\n']); if let Some(n) = t.strip_prefix("event:") { name = n.trim().into() } else if let Some(d) = t.strip_prefix("data:") { data += d.trim() } else if t.is_empty() && !data.is_empty() { if let Ok(v) = serde_json::from_str::<Value>(&data) { self.on_event(&name, v) } name = "message".into(); data.clear() } } }
     fn on_event(&self, name: &str, d: Value) {
-        if !matches!(name, "change" | "job" | "render" | "toast" | "light") || !d.is_object() { return } if name == "change" { lock(&self.s).outdated = true; if d.a("what").contains(&json!("projects")) { self.request_sync(sync::SETTLE + 1.) } }
+        if !matches!(name, "change" | "job" | "render" | "toast" | "light") || !d.is_object() { return } if name == "change" { lock(&self.s).outdated = true; self.soon() }
         if name == "toast" && d.b("desktop") { // shown here too, unless the PC says someone is using it right now
             let there = self.online().and_then(|r| r.call("GET", "/api/peer/presence", None, &[], 8).ok()).and_then(|mut a| serde_json::from_slice::<Value>(&a.whole().ok()?).ok()).is_some_and(|v| v["in_use"] == true); if !there { e().notify.show_remote(&d) } }
         e().publish(name, d)
     }
 
-    // ── Sync, waiting jobs, previews ──────────────────────────────────────
+    // ── Copies of the PC's answers, waiting jobs, previews ────────────────
     /// Fetch what the window reads, so there is something to show when the PC goes off, seen or not.
     fn keep_copies(&self, r: &Remote) -> io::Result<()> {
         lock(&self.s).outdated = false; let mut projects = Value::Null; for p in ["/api/state", "/api/projects", "/api/shorts", "/api/ideas", "/api/channel", "/api/jobs"] { let d = self.fetch(r, p)?; if p == "/api/projects" { projects = d } }
         for p in projects.a("projects") { let path = format!("/api/projects/{}", quote(p.s("id"), "")); if self.cached(&path).is_none_or(|c| c.0["updated"] != p["updated"]) { self.fetch(r, &path)?; } } Ok(())
     }
     fn fetch(&self, r: &Remote, path: &str) -> io::Result<Value> { let mut a = r.call("GET", path, None, &[], 60)?; let b = a.whole()?; if a.status != 200 { return Ok(Value::Null) } let d: Value = serde_json::from_slice(&b).unwrap_or_default(); self.store(path, &d); Ok(d) }
-    /// One round. (it ran to the end, something was left for the next one)
-    fn sync_now(&self, r: &Remote) -> Result<(bool, bool), Trouble> {
-        let told = |on: bool| { lock(&self.s).syncing = on; e().publish("change", json!({"what": ["peer"]})) }; let c = &e().config; let mut g = lock(&self.syncer); let y = g.get_or_insert_with(|| Syncer::new(&e().projects, &c.data, &c.cache, e().machine(), &self.pc())); y.pc = self.pc(); told(true);
-        let out = y.sync(r, &|p| e().library.invalidate(Some(p))); { let mut t = json!({"last_sync": y.state["last_sync"], "conflicts": y.state["conflicts"], "deleted": y.state["deleted"], "problems": y.state["problems"]}); t["problem"] = json!(y.problem); lock(&self.s).told = t } let busy = y.busy; told(false); let ran = out?; if ran && busy { self.request_sync(sync::SETTLE + 1.) } Ok((ran, busy))
-    }
-    fn sync_loop(&self) {
+    fn round_loop(&self) {
         while !self.stopping.rung() {
-            let due = { let mut s = lock(&self.s); let d = s.sync_at; if d.is_some_and(|d| d <= Instant::now()) { s.sync_at = None } d }; if due.is_none_or(|d| d > Instant::now()) { let t = due.map_or(SYNC_EVERY as f64, |d| d.saturating_duration_since(Instant::now()).as_secs_f64().min(SYNC_EVERY as f64)); if self.sync.wait(t) { self.sync.quiet(); continue } if due.is_some() { continue } }
+            if !std::mem::take(&mut lock(&self.s).due) && self.round.wait(ROUND_EVERY as f64) { self.round.quiet(); continue }
             let Some(r) = self.online().filter(|_| self.laptop()) else { continue };
-            // Waiting jobs go only once the PC has the files they were made with
-            let done = (|| -> Result<(), Trouble> { if self.sync_now(&r)? == (true, false) { self.hand_over(&r)? } let old = lock(&self.s).outdated; if old { self.keep_copies(&r)? } Ok(()) })(); match done { Err(Trouble::Io(x)) if is_remote(&x) => self.link.ring(), Err(x) => println!("sync: {x}"), Ok(()) => {} }
+            let done = (|| -> io::Result<()> { self.hand_over(&r)?; let old = lock(&self.s).outdated; if old { self.keep_copies(&r)? } Ok(()) })(); match done { Err(x) if is_remote(&x) => self.link.ring(), Err(x) => println!("peer: {x}"), Ok(()) => {} }
+            self.stopping.wait(1.); // the PC can report many changes at once
         }
     }
     /// Send the jobs that waited for the PC. The PC drops a repeat of the same key.
@@ -136,10 +131,9 @@ impl Peer {
 
     // ── Status ────────────────────────────────────────────────────────────
     pub fn status(&self) -> Value {
-        let s = lock(&self.s); if self.laptop() { let t = &s.told; let list = |k: &str, f: fn(&Value) -> String| t.a(k).iter().map(f).collect::<Vec<_>>();
-            return json!({"name": self.pc(), "online": s.online, "last_seen": s.seen, "last_sync": t["last_sync"], "syncing": s.syncing, "conflicts": t.a("conflicts").len(), "conflict_files": list("conflicts", |c| format!("{} ({})", c.s("path"), c.s("side"))), "deleted": list("deleted", |d| format!("{} (gone on the {})", d.s("path"), d.s("on"))), "problem": if t["problem"].is_string() { t["problem"].clone() } else { t.a("problems").first().cloned().unwrap_or_default() }}) }
+        let s = lock(&self.s); if self.laptop() { return json!({"name": self.pc(), "online": s.online, "last_seen": s.seen}) }
         let host = e().config.get("peer").s("ssh_host").to_string(); let n = or(s.laptop.s("name"), &host); if n.is_empty() { return Value::Null } let at = s.laptop.f("at").unwrap_or(0.);
-        json!({"name": n, "online": unix() - at < 3. * ONLINE_POLL as f64, "last_seen": if at > 0. { chrono::DateTime::from_timestamp(at as i64, 0).map_or(Value::Null, |t| t.with_timezone(&chrono::Local).format("%Y-%m-%dT%H:%M:%S%:z").to_string().into()) } else { Value::Null }, "last_sync": null, "syncing": false, "conflicts": 0})
+        json!({"name": n, "online": unix() - at < 3. * ONLINE_POLL as f64, "last_seen": if at > 0. { chrono::DateTime::from_timestamp(at as i64, 0).map_or(Value::Null, |t| t.with_timezone(&chrono::Local).format("%Y-%m-%dT%H:%M:%S%:z").to_string().into()) } else { Value::Null }, })
     }
 
     // ── /api/peer/* (both machines) ───────────────────────────────────────
@@ -147,7 +141,7 @@ impl Peer {
         let (path, q) = full.split_once('?').unwrap_or((full, "")); if let Some(n) = head(h, "x-phantom-peer").filter(|n| !n.is_empty()) { let n = cut(&n, 64); let mut s = lock(&self.s); let old = std::mem::take(&mut s.laptop); let saved = old.f("saved").unwrap_or(0.); let write = unix() - saved > 60. || old["name"] != *n; s.laptop = json!({"name": n, "at": unix(), "saved": if write { unix() } else { saved }}); if write { let _ = write_json(&e().config.data.join("peer-laptop.json"), &s.laptop, 2); } }
         match (method, path) {
             ("GET", "/api/peer/hello") => say(200, json!({"name": e().machine(), "time": unix()})), ("GET", "/api/peer/presence") => say(200, json!({"in_use": in_use()})), ("POST", "/api/peer/run") => match body.all(4 << 20) { Ok(b) => self.run(&b), Err(_) => say(400, json!({"error": "Bad request."})) }, ("GET", "/api/peer/previews" | "/api/peer/preview") => e().previews.serve(path, &query(q)),
-            _ => { let c = &e().config; let r = sync::serve(method, full, h, body, &e().projects, self.hashes.get().unwrap(), &c.data.join("sync-backups"), &|p| e().library.invalidate(Some(p))); let _ = io::copy(body, &mut io::sink()); r } // a refused upload still has to be read, or the laptop sees a cut line, not the reason
+            _ => say(404, json!({"error": "Not found."})),
         }
     }
     /// Run a laptop's waiting request here, at most once per key.
@@ -168,15 +162,15 @@ impl Peer {
         let mut given: Option<Vec<u8>> = None; let own = |b: &[u8]| { let (s, v) = local(method, full, b); say(s, v) };
         if method == "POST" && ["/api/refresh", "/api/jobs", "/api/recordings/assign", "/api/light"].contains(&path) {
             let raw = match body.all(4 << 20) { Ok(b) => b, Err(_) => return Some(say(413, json!({"error": "That is too big."}))) }; let want: Value = serde_json::from_slice(&raw).unwrap_or_default();
-            if path == "/api/recordings/assign" && want["file"].as_str().is_some_and(|f| !f.contains('/') && e().videos.join(f).is_file()) { let a = own(&raw); self.local_changed(); return Some(a) }
-            if path == "/api/light" { let u = want.s("url").split('?').next().unwrap_or("").strip_prefix("/media/").and_then(|u| u.split_once('/')).map(|(a, b)| (unquote(a), unquote(b))); if u.is_some_and(|(a, b)| library::file(&a, &b).is_ok()) { return Some(own(&raw)) } }
-            if path == "/api/refresh" { self.refresh(); if want["what"] == "sync" || want["what"] == "status" && online.is_none() { return Some(say(200, json!({"ok": true}))) } } if online.is_none() || path == "/api/jobs" && want["where"] == "local" { return Some(own(&raw)) } given = Some(raw)
+            if path == "/api/recordings/assign" && want["file"].as_str().is_some_and(|f| !f.contains('/') && e().videos.join(f).is_file()) { if online.is_none() { return Some(pc_off()) } return Some(own(&raw)) }
+            if path == "/api/refresh" { self.refresh(); if want["what"] == "peer" || want["what"] == "status" && online.is_none() { return Some(say(200, json!({"ok": true}))) } } if online.is_none() || path == "/api/jobs" && want["where"] == "local" { return Some(own(&raw)) } given = Some(raw)
         }
         if let Some(r) = online {
             let b = match given { Some(b) => b, None => match body.all(64 << 20) { Ok(b) => b, Err(_) => return Some(say(413, json!({"error": "That is too big."}))) } }; match self.proxy(&r, method, full, h, &b) { Ok(a) => return Some(a), Err(x) => { self.link.ring(); self.set_online(false); if method != "GET" { return Some(if sent(&x) == Some(true) { say(502, json!({"error": "The PC went away. Check whether it happened before trying again."})) } else { say(503, json!({"error": "The PC just went offline. Try again."})) }) } } } }
         if method == "GET" { return self.offline(full, path, &p) }
+        if p[1] == "projects" || path == "/api/recordings/assign" { return Some(pc_off()) } // the videos are on the PC's disk
         if method == "PATCH" && p.len() > 2 && matches!(p[1], "shorts" | "ideas") { let raw = body.all(4 << 20).unwrap_or_default(); let a = own(&raw); if a.status < 300 { let f = self.dir().join(format!("{}-patches.json", p[1])); let mut all = read_cache(&f); let k = p[2..].join("/"); if !all[&k].is_object() { all[&k] = json!({}) } if let Ok(Value::Object(o)) = serde_json::from_slice(&raw) { for (n, v) in o { all[&k][n] = v } let _ = write_json(&f, &all, 2); } } return Some(a) }
-        self.local_changed(); None
+        None
     }
     fn proxy(&self, r: &Remote, method: &str, full: &str, h: &[(String, String)], body: &[u8]) -> io::Result<Reply> {
         let pass: Vec<(String, String)> = h.iter().filter(|x| !["host", "origin", "referer", "connection", "content-length", "accept-encoding", "x-phantom", "x-phantom-local", "x-phantom-peer", "transfer-encoding", "keep-alive", "expect"].contains(&x.0.to_lowercase().as_str())).cloned().collect(); let mut a = r.call(method, full, if body.is_empty() { None } else { Some(body) }, &pass, 120)?; let path = full.split('?').next().unwrap_or("");
@@ -190,7 +184,7 @@ impl Peer {
     fn store(&self, full: &str, d: &Value) { let _ = write_json(&self.file(full), &json!({"at": now(), "data": d}), 0); }
     fn cached(&self, full: &str) -> Option<(Value, Value)> { let mut c = read_cache(&self.file(full)); if c.get("data").is_some() { Some((c["data"].take(), c["at"].take())) } else { None } }
     /// The PC's state with this machine's own name, settings and jobs.
-    fn merge(&self, mut d: Value) -> Value { let mut l = e().state(); let mut j = l.a("jobs").to_vec(); j.extend(d.a("jobs").iter().cloned()); d["jobs"] = j.into(); if d["counts"].is_object() { d["counts"]["jobs"] = (d["counts"].i("jobs") + l["counts"].i("jobs")).into() } d["machine"] = l["machine"].take(); d["settings"] = l["settings"].take(); d }
+    fn merge(&self, mut d: Value) -> Value { let mut j = e().jobs.list(); let own = j.iter().filter(|j| super::jobs::is_active(j) || j["status"] == "needs_answer").count(); j.extend(d.a("jobs").iter().cloned()); d["jobs"] = j.into(); if d["counts"].is_object() { d["counts"]["jobs"] = (d["counts"].i("jobs") + own as i64).into() } d["machine"] = e().machine_state(); d["settings"] = e().config.settings(); d }
     /// The last known answer, with what was changed here since laid over it.
     fn offline(&self, full: &str, path: &str, p: &[&str]) -> Option<Reply> {
         let c = self.cached(full); let old = |mut d: Value, at: Value| { d["stale"] = true.into(); d["stale_since"] = at; Some(say(200, d)) };
@@ -198,20 +192,18 @@ impl Peer {
         if p[1] == "jobs" { return Some(say(503, json!({"error": "The PC is off, so its job log can't be read."}))) } let (mut d, at) = c?;
         d["render"] = Value::Null; if let Some(l) = d["projects"].as_array_mut() { for x in l { x["render"] = Value::Null } } // nobody knows how far the PC's are now
         match p[1] {
-            "projects" if p.len() == 2 => { let mut mine = e().library.list(); let mut out = vec![]; for mut x in d.a("projects").to_vec() { if let Some(i) = mine.iter().position(|m| m["id"] == x["id"]) { let m = mine.remove(i); for k in ["title", "title_reviewed", "thumb"] { if util::full(&m[k]) { x[k] = m[k].clone() } } } out.push(x) } out.extend(mine); d["projects"] = out.into() } // the rest were made here while the PC was off
-            "projects" => if let (200, l) = local("GET", full, &[]) { for (k, v) in l.as_object().into_iter().flatten() { if ["title", "title_reviewed", "titles", "cuts", "has_cuts", "has_mistakes", "mistakes", "has_outline", "thumb", "thumbnails"].contains(&k.as_str()) || k.starts_with("outline") || k.starts_with("metadata") { d[k] = v.clone() } }
-                let mut mine = l.a("files").to_vec(); if let Some(f) = d["files"].as_array_mut() { for x in f.iter_mut() { if let Some(i) = mine.iter().position(|m| m["name"] == x["name"]) { *x = mine.remove(i) } } f.extend(mine) } },
             "shorts" | "ideas" => { let all = read_cache(&self.dir().join(format!("{}-patches.json", p[1]))); if let Some(rows) = d[if p[1] == "shorts" { "clips" } else { "ideas" }].as_array_mut() { for r in rows { let k = if p[1] == "shorts" { format!("{}/{}", r.s("project"), r.s("id")) } else { r.s("id").into() }; if let Some(o) = all[&k].as_object() { for (n, v) in o { r[n] = v.clone() } } } } } _ => {}
         } if p[1] == "projects" { renders_here(&mut d, p.len() == 2) } old(d, at)
     }
 
     // ── Videos and pictures ───────────────────────────────────────────────
     fn media(&self, method: &str, full: &str, h: &[(String, String)], p: &[&str]) -> Option<Reply> {
-        let rel = p[1..].join("/"); let here = sync::resolve(&e().projects, &rel).ok()?; if here.is_file() || !matches!(method, "GET" | "HEAD") { return None } let thumb = p[0] == "thumb"; let saved = self.dir().join(format!("thumb-{}", &hex(&Sha256::digest(full))[..24])); let kind = |t: String, b: Vec<u8>| Reply { status: 200, headers: vec![("Content-Type".into(), t), ("Content-Length".into(), b.len().to_string())], body: Body::Bytes(b) };
+        let rel = p[1..].join("/"); if !matches!(method, "GET" | "HEAD") { return None } let thumb = p[0] == "thumb"; let saved = self.dir().join(format!("thumb-{}", &hex(&Sha256::digest(full))[..24])); let kind = |t: String, b: Vec<u8>| Reply { status: 200, headers: vec![("Content-Type".into(), t), ("Content-Length".into(), b.len().to_string())], body: Body::Bytes(b) };
         if let Some(r) = self.online() { match self.proxy(&r, method, full, h, &[]) { Ok(mut a) => { if thumb && a.status == 200 && let Body::Stream(s) = &mut a.body { let mut b = vec![]; if s.read_to_end(&mut b).is_ok() { let _ = fs::write(&saved, &b); let _ = fs::write(saved.with_extension("type"), head(&a.headers, "content-type").unwrap_or("image/jpeg".into())); a.body = Body::Bytes(b); return Some(a) } } else { return Some(a) } } Err(_) => { self.link.ring(); self.set_online(false) } } }
         if thumb { return Some(match fs::read(&saved) { Ok(b) => kind(fs::read_to_string(saved.with_extension("type")).unwrap_or("image/jpeg".into()), b), Err(_) => say(404, json!({"error": "The PC is off."})) }) }
         Some(e().previews.copy(&rel).and_then(|f| file(&f, h, "no-cache").ok()).unwrap_or_else(|| say(503, json!({"error": "The PC is off and there is no preview of this video yet."}))))
     }
 }
+fn pc_off() -> Reply { say(503, json!({"error": "The PC is off. The video files are on its disk, so this waits until it's back."})) }
 /// This engine's own answer to a request, past the gateway.
 fn local(method: &str, full: &str, body: &[u8]) -> (u16, Value) { let (path, q) = full.split_once('?').unwrap_or((full, "")); api::handle(method, path, api::Ask { query: &query(q), read: &mut |_| Ok(body.to_vec()) }) }
