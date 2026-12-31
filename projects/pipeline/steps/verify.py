@@ -69,6 +69,10 @@ def verify_final(ctx: PipelineContext) -> None:
     from qc import suite
     results = suite.run_project(ctx.video_dir, {"final", "audio"}, video=final)
     fails = suite.failures(results)
+    ctx.summary.qc_problems = [f"{r.status} {r.check}: {r.detail}" for status in ("FAIL", "WARN")
+                               for part in results.values() for r in part if r.status == status]
+    if not ok:
+        ctx.summary.qc_problems.insert(0, f"FAIL encode integrity: {detail}")
     print(suite.report(results))
     if fails:
         print_warning(f"Render QC: {len(fails)} failure(s) (phantom publish yt will refuse this file; "

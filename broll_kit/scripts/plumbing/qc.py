@@ -9,6 +9,8 @@ Reads research/render-plan.json (windows, face-square runs, span). Checks, on th
     the face inside a window running a frame early/late is a stutter at the cut.
   * layout: research/layout.txt (layout.py on the whole film, run by render.sh) must have no HARD finding
     (layout_codes.HARD: overlapping text, a ring through text, text under the face square, ...).
+  * sound: every AAC frame against the uncompressed mix assemble.py kept (renders/<cut>.mix.flac): a frame the
+    encoder damaged is a pop.
 Writes research/qc.txt; exit 1 when anything fails (render.sh then does not deliver).
 QC_ALLOW_DARK=1 skips the black-frame check for a film that shows dark frames on purpose.
 """
@@ -20,6 +22,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hwenc  # noqa: E402
+import soundcheck  # noqa: E402
 from layout_codes import hard_lines  # noqa: E402
 
 PLAN, FACE = os.environ.get('RENDER_PLAN', 'research/render-plan.json'), 'assets/video/face.mp4'
@@ -161,6 +164,16 @@ def main(video):
         # An edge where the face holds still has no clear match and is skipped: say how many went unchecked, so a
         # PASS isn't read as "every cut checked" (render-issues C2).
         notes.append('only %d of %d cut edges could be checked (the face holds still at the others)' % (checked, eligible))
+    mix = soundcheck.mix_of(video)
+    if os.path.exists(mix):
+        hurt = soundcheck.damaged(video, mix)
+        if hurt is None:
+            problems.append('the sound of the cut does not match its own mix (%s)' % mix)
+        elif hurt:
+            problems.append('sound damaged by the encoder (pops) in %d frame(s) at film %s'
+                            % (len(hurt), ', '.join('%.2f' % (t + s0) for t in hurt[:12])))
+    else:
+        notes.append('no %s: the encoded sound was not checked' % mix)
     lay = 'research/layout.txt'   # layout.py on the whole film (render.sh runs it before Chrome)
     if os.path.exists(lay):
         hard = [' '.join(l.split()) for l in hard_lines(open(lay))]

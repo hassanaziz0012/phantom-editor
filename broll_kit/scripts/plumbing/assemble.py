@@ -23,6 +23,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hwenc  # noqa: E402
+from soundcheck import mix_of  # noqa: E402
 
 PLAN = os.environ.get('RENDER_PLAN', 'research/render-plan.json')
 FACE, PIP = 'assets/video/face.mp4', 'assets/video/pip.mp4'
@@ -274,7 +275,7 @@ def encode(plan, packed, out, s0, s1, audio=True, loc=''):
     v.append('[%s]trim=start=%.3f:end=%.3f,setpts=PTS-STARTPTS%s[vout]' % (cur, s0, s1, upload))
     # ---- audio (inputs 1.. ; built above, before the face-gap and face-square inputs)
     if audio:
-        a_lines.append('%satrim=start=%.3f:end=%.3f,asetpts=PTS-STARTPTS[afin]' % (a_out, s0, s1))
+        a_lines.append('%satrim=start=%.3f:end=%.3f,asetpts=PTS-STARTPTS,asplit[afin][apcm]' % (a_out, s0, s1))
     graph = ';\n'.join(v + a_lines)
     os.makedirs('renders', exist_ok=True)
     with open('renders/assemble-graph.txt', 'w') as f:
@@ -286,7 +287,7 @@ def encode(plan, packed, out, s0, s1, audio=True, loc=''):
     cmd = ['ffmpeg', '-v', 'error', '-y', '-nostdin', '-progress', 'research/assemble-progress.txt'] + venc + pk_args + [
            '-i', packed] + a_args + base_args + pip_args + [
            '-/filter_complex', 'renders/assemble-graph.txt', '-map', '[vout]', '-r', str(fps)] + vargs + (AAC if audio else []) + [
-           '-movflags', '+faststart', '-t', '%.3f' % (s1 - s0), out]
+           '-movflags', '+faststart', '-t', '%.3f' % (s1 - s0), out] + (PCM + [mix_of(out)] if audio else [])
     if os.path.exists('research/assemble-progress.txt'):
         os.remove('research/assemble-progress.txt')
     run(cmd, progress='research/assemble-progress.txt')
@@ -294,6 +295,7 @@ def encode(plan, packed, out, s0, s1, audio=True, loc=''):
 
 
 AAC = ['-map', '[afin]', '-c:a', 'aac', '-aac_tns', '0', '-b:a', '192k']
+PCM = ['-map', '[apcm]', '-c:a', 'flac', '-sample_fmt', 's16']   # the same mix uncompressed, for qc.py (soundcheck.py)
 
 
 # ---------------------------------------------------------------- after a fix: only the changed seconds
@@ -387,11 +389,11 @@ def reassemble(plan, packed, out, old, new, work):
     if old['audio'] != new['audio']:
         sound = os.path.join(work, 'sound.mp4')
         args, lines, label = audio_graph(plan['audio'], 0)
-        lines.append('%satrim=start=%.3f:end=%.3f,asetpts=PTS-STARTPTS[afin]' % (label, s0, s1))
+        lines.append('%satrim=start=%.3f:end=%.3f,asetpts=PTS-STARTPTS,asplit[afin][apcm]' % (label, s0, s1))
         with open(os.path.join(work, 'sound.txt'), 'w') as f:
             f.write(';\n'.join(lines))
         run(['ffmpeg', '-v', 'error', '-y', '-nostdin'] + args + ['-/filter_complex', os.path.join(work, 'sound.txt')] + AAC +
-            ['-t', '%.3f' % (s1 - s0), sound])
+            ['-t', '%.3f' % (s1 - s0), sound] + PCM + [os.path.join(work, 'mix.flac')])
     joined = os.path.join(work, 'joined.mp4')
     run(['ffmpeg', '-v', 'error', '-y', '-nostdin', '-f', 'concat', '-safe', '0', '-i', lst, '-i', sound, '-map', '0:v:0', '-map', '1:a:0',
          '-c', 'copy', '-movflags', '+faststart', joined])
@@ -399,6 +401,8 @@ def reassemble(plan, packed, out, old, new, work):
     if sorted(p for p, _ in got) != sorted(p for p, _ in had):   # every frame there, each at its own time
         raise ValueError('the joined film does not have the same frame times as the last cut')
     os.replace(joined, out)
+    if sound != out:
+        os.replace(os.path.join(work, 'mix.flac'), mix_of(out))
     return sum(z - a for a, z in todo)
 
 

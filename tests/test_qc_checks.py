@@ -264,3 +264,18 @@ def test_short_suite_runs_on_a_clean_short(tmp_path, clip):
     assert results["short.b1_2.av_duration"].status == PASS
     assert results["short.b1_2.frames"].status == PASS
     assert not [r for r in results.values() if r.failed], [r for r in results.values() if r.failed]
+
+
+def test_encoded_sound_catches_one_damaged_frame(tmp_path):      # A12
+    x = speechlike(30, seed=5)
+    src = write_wav(tmp_path / "mix.wav", x)
+    good, bad = tmp_path / "good.m4a", tmp_path / "bad.m4a"
+    ffmpeg("-i", str(src), "-c:a", "aac", "-aac_tns", "0", "-b:a", "192k", str(good))
+    assert C.encoded_sound("x", good, src).status == PASS
+    hurt = x.copy()
+    hurt[12 * RATE:12 * RATE + 1024] += 0.15 * np.sin(np.arange(1024) * 0.9).astype(hurt.dtype)   # one 21 ms burst
+    ffmpeg("-i", str(write_wav(tmp_path / "hurt.wav", hurt)), "-c:a", "aac", "-aac_tns", "0", "-b:a", "192k", str(bad))
+    r = C.encoded_sound("x", bad, src)
+    assert r.status == FAIL and all(abs(t - 12) < 0.05 for t in r.data["at"]), r.detail
+    other = write_wav(tmp_path / "other.wav", speechlike(30, seed=6))
+    assert C.encoded_sound("x", good, other).status == SKIP

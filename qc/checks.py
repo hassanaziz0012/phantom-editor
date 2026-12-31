@@ -143,6 +143,20 @@ def true_peak(check: str, path: Path, ceiling: float = -1.0) -> Result:
     return _guard(check, ("A8",), run)
 
 
+def encoded_sound(check: str, video: Path, source: Path) -> Result:
+    """No AAC frame of the file was damaged by the encoder (A12): compared with the uncompressed audio it came from."""
+    def run():
+        from broll_kit.scripts.plumbing import soundcheck
+        hurt = soundcheck.damaged(str(video), str(source))
+        if hurt is None:
+            return Result(check, SKIP, f"{source.name} isn't this file's sound (spliced or mixed since)", ("A12",))
+        if hurt:
+            return Result(check, FAIL, f"{len(hurt)} frame(s) damaged by the AAC encoder (pops) at "
+                          f"{', '.join(f'{t:.2f}s' for t in hurt[:8])}", ("A12",), {"at": hurt})
+        return Result(check, PASS, f"every AAC frame matches {source.name}", ("A12",))
+    return _guard(check, ("A12",), run)
+
+
 def encode_stamp(check: str, path: Path, relight_requested: bool | None) -> Result:
     """final.mp4 says what its encode really did (comment tag, written by the pipeline). --relight once fell back to
     a plain encode while the log said relight was on (E2), and was skipped because final.mp4 existed (E1)."""
@@ -328,8 +342,8 @@ def audio_dropouts(check: str, raw: Path, processed: Path, win: float = 0.002, f
       per chunk without -D silenced 30 ms at every chunk start (A2). (Longer silences in a pause, around a click
       or a breath, are noise reduction doing its job and are ignored.)
     * `.word_ends`: holes where the raw audio fades out under the hole: DeepFilterNet itself mutes or chops the
-      tail of a word as the raw audio drops towards the room noise. Present in every project so far and never noticed by ear: a WARN with
-      the times, to listen to.
+      tail of a word as the raw audio drops towards the room noise. A few per video are normal; dozens came
+      with the crackle of A2b. A WARN with the times, to listen to.
     * `.recording`: holes the raw recording already has (a dropped audio packet in OBS; DeepFilterNet smears it
       up to 30 ms earlier): a WARN with their times in the cut."""
     def run():

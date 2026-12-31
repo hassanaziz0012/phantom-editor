@@ -68,6 +68,9 @@ def test_only_the_changed_seconds(film, capsys):
     cut = root / "renders/broll.mp4"
     asm.main("renders/packed.mp4", "renders/broll.mp4")
     first = frame_hashes(cut)
+    sys.modules.pop("soundcheck", None)
+    soundcheck = importlib.import_module("soundcheck")
+    assert soundcheck.damaged(str(cut), soundcheck.mix_of(str(cut))) == [], "the cut's sound differs from the mix kept for QC"
 
     packed(root, ["0", "200", "120"])   # scene 2 (3.5-5.0 s) looks different now
     asm.main("renders/packed.mp4", "renders/broll.mp4")
