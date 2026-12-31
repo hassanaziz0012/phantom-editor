@@ -23,19 +23,26 @@ OLD = 3600  # seconds: well past the time a file has to be still
 
 # Stands in for Python in the engine's repo: the sheet and the channel come from files in $FAKE
 FAKE_PYTHON = """#!{python}
-import json, os, sys
+import fcntl, json, os, sys
 root, module = os.environ["FAKE"], sys.argv[sys.argv.index("shared.launch") + 1]
 if module == "app.sheets_worker":
     asked = json.load(sys.stdin)
     open(root + "/asked.jsonl", "a").write(json.dumps(asked) + "\\n")
     if os.path.exists(root + "/sheet-down"): sys.exit("no network")
-    tabs = json.load(open(root + "/sheet.json"))
+    sheet = os.path.realpath(root + "/sheet.json")   # two machines can share one
+    fcntl.flock(turn := open(sheet + ".lock", "w"), fcntl.LOCK_EX)
+    tabs = json.load(open(sheet))
     done = []
     for edit in asked["edits"]:
+        if edit["field"] == "new row":
+            if not any(all(row.get(k) == v for k, v in edit["key"].items()) for row in tabs["ideas"]):
+                tabs["ideas"].append({{**edit["key"], "source type": edit["value"], "decision": "", "reason": ""}})
+            done.append(edit["id"]); continue
         for row in tabs[edit["tab"]]:
             if all(row.get(k) == v for k, v in edit["key"].items()):
                 row[edit["field"]] = edit["value"]; done.append(edit["id"])
-    json.dump(tabs, open(root + "/sheet.json", "w"))
+    with open(sheet + ".new", "w") as f: json.dump(tabs, f)
+    os.replace(sheet + ".new", sheet)
     print(json.dumps({{"written": done, "missing": [e["id"] for e in asked["edits"] if e["id"] not in done], **tabs}}))
 else:
     print(open(root + "/channel.json").read())

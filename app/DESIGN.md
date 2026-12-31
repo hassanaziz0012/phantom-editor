@@ -176,6 +176,8 @@ Keep the existing reduced-motion rule.
 - **Dialogs, palette, menus:** `--container-high`. **Toasts:** bottom right, with Undo where possible.
 - **Zoom bar** (only while zoomed): bottom center on `--container-high`, 48 high, the same size on the screen at any zoom. Toasts shrink
   to one line at the top then, so they don't cover the window.
+- **Adding an idea** (Ideas): a quiet button with a plus, left of the source list. The dialog is 560 wide: the idea at 16 on 102 high, notes on 62, then a text
+  button at the left and at most two at the right, the usual one in `--primary`. What he typed survives closing it. Over 400 letters an idea shows at 22 on the card.
 - **Empty states:** one icon tile, one sentence, one button.
 
 ## Screens

@@ -70,6 +70,7 @@ fn route(method: &str, p: &[&str], mut ask: Ask) -> Res<Option<Value>> {
         ("GET", ["shorts"]) => e.sheets.shorts(),
         ("PATCH", ["shorts", v, c]) => { e.sheets.edit_short(v, c, &ask.json()?)?; e.sheets.clips().into_iter().find(|x| x["project"] == *v && x["id"] == *c).ok_or(Fail::Gone)? }
         ("GET", ["ideas"]) => e.sheets.ideas(),
+        ("POST", ["ideas"]) => e.sheets.add_idea(&ask.json()?)?,
         ("PATCH", ["ideas", id]) => { e.sheets.edit_idea(id, &ask.json()?)?; e.sheets.idea_list().into_iter().find(|x| x["id"] == *id).ok_or(Fail::Gone)? }
         ("GET", ["channel"]) => e.channel.get(),
         ("GET", ["update"]) => e.updates.status(),

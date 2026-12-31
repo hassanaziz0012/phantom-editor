@@ -7,7 +7,7 @@ import { Today, TodayPage, Why } from "today.slint";
 import { Videos, VideosPage } from "videos.slint";
 import { Video, Upload, VideoPage, UploadPage } from "video.slint";
 import { Shorts, ShortsPage, Batch } from "shorts.slint";
-import { Ideas, IdeasPage } from "ideas.slint";
+import { Ideas, IdeasPage, AddIdea } from "ideas.slint";
 import { Channel, ChannelPage } from "channel.slint";
 import { Jobs, Commands, JobsPage, CommandsPage } from "jobs.slint";
 import { Settings, SettingsPage } from "settings.slint";
@@ -55,6 +55,7 @@ export component App inherits Window {
             if Play.full: FullPlayer { width: 100%; height: 100%; }
             if Shell.over == "confirm": Confirm { width: 100%; height: 100%; }
             if Shell.over == "new": NewVideo { width: 100%; height: 100%; }
+            if Shell.over == "idea": AddIdea { width: 100%; height: 100%; }
             if Shell.over == "palette": Palette { width: 100%; height: 100%; }
             if Shell.over == "batch": Batch { width: 100%; height: 100%; }
             if Shell.over == "keys": KeySheet { width: 100%; height: 100%; }

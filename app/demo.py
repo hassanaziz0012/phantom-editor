@@ -387,6 +387,11 @@ def sheet(root: Path, request: dict) -> dict:
     tabs = json.loads((root / "sheet.json").read_text())
     written = []
     for edit in request["edits"]:
+        if edit["field"] == "new row":
+            if not any(all(row.get(k) == v for k, v in edit["key"].items()) for row in tabs["ideas"]):
+                tabs["ideas"].append({**edit["key"], "source type": edit["value"], "score": "", "formats": "", "decision": "", "reason": ""})
+            written.append(edit["id"])
+            continue
         for row in tabs[edit["tab"]]:
             if all(row.get(k) == v for k, v in edit["key"].items()):
                 row[edit["field"]] = edit["value"]
