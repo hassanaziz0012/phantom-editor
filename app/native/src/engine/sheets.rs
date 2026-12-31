@@ -11,9 +11,18 @@ use std::{collections::{HashMap, HashSet}, fs, os::unix::fs::MetadataExt, path::
 
 const RETRY: [u64; 4] = [30, 60, 300, 600];
 const MAX_TRIES: i64 = 5; // for one edit the sheet accepts but that doesn't show up afterwards
+const MINE: &str = "My idea"; // the source type of an idea he typed in himself
+const NEW: &str = "new row"; // the field of a waiting edit that adds its row
 
 pub fn idea_id(idea: &str, source: &str) -> String { hex(&Sha1::digest(format!("{}\n{}", idea.trim(), source.trim())))[..16].into() }
 fn number(v: &Value) -> Value { match v { Value::Number(n) => n.as_f64(), Value::String(s) => s.trim().parse::<f64>().ok(), _ => None }.map_or(Value::Null, |n| if n.fract() == 0. && n.abs() < 1e15 { json!(n as i64) } else { json!(n) }) }
+/// An idea's words alone, to tell whether it's there already. Same rule as normalize_idea_text (ideas/export_ideas_to_sheet.py).
+fn bare(t: &str) -> String { t.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ") }
+/// What he typed, without what a cell or a terminal can't take.
+fn typed(v: &Value, what: &str, most: usize) -> Res<String> {
+    let Some(t) = v.as_str().or(v.is_null().then_some("")) else { return no(format!("{what} must be text.")) }; let t = t.replace("\r\n", "\n").replace(|c: char| c.is_control() && c != '\n' && c != '\t', ""); let t = t.trim(); let n = t.chars().count();
+    if n > most { return no(format!("{what} has {n} characters. {most} is the most.")) } Ok(t.into())
+}
 /// "00:05.0-00:12.5, 01:00.0-01:20.0" as [{"start","end"}] in seconds.
 fn segments(t: &str) -> Vec<Value> { t.split(',').filter_map(|p| { let (a, b) = p.trim().split_once('-')?; if b.is_empty() { return None } Some(json!({"start": parse_time(a)?, "end": parse_time(b)?})) }).collect() }
 
@@ -30,7 +39,7 @@ impl Sheets {
     }
     // ── Reading ───────────────────────────────────────────────────────────
     /// The copy with the waiting edits laid over it.
-    fn rows(&self, tab: &str) -> Vec<Value> { let mut s = lock(&self.s); let edits: Vec<Value> = s.queue.iter().filter(|q| q["tab"] == tab).cloned().collect(); let mut rows = s.rows(tab).clone(); drop(s); for q in &edits { for r in rows.iter_mut().filter(|r| matches(q, r)) { r[q.s("field")] = q["value"].clone() } } rows }
+    fn rows(&self, tab: &str) -> Vec<Value> { let mut s = lock(&self.s); let edits: Vec<Value> = s.queue.iter().filter(|q| q["tab"] == tab).cloned().collect(); let mut rows = s.rows(tab).clone(); drop(s); for q in &edits { if q["field"] == NEW { if !rows.iter().any(|r| matches(q, r)) { rows.push(json!({"idea": q["key"]["idea"], "source": q["key"]["source"], "source type": q["value"]})) } continue } for r in rows.iter_mut().filter(|r| matches(q, r)) { r[q.s("field")] = q["value"].clone() } } rows }
     fn envelope(&self, key: &str, list: Vec<Value>) -> Value { let s = lock(&self.s); json!({key: list, "synced_at": s.synced, "pending_writes": s.queue.len(), "error": s.error}) }
     pub fn synced(&self) -> Option<String> { lock(&self.s).synced.clone() }
     /// (error, since when, waiting edits)
@@ -55,6 +64,20 @@ impl Sheets {
         let Some(o) = c.as_object().filter(|o| !o.is_empty() && o.keys().all(|k| k == "decision" || k == "reason")) else { return no("Only the decision and the reason can be changed.") };
         if o.values().any(|v| !v.is_null() && !v.is_string()) { return no("The decision and the reason must be text.") } if !["", "Yes", "No", "Maybe"].contains(&c.s("decision")) { return no("Choose Yes, No or Maybe.") }
         let row = self.rows("ideas").into_iter().find(|r| idea_id(r.s("idea"), r.s("source")) == id).ok_or(Fail::Gone)?; { let mut s = lock(&self.s); for (k, v) in o { add(&mut s, "ideas", json!({"idea": row.s("idea").trim(), "source": row.s("source").trim()}), k, v.text().trim(), row.s(k)) } } self.edited("ideas"); Ok(())
+    }
+    /// An idea of his own: a new row in the sheet, so it's on every machine and goes the same way as the others. The note is its source.
+    pub fn add_idea(&self, c: &Value) -> Res<Value> {
+        let idea = typed(&c["idea"], "The idea", 2000)?; let note = typed(&c["note"], "The note", 5000)?; if bare(&idea).is_empty() { return no("Write the idea first.") } if !["", "Yes", "No", "Maybe"].contains(&c.s("decision")) { return no("Choose Yes, No or Maybe.") }
+        let words = bare(&idea); if self.idea_list().iter().any(|i| bare(i.s("idea")) == words) { return clash("That idea is already in your list.") }
+        { let mut s = lock(&self.s); let key = json!({"idea": idea, "source": note}); add(&mut s, "ideas", key.clone(), NEW, MINE, ""); if !c.s("decision").is_empty() { add(&mut s, "ideas", key, "decision", c.s("decision"), "") } } self.edited("ideas");
+        let id = idea_id(&idea, &note); self.idea_list().into_iter().find(|i| i["id"] == *id).ok_or(Fail::Gone)
+    }
+    /// Give an idea of his that isn't in the sheet yet to the other machine, with what was decided on it. `give` gets those edits (none: it's in the sheet) and says
+    /// whether they were taken. Nothing is written from here meanwhile, so only one of the two writes them. None: a trip to the sheet is going on right now.
+    pub fn hand_new<E>(&self, id: &str, give: impl FnOnce(&[Value]) -> Result<bool, E>) -> Option<Result<bool, E>> {
+        let _trip = match self.trip.try_lock() { Ok(t) => t, Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(), Err(_) => return None }; let of = |q: &&Value| q["tab"] == "ideas" && idea_id(q["key"].s("idea"), q["key"].s("source")) == id;
+        let mine: Vec<Value> = { let s = lock(&self.s); if s.queue.iter().filter(of).any(|q| q["field"] == NEW) { s.queue.iter().filter(of).cloned().collect() } else { vec![] } }; let r = give(&mine);
+        if matches!(r, Ok(true)) && !mine.is_empty() { lock(&self.s).queue.retain(|q| !mine.iter().any(|m| m["id"] == q["id"])); self.save_queue() } Some(r)
     }
     fn edited(&self, tab: &str) { self.save_queue(); e().publish("change", json!({"what": [tab, "today"]})); self.flush_soon(2) }
     fn save_queue(&self) { let s = lock(&self.s); let _ = write_json(&self.file, &json!({"edits": s.queue}), 2); }
@@ -82,7 +105,7 @@ impl Sheets {
             if verdicts == s.verdicts { differs |= s.shorts != reply.a("shorts"); s.shorts = reply.a("shorts").to_vec() } // an approval that landed during this trip may be missing from what it read
             differs |= s.ideas != reply.a("ideas"); s.ideas = reply.a("ideas").to_vec(); s.synced = Some(now()); s.error = None; s.failing = None; s.failures = 0; (differs, s.queue.iter().any(|q| q["field"] != "status") || s.edits != seen) };
         self.save_queue(); self.save_cache(); drop(trip);
-        for q in lost { let idea = q["tab"] == "ideas"; let what = q["key"].as_object().and_then(|k| k.values().next()).map_or(String::new(), |v| cut(v.text(), 80)); e().notify.toast("Change not saved", &format!("That {} is no longer in the sheet: {what}", if idea { "idea" } else { "Short" }), Some(if idea { "/ideas" } else { "/shorts/pick" }), "warning") }
+        for q in lost { let idea = q["tab"] == "ideas"; if q["field"] == NEW { e().notify.toast("Idea not saved", &format!("The sheet didn't take it: {}", cut(q["key"].s("idea"), 200)), Some("/ideas"), "error"); continue } let what = q["key"].as_object().and_then(|k| k.values().next()).map_or(String::new(), |v| cut(v.text(), 80)); e().notify.toast("Change not saved", &format!("That {} is no longer in the sheet: {what}", if idea { "idea" } else { "Short" }), Some(if idea { "/ideas" } else { "/shorts/pick" }), "warning") }
         if changed { e().publish("change", json!({"what": ["shorts", "ideas", "today"]})) } if waiting { self.flush_soon(2) }
     }
     fn failed(&self, error: &str) {
@@ -134,5 +157,6 @@ fn plain_error(t: &str) -> String {
 }
 #[cfg(test)] mod tests { use super::*;
     #[test] fn small() { assert_eq!(number(&json!("9")), json!(9)); assert_eq!(number(&json!("41.5")), json!(41.5)); assert_eq!(number(&json!("")), Value::Null); assert_eq!(segments("00:05.0-00:12.5, x"), vec![json!({"start": 5., "end": 12.5})]);
-        assert_eq!(refusals("❌ b1   not approved: x\n     black: 1.2 s [B3]\n     loud\nb2 ok")["b1"], "black: 1.2 s; loud"); assert_eq!(plain_error("HttpError 403"), "Google Sheets refused access."); assert_eq!(idea_id(" a ", "b"), idea_id("a", "b ")) }
+        assert_eq!(refusals("❌ b1   not approved: x\n     black: 1.2 s [B3]\n     loud\nb2 ok")["b1"], "black: 1.2 s; loud"); assert_eq!(plain_error("HttpError 403"), "Google Sheets refused access."); assert_eq!(idea_id(" a ", "b"), idea_id("a", "b "));
+        assert_eq!(bare(" What's  THIS? "), bare("what s this")); assert_eq!(bare("?! …"), ""); assert_eq!(typed(&json!(" a\r\nb\u{7} "), "It", 3).unwrap(), "a\nb"); assert!(typed(&json!("abcd"), "It", 3).is_err() && typed(&json!(5), "It", 3).is_err()) }
 }
