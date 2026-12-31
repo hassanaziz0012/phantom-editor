@@ -97,6 +97,13 @@ Found while verifying (not in the list below):
 - **Fix**: `noise_reduction.sh` raises the voice to -20 LUFS before `deep-filter` and takes the gain off after.
 - **Check**: `audio.gating` (switches per minute).
 
+### A12. ffmpeg's AAC encoder added pops
+- **Found** 2026-12-31: final.mp4 at +3 dBTP though its mix was limited to -1.5; a single 21 ms frame had blown up
+- **Cause**: TNS (on by default) in ffmpeg 9.1's native `aac` encoder. 6-8 damaged frames per 15-20 min mix, at 192k and
+  384k alike. The limiter runs before the encoder, so it can't help.
+- **Fix**: `-aac_tns 0` on every AAC encode: 0 damaged frames on the same two mixes.
+- **Check**: `test_every_aac_encode_turns_tns_off`; `final.true_peak` catches the loud ones.
+
 ### A3. Corrupt final.mp4 from a local encode fallback
 - **Session** 5ad79657 · 2026-11-17
 - **Symptom**: final.mp4 "full of H.264 and AAC decode errors" (`Invalid NAL unit size`); Step 7 failed.

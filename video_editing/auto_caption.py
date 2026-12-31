@@ -245,7 +245,7 @@ def generate_captions(video_path, model_name="whisper-large-v3", max_words=None,
             ).stdout.strip()
             out_ext = os.path.splitext(output_video_path)[1].lower()
             copy_ok = audio_codec in ("aac", "mp3", "ac3") and out_ext in (".mp4", ".m4v", ".mov", ".mkv")
-            audio_args = ["-c:a", "copy"] if copy_ok else (["-c:a", "aac"] if audio_codec else ["-an"])
+            audio_args = ["-c:a", "copy"] if copy_ok else (["-c:a", "aac", "-aac_tns", "0"] if audio_codec else ["-an"])
             x264 = ["-vf", f"subtitles={temp_ass}", "-c:v", "libx264", "-crf", "20", "-preset", "veryfast"]
             attempts = []
             if vaapi_ok():

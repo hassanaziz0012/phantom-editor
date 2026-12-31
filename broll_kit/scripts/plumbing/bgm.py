@@ -114,7 +114,7 @@ def prepare(src, dur, out):
         chain.append('%s[%d]acrossfade=d=%.2f[x%d]' % (last, i, xf, i)); last = '[x%d]' % i
     chain.append('%satrim=0:%.2f,afade=t=out:st=%.2f:d=6,loudnorm=I=-16:TP=-1.5[o]' % (last, dur + 1, max(0.0, dur - 5)))
     subprocess.run(['ffmpeg', '-y', '-v', 'error'] + ins + ['-filter_complex', ';'.join(chain), '-map', '[o]',
-                    '-c:a', 'aac', '-b:a', '160k', out], check=True)
+                    '-c:a', 'aac', '-aac_tns', '0', '-b:a', '160k', out], check=True)
 
 
 if __name__ == '__main__':

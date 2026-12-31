@@ -159,7 +159,7 @@ process_video() {
         echo "--- Step 5: Remuxing normalized audio into video ---"
         ffmpeg -y -i "$INPUT_MP4" -i "$PROCESSED_WAV" \
             -c:v copy -map 0:v:0 -map 1:a:0 \
-            -c:a aac -b:a 384k -ar 48000 -ac 2 "$FINAL_MP4" \
+            -c:a aac -aac_tns 0 -b:a 384k -ar 48000 -ac 2 "$FINAL_MP4" \
             -hide_banner -loglevel warning
         if [ "$IS_RECURSIVE" != "true" ]; then
             echo "Audio processing pipeline complete!"

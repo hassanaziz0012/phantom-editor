@@ -76,7 +76,7 @@ fi
 # only if the source isn't AAC. Write to a temp file so an interrupted run never leaves a stub behind.
 if [ ! -s "$B/assets/audio/voice.m4a" ] || [ "$(stat -c%s "$B/assets/audio/voice.m4a")" -lt 1024 ]; then
   ffmpeg -nostdin -y -v error -i "$SRC" -vn -c:a copy "$B/assets/audio/voice.tmp.m4a" \
-    || ffmpeg -nostdin -y -v error -i "$SRC" -vn -c:a aac -b:a 192k "$B/assets/audio/voice.tmp.m4a"
+    || ffmpeg -nostdin -y -v error -i "$SRC" -vn -c:a aac -aac_tns 0 -b:a 192k "$B/assets/audio/voice.tmp.m4a"
   mv "$B/assets/audio/voice.tmp.m4a" "$B/assets/audio/voice.m4a"
 fi
 

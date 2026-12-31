@@ -234,7 +234,7 @@ def cut_video_with_ffmpeg(input_video, output_video, intervals, fps=30):
             '-filter_complex', f"[0:v:0]{chain}[v];[0:a:0]{audio_chain}[a]",
             '-map', '[v]', '-map', '[a]',
             '-fps_mode', 'cfr', *video_args,
-            '-c:a', 'aac', '-b:a', '384k',
+            '-c:a', 'aac', '-aac_tns', '0', '-b:a', '384k',
             '-frames:v', str(total_frames), '-t', f"{duration:.6f}",
             '-f', 'mp4', part,
         ])
