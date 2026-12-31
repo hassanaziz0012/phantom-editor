@@ -128,6 +128,12 @@ the app sees that it's started and offers nothing. For a video that gets none, p
 or tick **None for this video** in its Details, which also works before it's recorded. **Undo** in the message takes it back. The upload page
 warns when a video has no B-roll yet, but it doesn't stop you.
 
+## Next upload
+
+The card on Today says whether to wait. Put the mouse on its **ⓘ** to see how that's decided: the checks in order, the answer to each, and the
+numbers behind it. A click or a tap keeps it open until you click outside it or press `Esc`. The rule itself is in
+[Studio](studio.md#when-to-upload-the-next-video).
+
 ## Titles
 
 One click on a title uses it. **Undo** in the message puts the one before back. Every title a video had stays in its

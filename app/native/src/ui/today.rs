@@ -20,6 +20,10 @@ pub fn verdict(next: &Value) -> (String, String) {
         _ => ("Can't tell yet".into(), "The channel numbers are behind.".into()),
     }
 }
+/// The engine writes a time inside a text as {2027-01-03T20:00}; here it becomes one as he reads them.
+fn times(t: &str) -> String { let mut p = t.split('{'); let mut o = p.next().unwrap_or("").to_string(); for x in p { match x.split_once('}') { Some((at, rest)) => { o += &format::when(at); o += rest } None => { o.push('{'); o += x } } } o }
+/// Close the view of how the next upload is decided; false when it wasn't open.
+pub fn hide_why(a: &App) -> bool { let t = a.global::<Today>(); let on = t.get_why_on(); t.invoke_why_close(); on }
 fn video_of(a: &Value) -> String { let p = a.s("project"); if !p.is_empty() { return p.into() } a["action"].s("route").split_once("/video/").map_or(String::new(), |(_, r)| net::dec(r.split('/').next().unwrap_or(""))) }
 
 pub fn fill(a: &App, st: &Value) {
@@ -39,12 +43,18 @@ pub fn fill(a: &App, st: &Value) {
     let l = ["newest_video", "last_video", "newest", "video"].iter().map(|k| &c[*k]).find(|v| v.is_object()); t.set_has_last(l.is_some());
     if let Some(l) = l { let id = l.s("project"); t.set_last_title(l.s("title").into()); t.set_last_ago(format::ago(l.s("published")).into()); t.set_last_thumb(or(l.s("thumb"), &thumb(id)).into()); t.set_last_views(format::short(l.f("views")).into()); t.set_last_rate(format::pct(l.f("ctr")).into()); t.set_last_watched(format::pct(l.f("avg_view_pct")).into()); t.set_last_route(if id.is_empty() { "/channel".into() } else { video_route(id, "") }.into()) }
     let (a, b) = verdict(&c["next_upload"]); t.set_verdict(a.into()); t.set_verdict_more(b.into()); t.set_ready(true);
+    let n = &c["next_upload"]; let why = n.a("why"); t.set_why_note(if why.is_empty() { "The steps show after the next look at your channel numbers.".into() } else { format!("Phantom asks these about your newest long video, in this order. Checked {}.", format::ago(n.s("checked_at"))) }.into());
+    t.set_why(rows("today/why", why.iter().map(|w| Check { ask: w.s("ask").into(), answer: times(w.s("answer")).into(), text: times(w.s("text")).into(), state: w.s("state").into() }).collect()));
 }
 pub fn hook(a: &App) {
+    a.global::<Today>().on_why_look(|| tell("POST", "/api/refresh", json!({ "what": "channel" }), |_| shell::note("Refreshing channel numbers", "")));
     a.global::<Today>().on_act(|i, second| { let Some(st) = store::peek("/api/state") else { return }; let Some(x) = st.a("today").get((i + 1) as usize) else { return }; run(&x[if second { "secondary" } else { "action" }], x) });
 }
 #[cfg(test)] mod tests {
     use super::*;
+    #[test] fn times_in_a_text() {
+        assert_eq!(times("After {2031-05-06T20:00}, before {2031-05-07T09:30}."), format!("After {}, before {}.", format::when("2031-05-06T20:00"), format::when("2031-05-07T09:30"))); assert_eq!(times("None here"), "None here"); assert_eq!(times("{2031-05-06T20:00}"), "Tue 6 May 2031 20:00"); assert_eq!(times("odd { one"), "odd { one");
+    }
     #[test] fn moves() {
         assert_eq!(change(Some(110.), Some(100.), false), Some(("+10%".into(), false))); assert_eq!(change(Some(90.), Some(100.), false), Some(("−10%".into(), true))); assert_eq!(change(Some(4.1), Some(4.6), true), Some(("−0.5 pts".into(), true)));
         assert_eq!(change(Some(5.), Some(0.), false), None); assert_eq!(change(Some(5.), Some(5.), false), Some(("same".into(), false))); assert_eq!(big(Some(123456.), 1e5), "123K"); assert_eq!(big(Some(-98765.), 1e5), "−98,765");

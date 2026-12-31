@@ -23,7 +23,7 @@ impl Channel {
     fn head(&self, d: &Value) -> Value { let or = |k: &str, other: Value| if full(&d[k]) { d[k].clone() } else { other }; json!({"fetched_at": d["fetched_at"], "stale": minutes_since(d["fetched_at"].as_str()) > 360., "error": d["error"], "totals": or("totals", json!({"impressions": null, "ctr": null, "views": null, "avg_view_duration_ms": null, "watch_time_hours": null, "subscribers": null})), "previous": d["previous"]}) }
     pub fn get(&self) -> Value { let d = self.data(); let mut r = self.head(&d); let list = |k: &str| if d[k].is_array() { d[k].clone() } else { json!([]) }; r["daily"] = list("daily"); r["videos"] = self.videos(&d).into(); r["next_upload"] = d["next_upload"].clone(); r["comments"] = list("comments"); r }
     pub fn brief(&self) -> Value {
-        let d = self.data(); let mut r = self.head(&d); let a = &d["next_upload"]; r["next_upload"] = if full(a) { json!({"verdict": a["verdict"], "ready_at": a["ready_at"], "suggested_slot": a["suggested_slot"]}) } else { Value::Null };
+        let d = self.data(); let mut r = self.head(&d); let a = &d["next_upload"]; r["next_upload"] = if full(a) { json!({"verdict": a["verdict"], "ready_at": a["ready_at"], "suggested_slot": a["suggested_slot"], "checked_at": a["checked_at"], "why": a["why"]}) } else { Value::Null };
         let mut newest = Value::Null; for v in self.videos(&d) { if full(&v["published"]) && (newest.is_null() || v.s("published") > newest.s("published")) { newest = v } } r["newest_video"] = newest; r
     }
     pub fn video(&self, id: &str) -> Option<Value> { lock(&self.data).a("videos").iter().find(|v| v["video_id"] == id).cloned() }
