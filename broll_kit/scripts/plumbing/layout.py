@@ -30,10 +30,15 @@ line per problem:
                  y > 640). Move it, or give the scene face=False in board() if it really needs the full canvas.
   empty_board    nothing is on the board for the first 0.8 s or more (use k.ghost)
   long_hold      nothing on the board changes for more than 4 s (camera moves count as change)
+  zoom_cut       while the camera is zoomed in and holding: a drawn text, label, logo or character is cut by the frame
+                 edge. Move the camera or the element; k.crop_ok('sid') when the cut is meant. (Pages, screenshots and what a k.focus / k.lift dims may be cut.)
+  zoom_under_face  the same, but the zoom puts it behind the face square
+  box_cuts_text  the edge of a k.rect runs through text inside a screenshot (table digits, a line of a page)
+  cast_on_text   a character's body covers a text
   under_captions / under_ui   (Shorts) an element reaches into the caption band or the platform's buttons
 An element still moving fast (a card falling in from above) is measured where it comes to rest, not mid-flight.
 Exit code 1 when there is an off_canvas, text_overlap, line_on_text, ring_cuts_text, label_spills, never_shown, under_face,
-under_captions or under_ui.
+under_captions, under_ui, zoom_cut or zoom_under_face.
 
 A Shorts build writes research/canvas.json (canvas size, minimum text size and, per scene, the visible frame,
 safe area and keep-out zones); without it the long-form 1920x1080 rules above apply.
@@ -44,7 +49,7 @@ from playwright.async_api import async_playwright
 
 ROOT = os.getcwd()
 sys.path.insert(0, os.path.join(ROOT, 'scripts'))
-from sketch import PIP_CLEAR  # noqa: E402
+from sketch import PIP, PIP_CLEAR  # noqa: E402
 from plumbing.layout_codes import HARD  # noqa: E402
 from plumbing.chrome import chrome_path  # noqa: E402
 W, H = 1920, 1080
@@ -158,7 +163,7 @@ PROBE = r"""
     if (!lines.length) continue;
     const box = [Math.min(...lines.map(l => l[0])), Math.min(...lines.map(l => l[1])),
                  Math.max(...lines.map(l => l[2])), Math.max(...lines.map(l => l[3]))];
-    const it = {kind: 'text', id: strip(o.id) || '?', box, lines, shown: shown(o, box), size: Math.round(size),
+    const it = {kind: 'text', id: strip(o.id) || '?', cam: !!o.closest('.vw'), crop: !!o.dataset.crop, box, lines, shown: shown(o, box), size: Math.round(size),
                 txt: o.textContent.trim().replace(/\s+/g, ' ').slice(0, 28)};
     if (o.classList.contains('bx')) {
       const r = o.getBoundingClientRect();
@@ -172,7 +177,7 @@ PROBE = r"""
   for (const el of cam.querySelectorAll('.im, .lg')) {
     const b = clipBox(el.getBoundingClientRect(), el);
     if (!b) continue;
-    const it = {kind: el.classList.contains('im') ? 'image' : 'logo', id: strip(el.id) || '?', box: b, shown: shown(el, b)};
+    const it = {kind: el.classList.contains('im') ? 'image' : 'logo', id: strip(el.id) || '?', cam: !!el.closest('.vw'), crop: !!el.dataset.crop, box: b, shown: shown(el, b)};
     const im = it.kind === 'image' && el.querySelector('img');
     if (im && im.naturalWidth && im.offsetWidth) {   // image px -> canvas (object-fit:cover, top left), for ring_cuts_text
       const r = im.getBoundingClientRect(), k = r.width / im.offsetWidth;
@@ -201,9 +206,10 @@ PROBE = r"""
     const b = clipBox({left: x0, top: y0, right: x1, bottom: y1}, svg);
     const host = svg.closest('.bx');
     let pts = null;   // strokes: points along the drawn part of the real path, for line_on_text
-    if (!host && ['arrow', 'line', 'curve', 'poly', 'ring', 'uline'].includes(svg.dataset.k)) {
+    const frame = svg.dataset.k === 'rect' && !svg.querySelector('.f') && cam.querySelector('.im');   // an outline that may sit on a page
+    if (!host && (frame || ['arrow', 'line', 'curve', 'poly', 'ring', 'uline'].includes(svg.dataset.k))) {
       pts = [];
-      const step = ['ring', 'uline'].includes(svg.dataset.k) ? 2 : 5;   // rings: dense enough to see each glyph it crosses
+      const step = ['ring', 'uline', 'rect'].includes(svg.dataset.k) ? 2 : 5;   // rings: dense enough to see each glyph it crosses
       for (const p of svg.querySelectorAll('.o path')) {
         const P = along(p, step), L = P.L, cs = getComputedStyle(p), m = p.getScreenCTM();
         const arr = num(cs.strokeDasharray), off = num(cs.strokeDashoffset);
@@ -218,6 +224,11 @@ PROBE = r"""
     if (b) out.push({kind: 'shape', id: strip((host || svg).id) || strip(owner(svg).id) || '?', box: b, pts, under: under(svg),
                      shape: host ? 'box' : (svg.dataset.k || ''), shown: Math.min(shown(svg, b), drawn(svg))});
   }
+  for (const e of cam.querySelectorAll('svg[data-k="cast"]:not([id*="-sw"])')) {   // only for zoom_cut and cast_on_text
+    const r = (e.querySelector('g') || e).getBoundingClientRect();
+    if (r.width && r.height) out.push({kind: 'character', id: strip(e.id) || '?', cam: !!e.closest('.vw'), crop: !!e.dataset.crop, under: under(e),
+                                       box: [r.left, r.top, r.right, r.bottom], shown: shown(e, [r.left, r.top, r.right, r.bottom])});
+  }
   return out;
 }
 """
@@ -226,6 +237,24 @@ PROBE = r"""
 PROBE_REST = ("(sid) => { const E = ['view','jolt'].map(n => document.getElementById(sid + '-' + n)).filter(Boolean);"
               " const K = E.map(e => e.style.transform); E.forEach(e => e.style.transform = 'none');"
               " const r = (" + PROBE + ")(sid); E.forEach((e, i) => e.style.transform = K[i]); return r; }")
+# The same scene as the viewer sees it, at each time the camera is zoomed in and holding still (null at other times).
+# The last time counts even mid-glide: a push that ends as the scene leaves is the last picture the viewer gets.
+PROBE_ZOOM = r"""([sid, times]) => {
+  const v = document.getElementById(sid + '-view'), j = document.getElementById(sid + '-jolt'), tl = window.__timelines[sid];
+  if (!v) return [];
+  const probe = %s;
+  const at = t => { tl.seek(Math.max(0, t), false); const m = new DOMMatrix(getComputedStyle(v).transform); return [m.a, m.e, m.f]; };
+  const same = (a, b) => Math.abs(a[0] - b[0]) < 0.002 && Math.abs(a[1] - b[1]) < 1 && Math.abs(a[2] - b[2]) < 1;
+  return times.map((t, i) => {
+    const a = at(t - 0.1), b = at(t + 0.1), c = at(t);
+    if (same(c, [1, 0, 0]) || (i < times.length - 1 && !(same(a, c) && same(b, c)))) return null;
+    const k = j && j.style.transform;
+    if (j) j.style.transform = 'none';
+    const items = (probe(sid) || []).filter(i => i.cam);
+    if (j) j.style.transform = k;
+    return {cam: c, items};
+  });
+}""" % PROBE
 # What the viewer sees as movement: one number per moment (positions, reveals and the camera), for long_hold / empty_board.
 STATE = r"""(sid) => {
   const cam = document.getElementById(sid + '-cam'); if (!cam) return null;
@@ -455,6 +484,18 @@ def analyse(samples, dur, face=False, geo=None):
     for (t, items), after in zip(samples, nxt):
         moving = lambda it, after=after: (it['kind'], it['id']) in after and max(
             abs(a - b) for a, b in zip(it['box'], after[(it['kind'], it['id'])])) > MOVING
+        cast, items = [it for it in items if it['kind'] == 'character'], [it for it in items if it['kind'] != 'character']
+        if not CANVAS and t <= dur - 0.55:
+            for c in (c for c in cast if c['shown'] > 0.85 and not moving(c)):
+                w, h = (c['box'][2] - c['box'][0]) * 0.15, (c['box'][3] - c['box'][1]) * 0.08   # its arms and antenna may touch
+                if c['box'][2] < 0 or c['box'][0] > W:   # waiting offstage
+                    continue
+                body = [c['box'][0] + w, c['box'][1] + h, c['box'][2] - w, c['box'][3] - h]
+                for it in items:
+                    if it['kind'] == 'text' and '-z' not in it['id'] and it['shown'] > 0.85 and not moving(it) and it.get('under') == c.get('under') and any(
+                            inter(ink(l), body) > 0.25 * area(ink(l)) for l in it['lines']):
+                        add('cast_on_text', ('character ' + c['id'], 'text ' + it['id']), 'character %s stands on text %s "%s" %s'
+                            % (c['id'], it['id'], it['txt'], fmt(it['box'])), t)
         if not CANVAS:   # waiting offstage (a box about to drop in, a shield that fell out) is not on screen: ignore it, but
             # an element that never comes on stage still ends as never_shown
             for it in items:
@@ -499,10 +540,15 @@ def analyse(samples, dur, face=False, geo=None):
                     if ov > 0.12:
                         add('text_overlap', pair, 'text %s "%s" and text %s "%s" overlap' % (a['id'], a['txt'], b['id'], b['txt']), t)
                     continue
-                marks = ('ring', 'uline')
+                marks = ('ring', 'uline', 'rect')
                 rg, im = (a, b) if a.get('shape') in marks else (b, a) if b.get('shape') in marks else (None, None)
                 if rg is not None and im['kind'] == 'image' and im.get('src') and rg.get('pts') and inter(rg['box'], im['box']):
                     cut = ring_on_image(rg['pts'], im, nicks=rg['shape'] == 'ring')
+                    if rg['shape'] == 'rect':
+                        if cut:
+                            add('box_cuts_text', pair, 'the edge of rect %s runs through text in screenshot %s at about (%d,%d) (image '
+                                'px %d,%d): widen it to the gap between columns or rows' % ((rg['id'], im['id']) + cut), t)
+                        continue
                     if cut and rg['shape'] == 'ring':
                         add('ring_cuts_text', pair, 'ring %s cuts through text in screenshot %s at about (%d,%d) (image px '
                             '%d,%d): the ring is not around what it should circle, or the text around it is too close. '
@@ -517,7 +563,7 @@ def analyse(samples, dur, face=False, geo=None):
                 if tx is not None and other['kind'] == 'image':
                     if sum(inter(ink(l), other['box']) for l in tx['lines']) / max(1.0, sum(area(ink(l)) for l in tx['lines'])) > 0.25:
                         add('text_on_image', pair, 'text %s "%s" sits on image %s' % (tx['id'], tx['txt'], other['id']), t)
-                elif tx is not None and other['kind'] == 'shape' and other.get('pts'):
+                elif tx is not None and other['kind'] == 'shape' and other.get('pts') and other['shape'] != 'rect':
                     for l in tx['lines']:
                         x0, y0, x1, y1 = ink(l)
                         hit = [p for p in other['pts'] if x0 + 3 < p[0] < x1 - 3 and y0 + 3 < p[1] < y1 - 3]
@@ -557,6 +603,45 @@ def analyse(samples, dur, face=False, geo=None):
         elif key not in begun:
             late = CANVAS['late'] if CANVAS else 0.8
             add('late', (name,), '%s%s starts in the last %.1f s of the scene' % (name, label, late), dur - late)
+    return found
+
+
+EDGE = 8   # px of an element past the frame edge (or behind the face square) before a zoom counts as cutting it
+
+
+def analyse_zoom(samples, face):
+    """samples: [(t, {'cam', 'items'} or None)] from PROBE_ZOOM -> {(code, ids): message}. An element must stay cut for
+    two samples in a row, or at the last one. One that leaves the view entirely is fine."""
+    found, run = {}, {}
+    for i, (t, s) in enumerate(samples):
+        if not s:
+            run = {}
+            continue
+        nxt = samples[i + 1][1] if i + 1 < len(samples) else None
+        after = {(it['kind'], it['id']): it['box'] for it in nxt['items']} if nxt and nxt['cam'] == s['cam'] else {}
+        now = {}
+        for it in s['items']:
+            key = (it['kind'], it['id'])
+            if it['kind'] not in ('text', 'logo', 'character') or it['id'].endswith('-url') or it.get('under') or it.get('crop') or it['shown'] < 0.85:
+                continue
+            if key in after and max(abs(a - b) for a, b in zip(it['box'], after[key])) > MOVING:
+                continue
+            boxes = [ink(l) for l in it['lines']] if it.get('lines') else [it['box']]
+            b = [min(q[0] for q in boxes), min(q[1] for q in boxes), max(q[2] for q in boxes), max(q[3] for q in boxes)]
+            sides = [n for n, d in (('left', -b[0]), ('top', -b[1]), ('right', b[2] - W), ('bottom', b[3] - H)) if d > EDGE and (n != 'bottom' or it['kind'] != 'character')]   # a figure cut at the waist is framing
+            inside = min(b[2], W) - max(b[0], 0) > EDGE and min(b[3], H) - max(b[1], 0) > EDGE
+            label = ' "%s"' % it['txt'] if it.get('txt') else ''
+            name = '%s %s%s' % (it['kind'], it['id'], label)
+            if sides and inside:
+                now[('zoom_cut', key)] = ('%s %s is cut by the %s edge while the camera holds at %.2fx'
+                                          % (name, fmt(b), '/'.join(sides), s['cam'][0]))
+            if face and it['kind'] != 'character' and any(
+                    min(q[2], PIP[0] + PIP[2]) - max(q[0], PIP[0]) > EDGE and min(q[3], PIP[1] + PIP[3]) - max(q[1], PIP[1]) > EDGE for q in boxes):
+                now[('zoom_under_face', key)] = '%s %s is behind the face square while the camera holds at %.2fx' % (name, fmt(b), s['cam'][0])
+        for k, msg in now.items():
+            if k in run or i == len(samples) - 1:
+                found.setdefault((k[0], k[1]), '%s  @%.1fs' % (msg, run.get(k, t)))
+        run = {k: run.get(k, t) for k in now}
     return found
 
 
@@ -604,8 +689,10 @@ async def measure(page, sc, gsap):
                  ' return out; }')
         items = await page.evaluate(sweep % (PROBE_UNZOOMED if CANVAS else PROBE_REST), [sid, times])
         samples = list(zip(times, items))
-        states = []
+        states, zoomed = [], []
         if not CANVAS:
+            grid = [round(0.7 + 0.25 * i, 2) for i in range(int(max(0, dur - 1.25) / 0.25) + 1)] + [round(dur - 0.47, 2)]   # a zoom may hold under 1 s
+            zoomed = list(zip(grid, await page.evaluate(PROBE_ZOOM, [sid, grid])))
             ts = [round(0.1 + 0.2 * i, 2) for i in range(int(max(0, dur - 0.5) / 0.2))]
             states = list(zip(ts, await page.evaluate(sweep % STATE, [sid, ts])))
     finally:
@@ -614,6 +701,8 @@ async def measure(page, sc, gsap):
         return None
     # In a thread: it decodes screenshots with ffmpeg, and the other tabs can go on meanwhile.
     found = await asyncio.to_thread(analyse, samples, dur, face, geometry(sid, face))
+    if any(z for _, z in zoomed):
+        found.update(analyse_zoom(zoomed, face))
     for code, msg, tt in pacing(states, dur) if states else []:
         found[(code, ('scene',))] = '%s  (t=%.1f)' % (msg, t0 + tt)
     return [(code, '%s %-18s %-13s %s' % (sid, name[:18], code, msg))

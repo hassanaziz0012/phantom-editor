@@ -16,8 +16,8 @@
 # Progress at any time: python3 <kit>/progress.py "<project>/broll"  (or cat research/progress.txt), and as a bar on
 #   the video's card in the Phantom app (research/progress.json)
 # Load (env): RENDER_WORKERS=N caps Chrome workers (default auto); FFMPEG_THREADS=N caps assemble's ffmpeg;
-#   Chrome renders each window separately and caches it in renders/win/<sha1>.mp4 (WIN_CACHE=0: one render of render.html);
-#   after an edit only the windows whose scenes/assets changed render again (research/render-windows.log).
+#   every scene is cached in renders/win/<sha1>.mp4 (WIN_CACHE=0: one render of render.html, no cache); after an edit only
+#   the scenes whose code/assets changed are drawn again, all in one Chrome run (research/render-windows.log).
 #   REUSE_PACKED=1 skips Chrome when renders/packed.mp4 already has the plan's packed length (resume after a
 #   crash in assemble). REUSE_CUT=1 also skips assemble when renders/broll.mp4 is newer than packed.mp4, has the
 #   film's length and decodes to the end (resume after a crash in verify/qc/sheet/deliver; set both). For a gentle render on this 4-core laptop wrap it in a CPU quota:
@@ -51,7 +51,7 @@ report() {
 }
 # Progress for the whole run: progress.txt (a line) and progress.json (the bar in the Phantom app), every 3 s.
 # The exit trap says how it ended. || true: under set -e a failing kill (already gone) would make every run exit 1
-rm -f renders/.progress.json research/render-windows.tsv research/assemble-progress.txt
+rm -f research/render-batch.on renders/.progress.json research/render-windows.tsv research/assemble-progress.txt
 stage wait-face
 python3 "$KIT/progress.py" "$B" --watch $$ > /dev/null 2> research/progress.log &
 PROG=$!
@@ -95,23 +95,41 @@ if [ "${REUSE_PACKED:-}" = 1 ] && python3 -c "import sys;sys.exit(abs($HAVE-$PAC
 elif [ "${WIN_CACHE:-1}" = 0 ] || ! python3 -c "import json,sys;sys.exit('window_html' not in json.load(open('$PLAN')))"; then
   hf_render render.html "$PK" 12   # one render of the whole packed composition (WIN_CACHE=0, or a plan without per-window files)
 else
-  # One render per window, cached by content in renders/win/<sha1>.mp4 (plumbing/wincache.py): only a window whose scenes,
-  # assets, HyperFrames version or hf_render settings changed is rendered again; then the windows are joined with -c copy.
+  # Every scene is a piece, cached by content in renders/win/<sha1>.mp4 (plumbing/wincache.py): only a piece whose scene,
+  # assets, HyperFrames version or hf_render settings changed is drawn again. All missing pieces go through one Chrome run
+  # (each run costs 17-37 s before its first frame), which is then split at the pieces' keyframes; the pieces are joined
+  # with -c copy. If that run or its split fails, the loop below draws the pieces one by one.
   export WIN_SALT="hf=$(python3 -c "import json;print(json.load(open('$KIT/node/node_modules/hyperframes/package.json'))['version'])" 2>/dev/null) crf=12 render=$(declare -f hf_render | sha1sum | cut -c1-12)"
   : > research/render-windows.log
   NWIN=0; NMISS=0
   python3 scripts/plumbing/wincache.py plan > research/render-windows.tmp   # progress.py reads the list: written whole, then moved
   mv research/render-windows.tmp research/render-windows.tsv
+  MISS=$(awk -F'\t' '$4 == "miss" { printf "%s%s", s, $1; s = "," }' research/render-windows.tsv)
+  if [[ "$MISS" == *,* ]]; then
+    echo "drawing pieces $MISS in one run" | tee -a research/render-windows.log
+    BATCH=renders/win/batch.part.mp4
+    touch research/render-batch.on   # progress.py: this run covers every missing piece
+    if RENDER_SPAN="$TEST" RENDER_ONLY="$MISS" python3 scripts/build.py > /dev/null \
+       && ( export HF_KEYFRAMES="$(python3 scripts/plumbing/wincache.py starts)" HYPERFRAMES_FFMPEG_PATH="$KIT/bin/ffmpeg-hf"
+            hf_render render-batch.html "$BATCH" 12 < /dev/null ) \
+       && python3 scripts/plumbing/wincache.py split "$BATCH"; then
+      { echo "== one run"; cat research/render.log; } >> research/render-windows.log
+    else
+      echo "the one run failed: drawing the pieces one by one" | tee -a research/render-windows.log
+    fi
+    rm -f "$BATCH" render-batch.html research/render-batch.on
+  fi
   while IFS=$'\t' read -r wi whtml wcache whit _; do
     NWIN=$((NWIN + 1))
-    if [ "$whit" = hit ]; then echo "window $wi: cached" | tee -a research/render-windows.log; continue; fi
+    if [ "$whit" = hit ]; then echo "piece $wi: cached" | tee -a research/render-windows.log; continue; fi
     NMISS=$((NMISS + 1))
-    echo "window $wi: rendering $whtml -> $wcache" | tee -a research/render-windows.log
+    [ -s "$wcache" ] && continue   # drawn in the one run above
+    echo "piece $wi: rendering $whtml -> $wcache" | tee -a research/render-windows.log
     hf_render "$whtml" "$wcache.part.mp4" 12 < /dev/null
     mv "$wcache.part.mp4" "$wcache"
-    { echo "== window $wi"; cat research/render.log; } >> research/render-windows.log
+    { echo "== piece $wi"; cat research/render.log; } >> research/render-windows.log
   done < research/render-windows.tsv
-  echo "windows: $NWIN, rendered $NMISS, cached $((NWIN - NMISS))" | tee -a research/render-windows.log
+  echo "pieces: $NWIN, rendered $NMISS, cached $((NWIN - NMISS))" | tee -a research/render-windows.log
   python3 scripts/plumbing/wincache.py concat "$PK"
   [ -n "$TEST" ] || python3 scripts/plumbing/wincache.py prune
 fi

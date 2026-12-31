@@ -1,6 +1,7 @@
 """Generate metadata.json (LLM title, description, etc.) from a transcript of the cut."""
 
 from shared.commands import python_module
+from video_editing.insert_clip import shift_points
 from projects.pipeline.common import require_output, run_command
 from projects.pipeline.context import PipelineContext
 from projects.pipeline.steps.raw import speech_joins
@@ -17,7 +18,7 @@ def create_metadata(ctx: PipelineContext) -> None:
     # Re-transcribed on every run: a trimmed.srt left by an earlier run would
     # describe an older cut of the video.
     trimmed_srt = ctx.outputs.trimmed_srt
-    transcribe_to(ctx, ctx.outputs.processed_audio, trimmed_srt, cut_points=speech_joins(ctx))
+    transcribe_to(ctx, ctx.outputs.processed_audio, trimmed_srt, cut_points=shift_points(ctx.video_dir, speech_joins(ctx)))
 
     cmd = python_module(ctx.scripts.auto_create_metadata, str(trimmed_srt))
     if ctx.args.title:

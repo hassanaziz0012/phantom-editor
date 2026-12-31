@@ -35,6 +35,7 @@ from projects.pipeline.ffmpeg import AAC_ARGS, KEYFRAME_INTERVAL, X264_ARGS, ffm
 from projects.pipeline.state import file_fingerprint
 from projects.pipeline.summary import VideoFlag
 from shared.audio_filters import MONO_TO_STEREO, TRUE_PEAK_LIMITER
+from shared.jsonio import read_json
 from shared.hwenc import (
     VAAPI_UPLOAD, gpu_frames_input_args, gpu_frames_ok, vaapi_input_args, vaapi_ok, vaapi_video_args,
 )
@@ -252,6 +253,13 @@ def _drop_stale_face_copy(ctx: PipelineContext) -> None:
     if face_copy.is_file():
         face_copy.unlink()
         print_info(f"Removed {face_copy.name}: it was the face-only copy of the previous {ctx.outputs.final.name}.")
+    # The same for a clip put in with `phantom edit insert-clip`: the fresh encode doesn't have it.
+    clips = ctx.video_dir / "clips.json"
+    if clips.is_file():
+        names = ", ".join(c.get("file", "?") for c in (read_json(clips, default=None) or {}).get("clips", []))
+        for old in (clips, ctx.video_dir / "final-before-clip.mp4"):
+            old.unlink(missing_ok=True)
+        print_warning(f"This new {ctx.outputs.final.name} no longer has the inserted clip ({names}): run `phantom edit insert-clip` again.")
 
 
 def _encode_on_colab(ctx: PipelineContext, build_cmd, relight_cmds, bgm_file: Path | None, duration: float,

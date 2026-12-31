@@ -118,7 +118,7 @@ def step(line, text, part=0.0, left=None):
 
 
 def windows_step(broll, film):
-    """Chrome stage, one render per window. None when this render has no window list (WIN_CACHE=0)."""
+    """Chrome stage: the pieces (scenes) of render-windows.tsv. None when this render has no window list (WIN_CACHE=0)."""
     tsv = os.path.join(broll, 'research', 'render-windows.tsv')
     try:
         rows = [l.rstrip('\n').split('\t') for l in open(tsv) if l.strip()]
@@ -133,7 +133,14 @@ def windows_step(broll, film):
     total = sum(s for _, s in todo)
     done = total - sum(s for _, s in left)
     since = max([start] + [os.path.getmtime(p) for p, _ in todo if os.path.exists(p)])
-    done += min(encoded(broll, os.path.join('renders', 'win'), since - 1)[0], left[0][1])
+    one_run = os.path.exists(os.path.join(broll, 'research', 'render-batch.on'))   # every missing piece in one Chrome run
+    drawn = encoded(broll, os.path.join('renders', 'win'), since - 1)[0]
+    if one_run:
+        done = min(drawn, total)
+        ready += sum(1 for i in range(len(left)) if sum(s for _, s in left[:i + 1]) <= done)
+        ready = min(ready, len(rows) - 1)
+    else:
+        done += min(drawn, left[0][1])
     head = 'chrome %.0f%%  section %d of %d%s  %.0f / %.0f s rendered' % (
         100 * done / total, ready + 1, len(rows), ' (%d cached)' % cached if cached else '', done, total)
     text = 'Drawing section %d of %d' % (ready + 1, len(rows)) if len(rows) > 1 else 'Drawing the scenes'

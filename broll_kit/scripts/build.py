@@ -110,31 +110,56 @@ for i, (t, fn, _) in enumerate(board):
     else:
         wins.append(w)
 wins = [w for w in wins if w[1] > span[0] and w[0] < span[1]]
-packed, o, under, win_html = [], 0.0, [], []
-for wi, (a, z) in enumerate(wins):
-    packed.append([a, z, round(o, 3)])
-    under_w = []   # the same face clips, placed from 0: this window as a render of its own (renders/win cache, render.sh)
-    for fa, fz in merged:   # face footage visible inside this window (the paper slides over it)
-        x0, x1 = max(a, fa), min(z, fz)
-        if x1 - x0 > 1e-6:
-            clip = ('<video id="face%%02d" class="clip" src="assets/video/face.mp4" muted playsinline '
-                    '%%s data-media-start="%s" data-track-index="0" '
-                    'style="position:absolute;left:0;top:0;width:1920px;height:1080px;object-fit:cover;z-index:0">'
-                    '</video>') % core.media_start(x0)
-            under.append(clip % (len(under), core.clip_span(*core.shift_span(x0, x1, o - a))))
-            under_w.append(clip % (len(under_w), core.clip_span(*core.shift_span(x0, x1, -a))))
+
+
+def lay(spans):
+    """Film spans placed back to back: ([[a, z, o]], the face footage seen inside them, their length in s)."""
+    packed, under, o = [], [], 0.0
+    for a, z in spans:
+        packed.append([a, z, round(o, 3)])
+        for fa, fz in merged:   # face footage visible inside this span (the paper slides over it)
+            x0, x1 = max(a, fa), min(z, fz)
+            if x1 - x0 > 1e-6:
+                under.append('<video id="face%02d" class="clip" src="assets/video/face.mp4" muted playsinline %s data-media-start="%s" '
+                             'data-track-index="0" style="position:absolute;left:0;top:0;width:1920px;height:1080px;object-fit:cover;'
+                             'z-index:0"></video>' % (len(under), core.clip_span(*core.shift_span(x0, x1, o - a)), core.media_start(x0)))
+        o = fr(o + z - a)
+    return packed, '\n'.join(under), o
+
+
+# A piece = one scene of a window (plus the PAD of face at a window's ends): what render.sh caches and draws again after
+# a fix. Pieces of a window meet on the frame where the next scene starts, with no padding, so the picture is the same
+# as in one render of the whole window.
+cuts = [fr(t) for i, (t, fn, _) in enumerate(board) if fn is not None and i and board[i - 1][1] is not None]
+pieces = []
+for a, z in wins:
+    edges = [a] + [c for c in cuts if a < c < z] + [z]
+    pieces += [[p, q] for p, q in zip(edges, edges[1:])]
+
+import json  # noqa: E402
+only = os.environ.get('RENDER_ONLY')
+if only:   # render.sh: these pieces (numbers, comma list) in one Chrome run, split into the piece cache afterwards
+    some, under, o = lay([pieces[int(n)] for n in only.split(',')])
+    core.write_packed('render-batch.html', some, under, o)
+    core.check_cover('render-batch.html', round(o * FPS))
+    json.dump(dict(pieces=[int(n) for n in only.split(',')], frames=[round((z - a) * FPS) for a, z, _ in some]),
+              open(os.path.join(ROOT, 'research/render-batch.json'), 'w'))
+    sys.exit(0)
+packed, under, o = lay(wins)
+placed, _, _ = lay(pieces)
+win_html = []
+for wi, span_ in enumerate(pieces):
     win_html.append('render-w%02d.html' % wi)
-    core.write_packed(win_html[-1], [[a, z, 0.0]], '\n'.join(under_w), max(fr(z - a), 1.0 / FPS))
-    o = fr(o + z - a)
-for old in glob.glob(os.path.join(ROOT, 'render-w*.html')):   # windows of an earlier, longer plan
+    one, under_w, length = lay([span_])
+    core.write_packed(win_html[-1], one, under_w, max(length, 1.0 / FPS))
+for old in glob.glob(os.path.join(ROOT, 'render-w*.html')):   # pieces of an earlier, longer plan
     if os.path.basename(old) not in win_html:
         os.remove(old)
-core.write_packed('render.html', packed, '\n'.join(under), max(o, 1.0 / FPS))
+core.write_packed('render.html', packed, under, max(o, 1.0 / FPS))
 core.check_cover('render.html', round(o * FPS))   # a frame no face clip / scene covers renders black
-import json  # noqa: E402
-json.dump(dict(fps=FPS, total=round(TOTAL, 3), span=span, packed_total=round(o, 3), windows=packed, window_html=win_html,
+json.dump(dict(fps=FPS, total=round(TOTAL, 3), span=span, packed_total=round(o, 3), windows=packed, pieces=placed, window_html=win_html,
                pip_runs=[[round(fr(a), 3), round(fr(z), 3)] for a, z in runs if fr(z) - fr(a) >= 1.5],
                pip_box=list(PIP), audio=core.audio_events()),
           open(os.path.join(ROOT, 'research/render-plan.test.json' if os.environ.get('RENDER_SPAN') else 'research/render-plan.json'), 'w'), indent=1)
 print('face clips %d (%.1f s of footage extracted), face squares over B-roll %d' % (len(vids), sum(z - a for a, z in merged), len(pips)))
-print('render windows %d: Chrome renders %.1f s of %.1f s (%d face clips inside)' % (len(packed), o, span[1] - span[0], len(under)))
+print('render windows %d: Chrome renders %.1f s of %.1f s in %d pieces' % (len(packed), o, span[1] - span[0], len(pieces)))

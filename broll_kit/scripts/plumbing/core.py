@@ -291,20 +291,26 @@ def pack_windows(beats, pad):
 
 def write_packed(rel, windows, underlay, total):
     """A second root composition with only the given windows of the film, back to back (no audio, no overlay).
-    windows: [(a, z, o)] film span a..z is placed at o in the packed file. Hosts are shifted, scenes unchanged."""
+    windows: [(a, z, o)] film span a..z is placed at o in the packed file. Hosts are shifted, scenes unchanged.
+    A span may start or end on the cut between two scenes (build.py's pieces), so everything is compared in frames, and
+    a scene ends on the frame number the next one starts on: t0 + dur can round a half-frame tie the other way."""
     hosts = []
+    fps = CFG['fps']
+    begins = [h[1] for h in HOSTS]
     for sid, t0, dur, label in HOSTS:
+        end = next((b for b in begins if abs(b - (t0 + dur)) < 1e-6), t0 + dur)
+        k0, k1 = round(t0 * fps), round(end * fps)
         for a, z, o in windows:
-            if a - 1e-6 <= t0 and t0 + dur <= z + 1e-6:
+            if round(a * fps) <= k0 and k1 <= round(z * fps):
                 # Shift by whole frames, on the frame numbers: a float sum like o + t0 - a can fall on the other side of
                 # a half-frame tie than t0 alone, moving a scene one frame against the same scene in another packing
                 # (a Short's per-window render, the long-form window cache) and so its animation too.
-                fps, n = CFG['fps'], round((o - a) * CFG['fps'])
-                ks, ke = round(t0 * fps) + n, round((t0 + dur) * fps) + n
+                n = round((o - a) * fps)
+                ks, ke = k0 + n, k1 + n
                 hosts.append(_host(sid, ks / fps, (ke - ks) / fps, label))
                 break
         else:
-            if any(t0 < z and t0 + dur > a for a, z, _ in windows):
+            if any(k0 < round(z * fps) and k1 > round(a * fps) for a, z, _ in windows):
                 raise ValueError('scene %s (%.3f-%.3f) is not inside one render window' % (sid, t0, t0 + dur))
             # else: outside every window (a RENDER_SPAN test render): left out
     # root length on the same edge as the last clip, so Chrome renders no frame past the last window
