@@ -1,7 +1,8 @@
 // Ideas: one at a time, or as a list.
 import { C, Win, T, Body, Para, Strong, Title, Label, Page } from "theme.slint";
-import { Ic, Layer, Ring, Press, Btn, Do, Tabs, TabItem, Field, Drop, Opt, Chip, Empty, Problem, Scroll, LinkText, Head } from "pieces.slint";
+import { Ic, Layer, Ring, Press, Btn, Do, Tabs, TabItem, Field, Drop, Opt, Chip, Empty, Problem, Scroll, LinkText, Head, Area } from "pieces.slint";
 import { Desk } from "shorts.slint";
+import { Shell, Sheet } from "shell.slint";
 
 export struct IdeaRow { id: string, score: string, text: string, kind: string, url: string, said: string, reason: string, decision: string }
 export global Ideas {
@@ -9,13 +10,14 @@ export global Ideas {
     in property <bool> has; in property <string> count; in property <string> text; in property <string> kind; in property <string> url; in property <string> score; in property <string> formats; in property <string> said; in-out property <string> reason; in property <[Opt]> after; callback go(string); callback decide(string); callback see-yes;
     in property <string> last; in property <string> last-text; callback undo; callback make-last;
     in property <[TabItem]> filters; in property <string> filter; callback set-filter(string); in-out property <string> query; callback searched; in property <[IdeaRow]> rows; in property <bool> more; callback show-more; callback mark(string, string); callback make(string); in-out property <int> why-tick;
+    callback add; in-out property <string> new-idea; in-out property <string> new-note; in property <string> new-error; in property <bool> new-busy; callback save(bool); // true: and make it a video
 }
 component Tri inherits HorizontalLayout { in property <string> v; callback picked(string); spacing: 2px;
     for d[i] in ["Yes", "Maybe", "No"]: Rectangle { property <bool> on: d == root.v; height: 32px; width: t.preferred-width + 24px; background: on ? C.second : C.high; border-top-left-radius: on || i == 0 ? 16px : 6px; border-bottom-left-radius: self.border-top-left-radius; border-top-right-radius: on || i == 2 ? 16px : 6px; border-bottom-right-radius: self.border-top-right-radius;
         t := Strong { x: 12px; height: 100%; text: d; color: on ? C.on-second : C.dim; } Layer { width: 100%; height: 100%; border-radius: on ? 16px : 6px; ink: C.dim; hover: p.hover; press: p.down || p.focused; } Ring { on: p.focused; r: 14px; } p := Press { width: 100%; height: 100%; name: d; accessible-checkable: true; accessible-checked: on; clicked => { root.picked(d); } } } }
 component Last inherits HorizontalLayout { padding-left: 40px; spacing: 8px; alignment: start; if Ideas.last != "": Strong { text: Ideas.last; } if Ideas.last != "": Body { text: Ideas.last-text; color: C.dim; overflow: elide; min-width: 0px; } if Ideas.last == "Yes": Btn { icon: "plus"; label: "Make it a video"; clicked => { Ideas.make-last(); } } if Ideas.last != "": Btn { kind: "plain"; icon: "undo"; label: "Undo"; clicked => { Ideas.undo(); } } }
 component One inherits Scroll {
-    in property <length> w; keys: true; property <length> pane: Win.narrow ? 260px : 412px; property <length> gap: Win.narrow ? 16px : 24px; property <length> left: w - pane - gap; property <length> big: max(28px, min(45px, Win.w * 0.027)); property <length> px: Win.narrow ? 28px : 40px;
+    in property <length> w; keys: true; property <length> pane: Win.narrow ? 260px : 412px; property <length> gap: Win.narrow ? 16px : 24px; property <length> left: w - pane - gap; property <length> big: Ideas.text.character-count > 400 ? 22px : max(28px, min(45px, Win.w * 0.027)); property <length> px: Win.narrow ? 28px : 40px;
     content: max(ca.preferred-height + 52px, as.preferred-height) + 24px;
     Rectangle { x: 0; y: 0px; width: root.left; height: ca.preferred-height; background: C.container; border-radius: 32px;
         ca := VerticalLayout { padding: Win.narrow ? 24px : 32px; padding-left: root.px; padding-right: root.px; padding-bottom: Win.narrow ? 28px : 40px; alignment: start;
@@ -34,13 +36,27 @@ component One inherits Scroll {
             for i in Ideas.after: Rectangle { border-radius: 12px; HorizontalLayout { padding: 10px; padding-left: 12px; padding-right: 12px; Para { text: i.text; color: C.dim; } } Layer { width: 100%; height: 100%; border-radius: 12px; ink: C.text; hover: ap.hover; press: ap.down || ap.focused; } Ring { on: ap.focused; r: 8px; } ap := Press { width: 100%; height: 100%; name: i.text; clicked => { Ideas.go(i.key); } } }
             if Ideas.after.length == 0: HorizontalLayout { padding-left: 12px; padding-bottom: 12px; Body { text: "This is the last one."; color: C.dim; } } } }
 }
+export component AddIdea inherits Sheet { // Enter adds, Shift+Enter is a new line
+    title: "Add your own idea"; w: 560px; body-h: al.preferred-height; close => { Shell.closed(); }
+    function typed(e: KeyEvent) -> EventResult { if (e.text == Key.Return && !e.modifiers.shift) { Ideas.save(false); return accept; } return reject; }
+    al := VerticalLayout { width: 100%; height: 100%; alignment: start;
+        Head { text: "Idea"; } Rectangle { height: 6px; }
+        Area { height: 102px; large: true; back: C.field-up; name: "Idea"; hint: "What is the video about?"; text <=> Ideas.new-idea; focus-now: true; key(e) => { return root.typed(e); } }
+        Rectangle { height: 16px; }
+        Head { text: "Notes or a link"; note: "if it helps"; } Rectangle { height: 6px; }
+        Area { height: 62px; back: C.field-up; name: "Notes or a link"; text <=> Ideas.new-note; key(e) => { return root.typed(e); } }
+        Rectangle { height: 8px; }
+        Para { text: Ideas.new-error != "" ? Ideas.new-error : "It goes into the Ideas tab of your sheet, with the others."; color: Ideas.new-error != "" ? C.error : C.dim; }
+        Rectangle { height: 24px; }
+        HorizontalLayout { spacing: 8px; Btn { kind: "plain"; label: "Cancel"; clicked => { Shell.closed(); } } Rectangle { horizontal-stretch: 1; } Btn { label: "Make it a video"; enabled: !Ideas.new-busy; clicked => { Ideas.save(true); } } Btn { kind: "go"; label: Ideas.new-busy ? "Adding" : "Add idea"; enabled: !Ideas.new-busy; clicked => { Ideas.save(false); } } } }
+}
 export component IdeasPage inherits Desk {
     title: "Ideas";
-    HorizontalLayout { x: root.title-w + 12px; y: -58px; width: root.w - self.x; height: 40px; spacing: 8px; Tabs { items: [{ key: "one", text: "One at a time" }, { key: "list", text: "List" }]; value: Ideas.one ? "one" : "list"; picked(k) => { Ideas.set-one(k == "one"); } } Rectangle { horizontal-stretch: 1; } if Ideas.saving != "": Label { text: Ideas.saving; } Drop { width: 136px; name: "Where ideas come from"; options: Ideas.sources; value: Ideas.source; shown: Ideas.source-name; picked(k) => { Ideas.set-source(k); } } }
+    HorizontalLayout { x: root.title-w + 12px; y: -58px; width: root.w - self.x; height: 40px; spacing: 8px; Tabs { items: [{ key: "one", text: "One at a time" }, { key: "list", text: "List" }]; value: Ideas.one ? "one" : "list"; picked(k) => { Ideas.set-one(k == "one"); } } Rectangle { horizontal-stretch: 1; } if Ideas.saving != "": Label { text: Ideas.saving; overflow: elide; min-width: 0px; } Btn { icon: "plus"; label: "Add idea"; tip: "Add your own idea (A)"; clicked => { Ideas.add(); } } Drop { width: 136px; name: "Where ideas come from"; options: Ideas.sources; value: Ideas.source; shown: Ideas.source-name; picked(k) => { Ideas.set-source(k); } } }
     if Ideas.trouble != "": Problem { y: 0px; width: 100%; height: self.preferred-height; text: Ideas.trouble; button: "Try again"; clicked => { Ideas.retry(); } }
     property <length> top: Ideas.problem != "" ? 56px : 0px; if Ideas.problem != "": Problem { y: 0px; width: 100%; height: 40px; text: Ideas.problem; }
     if Ideas.ready && Ideas.one && Ideas.has: One { x: 0px; y: root.top + 8px; width: parent.width + 24px; height: root.h - root.top - 8px; w: root.w; }
-    if Ideas.ready && Ideas.one && !Ideas.has: VerticalLayout { x: 0px; y: root.top + 8px; width: parent.width; height: self.preferred-height; alignment: start; Empty { icon: "ideas"; title: "All ideas sorted"; text: "New ones show up here when they reach the sheet."; button: "See your yes list"; clicked => { Ideas.see-yes(); } } Last { height: 40px; } }
+    if Ideas.ready && Ideas.one && !Ideas.has: VerticalLayout { x: 0px; y: root.top + 8px; width: parent.width; height: self.preferred-height; alignment: start; Empty { icon: "ideas"; title: "All ideas sorted"; text: "New ones show up here when they reach the sheet."; button: "Add idea"; second: "See your yes list"; clicked => { Ideas.add(); } second-clicked => { Ideas.see-yes(); } } Last { height: 40px; } }
     if Ideas.ready && !Ideas.one: Rectangle { y: root.top + 8px; height: root.h - root.top - 8px;
         HorizontalLayout { y: 0px; height: 48px; spacing: 16px; VerticalLayout { horizontal-stretch: 1; alignment: center; Tabs { items: Ideas.filters; value: Ideas.filter; picked(k) => { Ideas.set-filter(k); } } } Field { width: 240px; search: true; hint: "Filter"; name: "Filter ideas"; text <=> Ideas.query; edited => { Ideas.searched(); } key(e) => { if (e.text == Key.Escape) { self.text = ""; Ideas.searched(); Do.blur(); return accept; } return reject; } property <int> now: Do.find-tick; changed now => { self.grab(); } } }
         ls := Scroll { x: 0px; y: 64px; width: parent.width + 24px; height: parent.height - 64px; keys: true; content: il.preferred-height; property <bool> near-end: Ideas.more && self.content + self.at < self.height + 800px; changed near-end => { if (self.near-end) { Ideas.show-more(); } }

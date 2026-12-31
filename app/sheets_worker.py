@@ -4,6 +4,7 @@ stdin, reads both tabs back, and prints one line of JSON.
 
 Rows move (the phone app and `phantom ideas archive` change them too), so every edit finds its row
 by key in a fresh read, and is only reported as written once a second read shows it there.
+An edit of the field "new row" adds its idea to the end of the Ideas tab, unless it's there already.
 """
 
 import json
@@ -11,6 +12,7 @@ import sys
 
 IDEA_COLUMNS = {"idea": ("idea", "title"), "source type": ("type",), "source": ("source",), "score": ("score", "confidence"),
                 "formats": ("format",), "decision": ("decision",), "reason": ("reason",)}
+NEW = "new row"
 
 
 def idea_columns(headers: list[str]) -> dict[str, int]:
@@ -51,6 +53,31 @@ def find_row(rows: list[tuple[int, dict]], key: dict) -> tuple[int, dict] | None
     return next(((n, r) for n, r in rows if all(r.get(k, "").strip() == v for k, v in key.items())), None)
 
 
+def add_ideas(service, sheet_id: str, rows: list[tuple[int, dict]], edits: list[dict]) -> bool:
+    """Adds the ideas he typed in to the end of the tab. True if there was anything to add."""
+    from ideas.export_ideas_to_sheet import IDEAS_SHEET_NAME, ensure_ideas_sheet_headers
+    from projects.google_sheet_utils import column_letter
+
+    new = [e for e in edits if find_row(rows, e["key"]) is None]
+    if not new:
+        return False
+    headers = ensure_ideas_sheet_headers(service, sheet_id)
+    columns = idea_columns(headers)
+    grid = []
+    for edit in new:
+        cells = {**edit["key"], "source type": edit["value"]}
+        if any(value and field not in columns for field, value in cells.items() if field != "source type"):
+            raise ValueError("The Ideas tab has no column for the idea or its source")
+        grid.append([next((cells.get(f, "") for f, at in columns.items() if at == i), "") for i in range(len(headers))])
+    # OVERWRITE fills the empty rows below the table, which already carry the dropdowns (see export_ideas_to_sheet).
+    # RAW: what he typed stays as it is, also when it starts with = or looks like a date.
+    service.spreadsheets().values().append(
+        spreadsheetId=sheet_id, range=f"'{IDEAS_SHEET_NAME}'!A:{column_letter(len(headers) - 1)}",
+        valueInputOption="RAW", insertDataOption="OVERWRITE", body={"values": grid},
+    ).execute()
+    return True
+
+
 def sync(service, sheet_id: str, edits: list[dict]) -> dict:
     from ideas.export_ideas_to_sheet import IDEAS_SHEET_NAME
     from projects.google_sheet_utils import column_letter
@@ -60,7 +87,14 @@ def sync(service, sheet_id: str, edits: list[dict]) -> dict:
     readers = {"ideas": read_ideas, "shorts": read_shorts}
     tabs = {tab: read(service, sheet_id) for tab, read in readers.items()}
     written, missing, cells = [], [], []
+    adds = [e for e in edits if e["field"] == NEW]
+    if adds:
+        if add_ideas(service, sheet_id, tabs["ideas"][1], adds):
+            tabs["ideas"] = read_ideas(service, sheet_id)
+        written += [e["id"] for e in adds]   # Google confirmed the rows: adding them again would double them
     for edit in edits:
+        if edit["field"] == NEW:
+            continue
         columns, rows = tabs[edit["tab"]]
         found = find_row(rows, edit["key"])
         if found is None or edit["field"] not in columns:

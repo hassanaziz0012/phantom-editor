@@ -44,7 +44,7 @@ fn network() -> String { fs::read_to_string("/proc/net/route").unwrap_or_default
 #[derive(Default)] struct Bell { on: Mutex<bool>, c: Condvar }
 impl Bell { fn ring(&self) { *lock(&self.on) = true; self.c.notify_all() } fn wait(&self, secs: f64) -> bool { let g: MutexGuard<bool> = lock(&self.on); *self.c.wait_timeout_while(g, Duration::from_secs_f64(secs.clamp(0., 1e6)), |on| !*on).unwrap().0 } fn quiet(&self) -> bool { std::mem::take(&mut *lock(&self.on)) } fn rung(&self) -> bool { *lock(&self.on) } }
 #[derive(Default)] struct State { online: bool, seen: Option<String>, outdated: bool, due: bool, sheets_at: Option<Instant>, remote: Option<Remote>, ssh: Option<(Child, String)>, laptop: Value }
-#[derive(Default)] pub struct Peer { s: Mutex<State>, stopping: Bell, link: Bell, round: Bell, runs: Mutex<HashSet<String>> }
+#[derive(Default)] pub struct Peer { s: Mutex<State>, stopping: Bell, link: Bell, round: Bell, runs: Mutex<HashSet<String>>, patches: Mutex<()> }
 
 /// B-roll renders that run on this laptop, laid over what the PC says. broll/ isn't synced, so the PC doesn't know of them.
 
@@ -110,7 +110,7 @@ impl Peer {
         while !self.stopping.rung() {
             if !std::mem::take(&mut lock(&self.s).due) && self.round.wait(ROUND_EVERY as f64) { self.round.quiet(); continue }
             let Some(r) = self.online().filter(|_| self.laptop()) else { continue };
-            let done = (|| -> io::Result<()> { self.hand_over(&r)?; let old = lock(&self.s).outdated; if old { self.keep_copies(&r)? } Ok(()) })(); match done { Err(x) if is_remote(&x) => self.link.ring(), Err(x) => println!("peer: {x}"), Ok(()) => {} }
+            let done = (|| -> io::Result<()> { self.tell_ideas(&r)?; self.hand_over(&r)?; let old = lock(&self.s).outdated; if old { self.keep_copies(&r)? } Ok(()) })(); match done { Err(x) if is_remote(&x) => self.link.ring(), Err(x) => println!("peer: {x}"), Ok(()) => {} }
             self.stopping.wait(1.); // the PC can report many changes at once
         }
     }
@@ -163,6 +163,7 @@ impl Peer {
         if let Some(r) = online {
             let b = match given { Some(b) => b, None => match body.all(64 << 20) { Ok(b) => b, Err(_) => return Some(say(413, json!({"error": "That is too big."}))) } }; match self.proxy(&r, method, full, h, &b) { Ok(a) => return Some(a), Err(x) => { self.link.ring(); self.set_online(false); if method != "GET" { return Some(if sent(&x) == Some(true) { say(502, json!({"error": "The PC went away. Check whether it happened before trying again."})) } else { say(503, json!({"error": "The PC just went offline. Try again."})) }) } } } }
         if method == "GET" { return self.offline(full, path, &p) }
+        if method == "POST" && path == "/api/ideas" { let a = local(method, full, &body.all(4 << 20).unwrap_or_default()); if a.0 < 300 { let _g = lock(&self.patches); let f = self.dir().join("ideas-patches.json"); let mut all = read_cache(&f); if !all.is_object() { all = json!({}) } all[a.1.s("id")] = a.1.clone(); let _ = write_json(&f, &all, 2); } return Some(say(a.0, a.1)) }
         if p[1] == "projects" || path == "/api/recordings/assign" { return Some(pc_off()) } // the videos are on the PC's disk
         if method == "PATCH" && p.len() > 2 && matches!(p[1], "shorts" | "ideas") { let raw = body.all(4 << 20).unwrap_or_default(); let a = own(&raw); if a.status < 300 { let f = self.dir().join(format!("{}-patches.json", p[1])); let mut all = read_cache(&f); let k = p[2..].join("/"); if !all[&k].is_object() { all[&k] = json!({}) } if let Ok(Value::Object(o)) = serde_json::from_slice(&raw) { for (n, v) in o { all[&k][n] = v } let _ = write_json(&f, &all, 2); } } return Some(a) }
         None
@@ -171,8 +172,28 @@ impl Peer {
         let pass: Vec<(String, String)> = h.iter().filter(|x| !["host", "origin", "referer", "connection", "content-length", "accept-encoding", "x-phantom", "x-phantom-local", "x-phantom-peer", "transfer-encoding", "keep-alive", "expect"].contains(&x.0.to_lowercase().as_str())).cloned().collect(); let mut a = r.call(method, full, if body.is_empty() { None } else { Some(body) }, &pass, 120)?; let path = full.split('?').next().unwrap_or("");
         let ours = method == "GET" && a.status == 200 && ["/api/state", "/api/projects", "/api/shorts", "/api/ideas", "/api/channel", "/api/jobs", "/api/recordings"].iter().any(|c| path.starts_with(c)) && head(&a.headers, "content-type").is_some_and(|t| t.starts_with("application/json")) && !path.ends_with("/log");
         if ours { let mut d: Value = serde_json::from_slice(&a.whole()?).map_err(|_| away(true))?; self.store(full, &d);
-            match path { "/api/state" => d = self.merge(d), "/api/jobs" => { let mut j = e().jobs.list(); j.extend(d.a("jobs").iter().cloned()); d["jobs"] = j.into() } "/api/recordings" => { let theirs: HashSet<String> = d.a("recordings").iter().map(|r| r.s("file").into()).collect(); let mut l = d.a("recordings").to_vec(); l.extend(library::recordings().into_iter().filter(|r| !theirs.contains(r.s("file")))); d["recordings"] = l.into() } "/api/shorts" | "/api/ideas" => { let _ = fs::remove_file(self.dir().join(format!("{}-patches.json", &path[5..]))); } _ => {} } return Ok(say(200, d)) }
+            match path { "/api/state" => d = self.merge(d), "/api/jobs" => { let mut j = e().jobs.list(); j.extend(d.a("jobs").iter().cloned()); d["jobs"] = j.into() } "/api/recordings" => { let theirs: HashSet<String> = d.a("recordings").iter().map(|r| r.s("file").into()).collect(); let mut l = d.a("recordings").to_vec(); l.extend(library::recordings().into_iter().filter(|r| !theirs.contains(r.s("file")))); d["recordings"] = l.into() } "/api/shorts" => { let _ = fs::remove_file(self.dir().join("shorts-patches.json")); } "/api/ideas" => self.own_ideas(&mut d), _ => {} } return Ok(say(200, d)) }
         let headers = ["Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Cache-Control", "ETag", "Last-Modified"].iter().filter_map(|k| Some((k.to_string(), head(&a.headers, k)?))).collect(); Ok(Reply { status: a.status, headers, body: Body::Stream(Box::new(a)) })
+    }
+    /// Of what was changed here while the PC was off, only the ideas he added stay, until the PC has them too.
+    fn own_ideas(&self, d: &mut Value) {
+        let _g = lock(&self.patches); let f = self.dir().join("ideas-patches.json"); let mut all = read_cache(&f); let Some(o) = all.as_object_mut().filter(|o| !o.is_empty()) else { return }; let there: HashSet<String> = d.a("ideas").iter().map(|i| i.s("id").into()).collect(); o.retain(|id, i| i["idea"].is_string() && !there.contains(id));
+        if o.is_empty() { let _ = fs::remove_file(&f); return } if let Some(l) = d["ideas"].as_array_mut() { l.extend(o.values().cloned()) } let _ = write_json(&f, &all, 2);
+    }
+    /// Tell the PC the ideas he added here while it was off. It would find them in the sheet, but only at its next look.
+    fn tell_ideas(&self, r: &Remote) -> io::Result<()> {
+        let file = self.dir().join("ideas-patches.json"); let all = { let _g = lock(&self.patches); read_cache(&file) }; let json = [("Content-Type".to_string(), "application/json".to_string())];
+        let ask = |method: &str, path: &str, q: Value| r.call(method, path, Some(&dump(&q, 0)), &json, 60).and_then(|mut a| { a.whole()?; Ok(a.status) });
+        for (id, i) in all.as_object().into_iter().flatten().filter(|(_, i)| i["idea"].is_string()) {
+            let there = e().sheets.idea_list().iter().any(|x| x["id"] == **id);
+            let done = e().sheets.hand_new(id, |mine| {
+                if !there { return Ok(true) } // out of the sheet again: archived
+                if !matches!(ask("POST", "/api/ideas", json!({"idea": i["idea"], "note": i["source"]}))?, 200..=299 | 409) { return Ok(false) } // a PC that doesn't know how finds it in the sheet later
+                let more: serde_json::Map<String, Value> = mine.iter().filter(|q| q["field"] == "decision" || q["field"] == "reason").map(|q| (q.s("field").into(), q["value"].clone())).collect(); if !more.is_empty() { ask("PATCH", &format!("/api/ideas/{id}"), more.into())?; } Ok(true)
+            });
+            match done { None => { self.soon(); continue } Some(Err(x)) => return Err(x), Some(Ok(false)) => continue, Some(Ok(true)) => {} }
+            { let _g = lock(&self.patches); let mut now = read_cache(&file); if let Some(o) = now.as_object_mut() { o.shift_remove(id); let _ = write_json(&file, &now, 2); } } lock(&self.s).outdated = true; e().publish("change", json!({"what": ["ideas"]}))
+        } Ok(())
     }
     fn dir(&self) -> PathBuf { e().config.cache.join("peer-cache") }
     fn file(&self, full: &str) -> PathBuf { self.dir().join(format!("{}.json", &hex(&Sha256::digest(unquote(full)))[..24])) } // the window and this file encode names differently
@@ -187,7 +208,8 @@ impl Peer {
         if p[1] == "jobs" { return Some(say(503, json!({"error": "The PC is off, so its job log can't be read."}))) } let (mut d, at) = c?;
         d["render"] = Value::Null; if let Some(l) = d["projects"].as_array_mut() { for x in l { x["render"] = Value::Null } } // nobody knows how far the PC's are now
         match p[1] {
-            "shorts" | "ideas" => { let all = read_cache(&self.dir().join(format!("{}-patches.json", p[1]))); if let Some(rows) = d[if p[1] == "shorts" { "clips" } else { "ideas" }].as_array_mut() { for r in rows { let k = if p[1] == "shorts" { format!("{}/{}", r.s("project"), r.s("id")) } else { r.s("id").into() }; if let Some(o) = all[&k].as_object() { for (n, v) in o { r[n] = v.clone() } } } } } _ => {}
+            "shorts" | "ideas" => { let all = read_cache(&self.dir().join(format!("{}-patches.json", p[1]))); if let Some(rows) = d[if p[1] == "shorts" { "clips" } else { "ideas" }].as_array_mut() { for r in rows { let k = if p[1] == "shorts" { format!("{}/{}", r.s("project"), r.s("id")) } else { r.s("id").into() }; if let Some(o) = all[&k].as_object() { for (n, v) in o { r[n] = v.clone() } } } }
+                if let Some(l) = d["ideas"].as_array_mut() { let there: HashSet<String> = l.iter().map(|i| i.s("id").into()).collect(); l.extend(all.as_object().into_iter().flatten().filter(|(id, i)| i["idea"].is_string() && !there.contains(*id)).map(|(_, i)| i.clone())) } } _ => {}
         } old(d, at)
     }
 

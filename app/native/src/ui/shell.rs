@@ -91,7 +91,7 @@ pub fn over(what: &str) {
     if what == "palette" { sh.set_query("".into()); sh.set_hit_at(0); search(&a) }
 }
 pub fn new_video(idea: Option<Value>) {
-    let Some(a) = app() else { return }; let sh = a.global::<Shell>(); let name: String = idea.as_ref().map_or(String::new(), |i| i.s("idea").chars().filter(|c| !"\\/:*?\"<>|".contains(*c)).take(80).collect::<String>().trim().into());
+    let Some(a) = app() else { return }; let sh = a.global::<Shell>(); let name: String = idea.as_ref().map_or(String::new(), |i| i.s("idea").lines().next().unwrap_or("").chars().filter(|c| !"\\/:*?\"<>|".contains(*c)).take(80).collect::<String>().trim().into());
     sh.set_new_name(name.into()); sh.set_new_error("".into()); sh.set_new_from_idea(idea.is_some()); S.with_borrow_mut(|s| s.idea = idea); over("new")
 }
 fn create() {
@@ -108,7 +108,7 @@ fn search(a: &App) {
     let sh = a.global::<Shell>(); let q = sh.get_query().to_lowercase(); let words: Vec<&str> = q.split_whitespace().collect(); let data = store::data("/api/projects");
     let hit = |text: &str, kind: &str, icon: &str| Hit { text: text.into(), kind: kind.into(), icon: icon.into(), ..Default::default() }; let mut all: Vec<(Hit, String, Goes)> = vec![];
     for (k, label, key) in NAV { let mut h = hit(label, "Screen", k); h.key1 = "G".into(); h.key2 = key.to_uppercase().into(); all.push((h, String::new(), Goes::Route(format!("/{k}")))) }
-    for (text, icon, to) in [("New video", "plus", Goes::Over("new")), ("Custom outline", "folder", Goes::Over("outline")), ("Approve rendered Shorts", "shorts", Goes::Route("/shorts/approve".into())), ("Refresh channel numbers", "refresh", Goes::Refresh("channel", "Refreshing channel numbers")), ("Refresh ideas and Shorts", "refresh", Goes::Refresh("sheets", "Refreshing ideas and Shorts")), ("Keyboard shortcuts", "keys", Goes::Over("keys"))] {
+    for (text, icon, to) in [("New video", "plus", Goes::Over("new")), ("Add your own idea", "ideas", Goes::Over("idea")), ("Custom outline", "folder", Goes::Over("outline")), ("Approve rendered Shorts", "shorts", Goes::Route("/shorts/approve".into())), ("Refresh channel numbers", "refresh", Goes::Refresh("channel", "Refreshing channel numbers")), ("Refresh ideas and Shorts", "refresh", Goes::Refresh("sheets", "Refreshing ideas and Shorts")), ("Keyboard shortcuts", "keys", Goes::Over("keys"))] {
         let mut h = hit(text, "Action", icon); if icon == "keys" { h.key1 = "?".into() } all.push((h, String::new(), to)) }
     if let Some(v) = store::data("/api/state").map(|s| s["machine"]["app"]["next"].s("version").to_string()).filter(|v| !v.is_empty()) { all.push((hit(&format!("Update to version {v}"), "Action", "refresh"), String::new(), Goes::Update)) }
     let theme = look::now(); for (k, text, icon) in look::PICKS { if k != theme { all.push((hit(text, "Action", icon), "mode".into(), Goes::Theme(k))) } }
@@ -119,7 +119,7 @@ fn search(a: &App) {
 }
 fn pick(i: i32) {
     let to = S.with_borrow(|s| s.hits.get(i.max(0) as usize).cloned()); over("");
-    match to { Some(Goes::Route(r)) => go(&r), Some(Goes::Over("new")) => new_video(None), Some(Goes::Over("outline")) => read::choose(), Some(Goes::Over(o)) => over(o), Some(Goes::Theme(t)) => look::set(t), Some(Goes::Update) => setup::update(), Some(Goes::Refresh(w, say)) => tell("POST", "/api/refresh", json!({ "what": w }), move |_| note(say, "")), None => {} }
+    match to { Some(Goes::Route(r)) => go(&r), Some(Goes::Over("new")) => new_video(None), Some(Goes::Over("idea")) => ideas::add(), Some(Goes::Over("outline")) => read::choose(), Some(Goes::Over(o)) => over(o), Some(Goes::Theme(t)) => look::set(t), Some(Goes::Update) => setup::update(), Some(Goes::Refresh(w, say)) => tell("POST", "/api/refresh", json!({ "what": w }), move |_| note(say, "")), None => {} }
 }
 
 // ── Full screen ────────────────────────────────────────────────────────────
@@ -165,7 +165,7 @@ fn sheet() -> ModelRc<SheetPart> {
     let nav: Vec<(String, &str)> = NAV.iter().map(|n| (format!("G {}", n.2.to_uppercase()), n.1)).collect(); let nav: Vec<(&str, &str)> = nav.iter().map(|(k, t)| (k.as_str(), *t)).collect();
     rows("keys", vec![part(0, "Anywhere", &[("Ctrl K", "Go to anything"), ("?", "This list"), ("/", "Search on this screen"), ("Esc", "Close or leave"), ("Ctrl +−", "Zoom, also with the wheel"), ("Ctrl 0", "Back to normal size"), ("F11", "Full screen"), ("Ctrl R", "Read the outline, big")]), part(1, "Go to", &nav),
         part(2, "Player", &[("Space", "Play or pause"), ("← →", "Back or forward 5 s"), (", .", "One frame"), ("N P", "Next or previous mark"), ("I O", "Start or end a cut (Cuts)")]),
-        part(3, "Shorts", &[("S", "Select or approve"), ("D", "Discard or reject"), ("J K", "Next or previous"), ("E", "Edit the title"), ("Z", "Undo")]), part(4, "Ideas", &[("Y N", "Yes or no"), ("M", "Maybe"), ("R", "Add a reason"), ("J K", "Next or previous"), ("Z", "Undo")]), part(5, "Reading an outline", &[("Space ↑", "Next or last line"), ("+ −", "Bigger or smaller words"), ("F", "Light up one line or all")])])
+        part(3, "Shorts", &[("S", "Select or approve"), ("D", "Discard or reject"), ("J K", "Next or previous"), ("E", "Edit the title"), ("Z", "Undo")]), part(4, "Ideas", &[("Y N", "Yes or no"), ("M", "Maybe"), ("R", "Add a reason"), ("A", "Add your own"), ("J K", "Next or previous"), ("Z", "Undo")]), part(5, "Reading an outline", &[("Space ↑", "Next or last line"), ("+ −", "Bigger or smaller words"), ("F", "Light up one line or all")])])
 }
 pub fn hook(a: &App) {
     // Which font "monospace" is on this computer; the toolkit doesn't ask

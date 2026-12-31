@@ -193,6 +193,43 @@ def test_offline_shows_the_last_known_with_picks_made_since(pair):
     assert "stale" not in pair.laptop.get("/api/projects/video")
 
 
+def test_his_own_idea_shows_on_both(pair):
+    """One sheet that both machines read, as in real life."""
+    shared = pair.pc.fake / "sheet.json"
+    shared.write_text(json.dumps({"shorts": [], "ideas": [{"idea": "Old", "source": "", "decision": "", "reason": ""}]}))
+    (pair.laptop.fake / "sheet.json").unlink()
+    (pair.laptop.fake / "sheet.json").symlink_to(shared)
+    look = lambda m: {i["idea"]: i["decision"] for i in m.get("/api/ideas")["ideas"]}
+    add = lambda m, idea: m.ask("POST", "/api/ideas", {"idea": idea})
+    rows = lambda: [(r["idea"], r["decision"]) for r in json.loads(shared.read_text())["ideas"]]
+    pair.pc.ask("POST", "/api/refresh", {"what": "sheets"})
+    wait(lambda: look(pair.pc) == {"Old": ""})
+    assert add(pair.laptop, "From the laptop")[0] == 200 and add(pair.pc, "From the PC")[0] == 200
+    assert look(pair.laptop) == look(pair.pc) == {"Old": "", "From the laptop": "", "From the PC": ""}
+    wait(lambda: len(rows()) == 3 and not pair.pc.get("/api/ideas")["pending_writes"])
+    pair.settle()
+    pair.wire.down()
+    # The PC is off: one that reaches the sheet from here, and one that doesn't
+    wait(lambda: not pair.link()["online"])
+    ids = [add(pair.laptop, "On the train")[1]["id"]]
+    wait(lambda: len(rows()) == 4)
+    (pair.laptop.fake / "sheet-down").touch()
+    ids.append(add(pair.laptop, "In the tunnel")[1]["id"])
+    assert pair.laptop.ask("PATCH", f"/api/ideas/{ids[1]}", {"decision": "Yes", "reason": "good"})[0] == 200
+    want = {"Old": "", "From the laptop": "", "From the PC": "", "On the train": "", "In the tunnel": "Yes"}
+    assert look(pair.laptop) == want and "In the tunnel" not in look(pair.pc)
+    pair.wire.up = True
+    pair.laptop.ask("POST", "/api/refresh", {"what": "peer"})
+    wait(lambda: pair.link()["online"])
+    assert set(look(pair.laptop)) == set(want), "never gone in between"
+    wait(lambda: look(pair.pc) == want, 40)
+    assert look(pair.laptop) == want
+    (pair.laptop.fake / "sheet-down").unlink()
+    wait(lambda: len(rows()) == 5 and not pair.pc.get("/api/ideas")["pending_writes"])
+    time.sleep(3)
+    assert sorted(rows()) == sorted(want.items()), "each once"
+
+
 def test_a_waiting_job_runs_once(pair):
     write(pair.pc.projects / "video/outline.md", "x")
     pair.settle()

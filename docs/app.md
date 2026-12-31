@@ -134,6 +134,19 @@ The card on Today says whether to wait. Put the mouse on its **ⓘ** to see how 
 numbers behind it. A click or a tap keeps it open until you click outside it or press `Esc`. The rule itself is in
 [Studio](studio.md#when-to-upload-the-next-video).
 
+## Your own ideas
+
+**Add idea** on the Ideas page (or `A`, or "Add your own idea" in `Ctrl K`) takes an idea that isn't in the sheet yet: what the video is about,
+and a note or a link if it helps. `Enter` adds it, `Shift Enter` starts a new line. If you close the box halfway, your words are still there the
+next time.
+
+* **Add idea** puts it in front of the others, for a Yes, Maybe or No like any idea.
+* **Make it a video** saves it as a Yes and goes straight on to naming the video. Idea and note end up in the outline as notes.
+
+It becomes a row at the end of the sheet's Ideas tab with the source type "My idea", so it's on both computers and in whatever else reads the sheet, and
+`phantom ideas archive` treats it like the rest. Without internet it waits on this computer and is written later. An idea that's already in the
+tab isn't added twice.
+
 ## Titles
 
 One click on a title uses it. **Undo** in the message puts the one before back. Every title a video had stays in its

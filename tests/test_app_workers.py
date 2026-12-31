@@ -20,6 +20,15 @@ class FakeSheet:
         rows = [list(r) for r in self.tabs[tab]]
         return Reply({"values": rows[:1] if cells == "1:1" else rows[1:] if cells.startswith("A2") else rows})
 
+    def append(self, spreadsheetId, range, valueInputOption, insertDataOption, body):
+        assert (valueInputOption, insertDataOption) == ("RAW", "OVERWRITE")
+        rows = self.tabs[range.replace("'", "").split("!")[0]]
+        while rows and not any(rows[-1]):   # the blank rows below the table are filled first
+            rows.pop()
+        rows.extend(list(r) for r in body["values"])
+        self.appended = body["values"]
+        return Reply({})
+
     def batchUpdate(self, spreadsheetId, body):
         self.before_write()
         for cell in body["data"]:
@@ -59,3 +68,29 @@ def test_worker_does_not_claim_a_write_that_missed(sheet):
     sheet.before_write = lambda: sheet.tabs["Ideas"].insert(1, ["New", "phone"])   # rows move at that very moment
     reply = sheets_worker.sync(sheet, "id", [edit("ideas", "decision", "Yes", idea="One", source="s1")])
     assert reply["written"] == [] and reply["missing"] == []
+
+
+def new(idea, source=""):
+    return {"id": f"new-{idea}", "tab": "ideas", "key": {"idea": idea, "source": source}, "field": "new row", "value": "My idea"}
+
+
+def test_worker_adds_his_own_ideas(sheet):
+    sheet.tabs["Ideas"].append([""] * 7)
+    edits = [new("=SUM of my week", "https://x.com/1"), new("5/6"), new("One", "s1"), edit("ideas", "decision", "Yes", idea="5/6", source="")]
+    reply = sheets_worker.sync(sheet, "id", edits)
+    assert sheet.appended == [["=SUM of my week", "https://x.com/1", "My idea", "", "", "", ""], ["5/6", "", "My idea", "", "", "", ""]]   # "One" is there already
+    assert sheet.writes == [("Ideas", "F6", "Yes")] and sheet.tabs["Ideas"][1:4] == [["One", "s1"], ["Two", "s2"], ["Two", "other"]]
+    assert sorted(reply["written"]) == ["decision-Yes", "new-5/6", "new-=SUM of my week", "new-One"] and not reply["missing"]
+    assert [(r["idea"], r["source type"], r["decision"]) for r in reply["ideas"][3:]] == [("=SUM of my week", "My idea", ""), ("5/6", "My idea", "Yes")]
+    rows = len(sheet.tabs["Ideas"])
+    assert "new-5/6" in sheets_worker.sync(sheet, "id", edits)["written"] and len(sheet.tabs["Ideas"]) == rows, "asking twice adds it once"
+
+
+def test_worker_adds_by_header_and_never_half(sheet):
+    sheet.tabs["Ideas"] = [["Decision", "Reason", "Type", "Best Formats", "Title", "Source"], ["", "", "Reddit", "", "Old", "s"]]
+    sheets_worker.sync(sheet, "id", [new("Mine", "a note")])
+    assert sheet.tabs["Ideas"][2] == ["", "", "My idea", "", "Mine", "a note"]
+    sheet.tabs["Ideas"] = [["Idea", "Decision", "Reason", "Best Formats"], ["Old"]]
+    with pytest.raises(ValueError):
+        sheets_worker.sync(sheet, "id", [new("Mine", "a note")])
+    assert len(sheet.tabs["Ideas"]) == 2

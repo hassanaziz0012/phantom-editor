@@ -386,6 +386,35 @@ def test_edits_show_at_once_and_survive(sheet):
     assert (tabs(sheet)["shorts"][0]["decision"], tabs(sheet)["shorts"][0]["title"], tabs(sheet)["ideas"][0]["decision"]) == ("Discarded", "Better", "Yes")
 
 
+def test_his_own_idea(sheet):
+    ideas = lambda: sheet.get("/api/ideas")["ideas"]
+    add = lambda **body: sheet.ask("POST", "/api/ideas", body)
+    (sheet.fake / "sheet-down").touch()
+    mine = ok(add(idea="  Why I count\r\nmy steps ", note="Saw it on https://x.com/2 today"))
+    assert (mine["idea"], mine["source_type"], mine["source_url"], mine["decision"], mine["score"]) == ("Why I count\nmy steps", "My idea", "https://x.com/2", "", None)
+    assert [i["idea"] for i in ideas()] == ["One", "Two", "Why I count\nmy steps"] and sheet.get("/api/state")["counts"]["ideas"] == 3
+    quick = ok(add(idea="=A second one", decision="Yes"))
+    assert quick["decision"] == "Yes" and quick["source"] == ""
+    for body in ({}, {"idea": " "}, {"idea": "?!"}, {"idea": 5}, {"idea": "x" * 2001}, {"idea": "new", "note": "x" * 5001}, {"idea": "new", "note": ["x"]}, {"idea": "new", "decision": "Later"}):
+        assert add(**body)[0] == 400, body
+    assert [add(idea=t)[0] for t in ("one!", "why I count MY steps")] == [409, 409] and len(ideas()) == 4
+    assert ok(sheet.ask("PATCH", f"/api/ideas/{mine['id']}", {"decision": "Maybe", "reason": "later"}))["decision"] == "Maybe"
+    wait(lambda: sheet.get("/api/ideas")["error"], 30)
+    sheet.stop("kill")
+    sheet.start()
+    assert [i["decision"] for i in ideas()] == ["", "", "Maybe", "Yes"]
+    made = ok(sheet.ask("POST", "/api/projects", {"name": "Steps", "idea_id": mine["id"]}))
+    assert made["id"] == "Steps" and "Notes:\nWhy I count\nmy steps\n\nSaw it on https://x.com/2 today" in (sheet.projects / "Steps/outline.md").read_text()
+    (sheet.fake / "sheet-down").unlink()
+    ok(sheet.ask("POST", "/api/refresh", {"what": "sheets"}))
+    wait(lambda: sheet.get("/api/ideas")["pending_writes"] == 0)
+    saved = tabs(sheet)["ideas"]
+    assert [(r["idea"], r["decision"], r["reason"]) for r in saved[2:]] == [("Why I count\nmy steps", "Maybe", "later"), ("=A second one", "Yes", "")]
+    ok(sheet.ask("POST", "/api/refresh", {"what": "sheets"}))   # another look at the sheet neither loses nor doubles them
+    time.sleep(1)
+    assert len(ideas()) == 4 and ideas()[2] == {**mine, "decision": "Maybe", "reason": "later"} and len(tabs(sheet)["ideas"]) == 4
+
+
 def test_approving_goes_through_the_command(sheet):
     script(sheet, "shorts-status", r"""python3 - <<'P'
 import json, os

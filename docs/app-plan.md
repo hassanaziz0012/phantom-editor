@@ -120,6 +120,7 @@ Project `id` = folder name (URL-encoded in paths). Times are ISO 8601 with offse
 | `POST /api/update` | `{do: "check|install|wait no more"}` | Looks for a release now, installs it (waits while something runs), or stops waiting. Answers like `GET /api/update`: `{"version", "checked", "problem", "whats_new", "next": null or {"version", "notes", "published", "state": "ready|waiting|running|failed", "text"}}`, also in `state.machine.app`. Each machine answers for itself |
 | `POST /api/projects/<id>/open` | `{what: "folder|final|raw"}` | xdg-open on this machine |
 | `PATCH /api/shorts/<project>/<clip>` | any of `decision, status, title, notes` | `status` only Approved/Rejected. Local at once, sheet in the background |
+| `POST /api/ideas` | `{idea, note?, decision?}` | His own idea: a new row in the sheet's Ideas tab, source type "My idea", the note as its source. Answers with the Idea; 409 if it's in the tab already. Local at once, sheet in the background |
 | `PATCH /api/ideas/<id>` | `{decision?, reason?}` | Same |
 | `POST /api/recordings/assign` | `{file, project}` | Moves the recording (and its .txt) into the project as raw.mp4 / mistakes.txt; never overwrites |
 | `POST /api/jobs` | Spec | `{"type":"command","argv":["projects","process","--raw","raw.mp4","-y"],"project":id?,"title"?,"where"?:"pc|local"}` or `{"type":"claude","task":"organize|shorts_plan|shorts_broll|long_broll|thumbnail|studio_analysis|custom","project"?,"prompt"?}` |
