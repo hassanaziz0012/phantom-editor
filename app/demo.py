@@ -206,6 +206,18 @@ def sheet_rows() -> tuple[list[dict], list[dict]]:
     return shorts, [{**dict(zip(keys, row)), "reason": "Did this last year already" if row[5] == "No" else ""} for row in IDEAS]
 
 
+def next_upload(videos: list[dict]) -> dict:
+    """The real rule on made-up hours: the newest video has gone quiet, the one before it is still going."""
+    from youtube_api.studio import next_upload as rule
+
+    now = NOW.replace(tzinfo=None)
+    local = [{**v, "published": datetime.fromisoformat(v["published"]).replace(tzinfo=None).isoformat(timespec="minutes")} for v in videos]
+    per_day = [[160, 40, 8, 6], [840, 520, 330, 240, 190, 260], *([v["views"] * share // 100 for share in (52, 25, 12, 6, 3, 1, 1)] for v in videos[2:])]
+    hours = {v["video_id"]: rule.Counter({day * 24 + h: n // 24 + (h < n % 24) for day, n in enumerate(days) for h in range(24)}) for v, days in zip(local, per_day)}
+    online = [{"day": day, "hour": h, "viewers": 1 - abs(h - 19) / 24} for day in rule.insights.DAYS for h in range(24)]
+    return {**rule.recommend(local, hours, online, now), "already_scheduled": []}
+
+
 def channel_numbers() -> dict:
     rng = random.Random(7)
     daily = []
@@ -230,22 +242,13 @@ def channel_numbers() -> dict:
         video(22, "My $7 a day AI bill, explained", 27, 3302, 5.1),
         video(23, "I read 400 cold emails so you don't have to", 34, 988, 3.3),
     ]
-    running = videos[1]
     return {
         "totals": {"impressions": impressions, "ctr": 4.6, "views": views, "avg_view_duration_ms": 214000,
                    "watch_time_hours": round(views * 214 / 3600, 1), "subscribers": sum(d["subscribers"] for d in daily)},
         "previous": {"impressions": int(impressions * 0.87), "ctr": 4.9, "views": int(views * 0.82), "avg_view_duration_ms": 201000,
                      "watch_time_hours": round(views * 0.82 * 201 / 3600, 1), "subscribers": 197},
         "daily": daily, "videos": videos,
-        "next_upload": {
-            "verdict": "upload_now", "ready_at": NOW.replace(tzinfo=None).isoformat(timespec="minutes"), "ready_between": None,
-            "suggested_slot": (NOW.replace(tzinfo=None) + timedelta(days=1)).strftime("%Y-%m-%dT19:00"),
-            "last_video": {"video_id": videos[0]["video_id"], "title": videos[0]["title"], "published": videos[0]["published"], "age_hours": 77,
-                           "views": 214, "views_last_24h": 9, "views_best_24h": 131, "flat": True},
-            "still_running": [{"video_id": running["video_id"], "title": running["title"], "published": running["published"], "age_hours": 144,
-                               "views": 2380, "views_last_24h": 260, "views_best_24h": 840, "flat": False}],
-            "typical_push_hours": 118, "history": [], "notes": [], "already_scheduled": [],
-        },
+        "next_upload": next_upload(videos),
         "comments": [
             {"id": f"c{n}", "author": who, "text": text, "video_id": videos[v]["video_id"], "video_title": videos[v]["title"], "published": when,
              "url": f"https://www.youtube.com/watch?v={videos[v]['video_id']}&lc=c{n}"}

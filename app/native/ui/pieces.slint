@@ -73,7 +73,7 @@ export component Btn inherits Rectangle {
     property <bool> square: label == "";
     property <color> fill: !enabled ? (kind == "plain" ? transparent : on-attention ? C.surface : C.high) : kind == "go" ? C.primary : kind == "danger" ? C.error : kind == "hero" ? C.on-hero : kind == "plain" ? transparent : C.second;
     property <color> ink: !enabled ? C.text : kind == "go" ? C.on-primary : kind == "danger" ? C.on-error : kind == "hero" ? C.hero : kind == "plain" ? (square ? C.dim : C.primary) : C.on-second;
-    callback clicked;
+    callback clicked; out property <bool> hover: p.hover;
     public function grab() { p.grab(); }
     height: h; min-width: square ? h : row.min-width; horizontal-stretch: 0; vertical-stretch: 0;
     background: fill; opacity: enabled ? 1 : 0.45; border-radius: p.down ? 12px : h / 2; animate border-radius { duration: 350ms; easing: cubic-bezier(0.42, 1.67, 0.21, 0.90); }

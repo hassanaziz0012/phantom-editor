@@ -1,8 +1,9 @@
-import { C, Win, T, Body, Para, Strong, Title, Label, Section, Page } from "theme.slint";
+import { C, Win, T, Body, Para, Strong, Title, Label, LabelBold, Section, Page } from "theme.slint";
 import { Ic, Layer, Ring, Press, Btn, Split, Do, Thumb, KindTile, Bar, Wave, Empty, Scroll } from "pieces.slint";
 import { Shell } from "shell.slint";
 
 export struct Need { id: string, kind: string, title: string, detail: string, first: string, second: string, icon: string, video: string, thumb: string }
+export struct Check { ask: string, answer: string, text: string, state: string }    // state: yes, no, found, skip
 export struct Live { id: string, title: string, percent: string, note: string, progress: float, wave: bool }
 
 export global Today {
@@ -12,6 +13,11 @@ export global Today {
     in property <[Live]> live;
     in property <bool> has-last; in property <string> last-title; in property <string> last-ago; in property <string> last-thumb; in property <string> last-views; in property <string> last-rate; in property <string> last-watched; in property <string> last-route;
     in property <string> verdict; in property <string> verdict-more;
+    // How the next upload is decided: the mouse on its icon (near) opens it, on its card or on it (card, over) keeps it open, and a click holds it open until it's closed.
+    // back: held, and the mouse is over the icon again. Closed there, it only opens once the mouse has been away (rest)
+    in property <[Check]> why; in property <string> why-note; callback why-look; in-out property <bool> why-on; in-out property <bool> why-held; in-out property <bool> why-near; in-out property <bool> why-card; in-out property <bool> why-over; in-out property <bool> why-back; in-out property <bool> why-rest;
+    in-out property <length> why-x; in-out property <length> why-w; in-out property <length> why-y;     // the card's left and width, and the icon's middle
+    public function why-close() { self.why-rest = self.why-back; self.why-back = false; self.why-on = false; self.why-held = false; self.why-near = false; self.why-over = false; }
 }
 
 export component Tile inherits Rectangle {
@@ -102,7 +108,47 @@ component LastCard inherits Card {
         Rectangle { height: 8px; }
         HorizontalLayout { spacing: 24px; alignment: start; for s in [{ k: "Views", v: Today.last-views }, { k: "Clicked", v: Today.last-rate }, { k: "Watched", v: Today.last-watched }]: VerticalLayout { Label { text: s.k; height: 16px; } Strong { text: s.v; height: 20px; } } } }
 }
-component NextCard inherits Card { VerticalLayout { padding: 24px; alignment: start; Strong { text: "Next upload"; } Rectangle { height: 8px; } if Today.verdict != "": Title { text: Today.verdict; wrap: word-wrap; min-width: 0px; } Para { text: Today.verdict-more; color: C.dim; } } }
+component NextCard inherits Card {
+    card := TouchArea { property <bool> on: self.has-hover; changed on => { Today.why-card = self.on; } }
+    property <bool> by-key; property <bool> open: Today.why-on; changed open => { if (!self.open && self.by-key) { self.by-key = false; p.grab(); } } init => { Today.why-card = false; Today.why-close(); }
+    VerticalLayout { padding: 24px; alignment: start; Strong { text: "Next upload"; } Rectangle { height: 8px; } if Today.verdict != "": Title { text: Today.verdict; wrap: word-wrap; min-width: 0px; } Para { text: Today.verdict-more; color: C.dim; } }
+    Rectangle { x: parent.width - self.width - 14px; y: 14px; width: 40px; height: 40px; border-radius: 20px; background: Today.why-on ? C.second : transparent;
+        property <bool> near: p.hover; changed near => { if (self.near) { root.here(); } else { Today.why-rest = false; } Today.why-near = self.near; }
+        Ic { n: "info"; ink: Today.why-on ? C.on-second : C.dim; }
+        Layer { width: 100%; height: 100%; border-radius: 20px; ink: C.dim; hover: p.hover; press: p.down || p.focused; } Ring { on: p.focused; r: 20px; }
+        p := Press { width: 100%; height: 100%; name: "How this is decided"; clicked => { if (Today.why-held) { Today.why-close(); } else { root.here(); root.by-key = p.focused; Today.why-held = true; Today.why-on = true; } } } }
+    function here() { Today.why-x = root.absolute-position.x; Today.why-w = root.width; Today.why-y = p.absolute-position.y + p.height / 2; }
+}
+component CheckRow inherits HorizontalLayout {
+    in property <Check> c; in property <int> n; property <bool> off: c.state == "skip"; spacing: 12px;
+    VerticalLayout { alignment: start; Rectangle { width: 24px; height: 24px; border-radius: 12px; background: root.c.state == "yes" ? C.tertiary-box : root.c.state == "no" ? C.second : C.highest;
+        if root.c.state == "yes": Ic { s: 16px; n: "check"; ink: C.on-tertiary-box; }
+        if root.c.state != "yes": LabelBold { width: 100%; height: 100%; text: root.n; color: root.c.state == "no" ? C.on-second : C.dim; horizontal-alignment: center; } } }
+    VerticalLayout { horizontal-stretch: 1; padding-top: 2px; spacing: 2px; HorizontalLayout { spacing: 12px; Strong { text: root.c.ask; color: root.off ? C.dim : C.text; horizontal-stretch: 1; overflow: elide; min-width: 0px; } Strong { text: root.c.answer; color: root.off ? C.dim : C.text; } } Para { text: root.c.text; color: C.dim; } }
+}
+export component Why inherits Rectangle { // how the next upload is decided, beside its icon: over the whole window, so it's never cut off
+    property <length> w: self.width; changed w => { Today.why-close(); } property <length> h: self.height; changed h => { Today.why-close(); }
+    Timer { interval: 300ms; running: Today.why-near && !Today.why-on && !Today.why-rest; triggered => { Today.why-on = true; } }
+    Timer { interval: 300ms; running: Today.why-on && !Today.why-held && !Today.why-near && !Today.why-card && !Today.why-over; triggered => { Today.why-close(); } }
+    if Today.why-held: TouchArea { property <bool> back: self.has-hover && abs((self.mouse-x - Today.why-x - Today.why-w + 34px) / 1px) < 20 && abs((self.mouse-y - Today.why-y) / 1px) < 20; changed back => { Today.why-back = self.back; } clicked => { Today.why-back = self.back; Today.why-close(); } scroll-event(e) => { accept } }
+    if Today.why-on: Rectangle {
+        width: min(440px, root.width - 24px); height: min(l.preferred-height, root.height - 24px); background: C.high; border-radius: 28px; clip: true; drop-shadow-blur: 24px; drop-shadow-offset-y: 8px; drop-shadow-color: C.shadow;
+        property <length> before: Today.why-x - 12px - self.width; property <length> after: Today.why-x + Today.why-w + 12px;
+        x: before >= 12px ? before : max(12px, min(after, root.width - self.width - 12px)); y: max(12px, min(Today.why-y - self.height / 2, root.height - self.height - 12px));
+        accessible-role: groupbox; accessible-label: "How this is decided";
+        property <bool> over: a.has-hover || on-button; property <bool> on-button; changed over => { Today.why-over = self.over; } a := TouchArea { }
+        Scroll { width: 100%; height: 100%; content: l.preferred-height;
+            l := VerticalLayout { x: 0px; y: 0px; width: parent.width; height: self.preferred-height; padding: 24px; padding-top: 20px; alignment: start;
+                Section { height: 28px; text: "How this is decided"; }
+                Rectangle { height: 4px; }
+                Para { text: Today.why-note; color: C.dim; }
+                Rectangle { height: 20px; }
+                if Today.why.length == 0: HorizontalLayout { alignment: start; Btn { label: "Check now"; icon: "refresh"; clicked => { Today.why-look(); } property <bool> on: self.hover; changed on => { on-button = self.on; } } }
+                if Today.why.length > 0: VerticalLayout { spacing: 12px; for c[i] in Today.why: CheckRow { c: c; n: i + 1; } }
+                if Today.why.length > 0: VerticalLayout { padding-top: 20px; Label { text: "Shorts, older videos that are still going and uploads you've scheduled don't change it."; wrap: word-wrap; min-width: 0px; } } } }
+        if Today.why-held: Btn { x: parent.width - 56px; y: 14px; width: 40px; kind: "plain"; icon: "x"; tip: "Close"; clicked => { Do.tip-on = false; Today.why-close(); } }
+    }
+}
 component Tiles inherits VerticalLayout { in property <bool> flat; spacing: 12px;
     if !root.flat: StatTile { }
     if !root.flat: HorizontalLayout { spacing: 12px; Tile { label: "Subscribers"; value: Today.subs; note: Today.subs-note; fell: Today.subs-fell; pad: Win.narrow ? 16px : 24px; clicked => { Do.go("/channel"); } } Tile { label: "Click rate"; value: Today.rate; note: Today.rate-note; fell: Today.rate-fell; pad: Win.narrow ? 16px : 24px; clicked => { Do.go("/channel"); } } }

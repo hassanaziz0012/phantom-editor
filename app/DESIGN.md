@@ -170,6 +170,9 @@ Keep the existing reduced-motion rule.
   `--mark-mistake` for mistakes he marked while recording. Never green or red: those mean good and failed.
 - **Job output:** monospace on `--surface`, with a copy icon button in its top right corner that the text never runs under. It
   copies all of the output, not just the end the window holds, and shows a check mark for 2 seconds.
+- **Explainer** (the ⓘ on Next upload): 440 wide on `--container-high`, corner 28, beside its card and never over it when there's room. Hover opens
+  it after 300ms, a click or tap holds it open. Each check: a 24px circle (a check mark on `--tertiary-container` when passed, its number on
+  `--secondary-container` when it holds things back, else on `--container-highest`), the question, the answer at the right, then the rule in one or two lines.
 - **Dialogs, palette, menus:** `--container-high`. **Toasts:** bottom right, with Undo where possible.
 - **Zoom bar** (only while zoomed): bottom center on `--container-high`, 48 high, the same size on the screen at any zoom. Toasts shrink
   to one line at the top then, so they don't cover the window.

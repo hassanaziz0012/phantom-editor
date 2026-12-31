@@ -8,6 +8,10 @@ The rule: a video is flat once its last 24 hours brought at most FLAT_SHARE of t
 The forecast: the same rule replayed on earlier videos says how long each one's push lasted. The
 median of those that outlasted this video's current age is the expected end.
 
+The explanation: every recommendation carries `why`, the checks behind it in order with their numbers.
+The app shows it as it is. A change to the rule belongs in `explain` too, so that what it says stays
+what happens.
+
 Everything works on hourly public views, which Studio updates live (daily numbers lag by a day or
 more). See docs/studio.md for how the numbers below were chosen.
 """
@@ -40,8 +44,13 @@ def window_views(hours: Hours, age: int) -> int:
     return sum(hours[h] for h in range(age - WINDOW_HOURS, age))
 
 
+def quiet_views(best: int) -> int:
+    """The most views 24 hours may bring and still count as quiet, after a best 24 hours of `best`."""
+    return int(max(FLAT_VIEWS, FLAT_SHARE * best))
+
+
 def is_flat(hours: Hours, age: int, best: int) -> bool:
-    return age >= MIN_AGE_HOURS and window_views(hours, age) <= max(FLAT_VIEWS, FLAT_SHARE * best)
+    return age >= MIN_AGE_HOURS and window_views(hours, age) <= quiet_views(best)
 
 
 def best_window(hours: Hours, age: int) -> int:
@@ -85,6 +94,77 @@ def best_slot(ready: datetime, online) -> Optional[datetime]:
         first += timedelta(hours=1)
     slots = [first + timedelta(hours=i) for i in range(24)]
     return max(slots, key=lambda t: viewers.get((insights.DAYS[t.weekday()], t.hour), 0))
+
+
+# ── Saying why ────────────────────────────────────────────────────────────────
+
+def _days(hours: float) -> str:
+    n = f"{hours / 24:.1f}".removesuffix(".0")
+    return f"{n} day" if n == "1" else f"{n} days"
+
+
+def _count(n: int, one: str) -> str:
+    return f"{n:,} {one}" if n == 1 else f"{n:,} {one}s"
+
+
+def explain(verdict: str, state: dict, counter: int, history: list[dict], expected: Optional[dict],
+            ready: Optional[datetime], slot: Optional[datetime]) -> list[dict]:
+    """
+    The checks in the order they're made: what's asked, the answer now, and the rule with the numbers in it.
+    `state` is "yes" (passed), "no" (this one holds it back), "found" (a time) or "skip" (not needed or not
+    reached). A time is written {2027-01-03T20:00}, so whoever shows it can use their own format.
+    """
+    def step(ask: str, answer: str, state: str, *text: str) -> dict:
+        return {"ask": ask, "answer": answer, "state": state, "text": " ".join(t for t in text if t)}
+
+    at = lambda t: f"{{{_iso(t)}}}"
+    known, waiting = verdict != "unknown", verdict == "wait"
+    age, last, best = state["age_hours"], state["views_last_24h"], state["views_best_24h"]
+    old, quiet = age >= MIN_AGE_HOURS, last <= quiet_views(best)
+
+    steps = [step("Are the numbers complete?", "Yes" if known else "No", "yes" if known else "no",
+                  f"YouTube counts {_count(counter, 'view')}, and Studio's hourly numbers add up to {state['views']:,}.",
+                  f"Below {MIN_COVERAGE:.0%} of the count, it doesn't decide.")]
+
+    old_rule = f"Before {_days(MIN_AGE_HOURS)} it always waits: a quiet day 2 can still be followed by a big day 3 or 4."
+    quiet_rule = f"{FLAT_SHARE:.0%} of its best {WINDOW_HOURS} hours"
+    if known:
+        steps.append(step(f"Is it {_days(MIN_AGE_HOURS)} old?", "Yes" if old else "Not yet", "yes" if old else "no",
+                          f"It's {_count(age, 'hour') if age < 48 else _days(age)} old.", old_rule))
+        steps.append(step("Is it quiet now?", "Yes" if quiet else "Not yet", "yes" if quiet else "no",
+                          f"{_count(last, 'view')} in the last {WINDOW_HOURS} hours. Quiet is {quiet_views(best):,} or fewer:",
+                          f"{quiet_rule} ({best:,}), but at least {FLAT_VIEWS}."))
+    else:
+        steps.append(step(f"Is it {_days(MIN_AGE_HOURS)} old?", "Not checked", "skip", old_rule))
+        steps.append(step("Is it quiet now?", "Not checked", "skip",
+                          f"Quiet means the last {WINDOW_HOURS} hours brought at most {quiet_rule}, or {FLAT_VIEWS} views."))
+
+    ask, rule = "When is the push over?", (
+        f"Worked out from how long your last {HISTORY_VIDEOS} finished videos were pushed: "
+        "when half of those that lasted longer than this one has so far were over.")
+    if not waiting:
+        steps.append(step(ask, "Now" if known else "Not checked", "skip", rule))
+    elif expected:
+        among, longer = len(history), expected["based_on"]
+        low, high = (datetime.fromisoformat(state["published"]) + timedelta(hours=expected[k]) for k in ("low", "high"))
+        steps.append(step(ask, at(ready), "found",
+                          f"{f'All of your last {among}' if longer == among else f'{longer} of your last {among}'} finished videos "
+                          "lasted longer than this one has so far.",
+                          f"{'That one was over after' if longer == 1 else 'Half of those were over within'} {_days(expected['expected'])}.",
+                          f"Most likely between {at(low)} and {at(high)}." if low < high else ""))
+    elif len(history) < MIN_HISTORY:
+        steps.append(step(ask, "Can't tell", "no", rule, f"That takes at least {MIN_HISTORY}, and there {'is' if len(history) == 1 else 'are'} {len(history)}."))
+    else:
+        steps.append(step(ask, "Can't tell", "no", f"It has already lasted longer than all of your last {len(history)} finished videos, so there's nothing to go by."))
+
+    ask, rule = "Which hour is best?", "The hour when most of your viewers are on YouTube"
+    if slot:
+        steps.append(step(ask, at(slot), "found", f"{rule}, in the {WINDOW_HOURS} hours {f'after {at(ready)}' if waiting else 'from now'}."))
+    elif ready:
+        steps.append(step(ask, "Can't tell", "no", f"{rule}, but YouTube didn't say when that is."))
+    else:
+        steps.append(step(ask, "Not checked", "skip", f"{rule}, in the {WINDOW_HOURS} hours after that."))
+    return steps
 
 
 # ── Putting it together ───────────────────────────────────────────────────────
@@ -156,16 +236,19 @@ def recommend(videos: list[dict], hours: dict[str, Hours], online, now: datetime
 
     others = [video_state(v, hours[v["video_id"]], now) for v in earlier if _age(v, now) <= RECENT_DAYS * 24]
     published = datetime.fromisoformat(latest["published"])
+    slot = best_slot(ready, online) if ready else None
     return {
+        "checked_at": _iso(now),
         "verdict": verdict,
         "ready_at": _iso(ready),
         "ready_between": [_iso(published + timedelta(hours=expected[k])) for k in ("low", "high")] if expected else None,
-        "suggested_slot": _iso(best_slot(ready, online)) if ready else None,
+        "suggested_slot": _iso(slot),
         "last_video": state,
         "still_running": [s for s in others if not s["flat"]],
         "typical_push_hours": round(median(h["push_hours"] for h in history)) if history else None,
         "history": history,
         "notes": notes,
+        "why": explain(verdict, state, counter, history, expected, ready, slot),
     }
 
 

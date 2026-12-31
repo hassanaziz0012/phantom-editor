@@ -83,6 +83,58 @@ def test_incomplete_hourly_data_is_not_read_as_flat(counter, verdict):
     nu.describe(r)
 
 
+ONLINE = [{"day": d, "hour": h, "viewers": h} for d in insights.DAYS for h in range(24)]
+ASKED = ["Are the numbers complete?", "Is it 3 days old?", "Is it quiet now?", "When is the push over?", "Which hour is best?"]
+
+
+@pytest.mark.parametrize("latest, online, verdict, states", [
+    (dict(latest_hours=hours(240, 480, 240, 2), age=96), ONLINE, "upload_now", "yes yes yes skip found"),
+    (dict(latest_hours=hours(240, 480, 240, 2), age=96), None, "upload_now", "yes yes yes skip no"),
+    (dict(latest_hours=hours(240, 480), age=48), ONLINE, "wait", "yes no no found found"),
+    (dict(latest_hours=hours(240, 2), age=48), ONLINE, "wait", "yes no yes found found"),   # quiet, but too early to call
+    (dict(latest_hours=hours(*[240] * 8), age=192), ONLINE, "wait", "yes yes no no skip"),   # outlasted all the others
+    (dict(latest_hours=Counter({0: 90}), age=96, counter=1000), ONLINE, "unknown", "no skip skip skip skip"),
+])
+def test_why_follows_the_verdict(latest, online, verdict, states):
+    r = nu.recommend(*setup(**latest), online, NOW)
+    why = r["why"]
+    assert r["verdict"] == verdict
+    assert [w["ask"] for w in why] == ASKED
+    assert " ".join(w["state"] for w in why) == states
+    # The first three decide it, exactly as the rule does
+    assert (verdict == "upload_now") == all(w["state"] == "yes" for w in why[:3])
+    # The times in it are the ones it recommends
+    if why[4]["state"] == "found":
+        assert why[4]["answer"] == f"{{{r['suggested_slot']}}}"
+    if why[3]["state"] == "found":
+        assert why[3]["answer"] == f"{{{r['ready_at']}}}"
+        assert all(f"{{{t}}}" in why[3]["text"] for t in r["ready_between"]) or r["ready_between"][0] == r["ready_between"][1]
+
+
+def test_why_has_too_little_history():
+    videos, h = setup(hours(240, 480), 48)
+    why = nu.recommend(videos[:3], h, ONLINE, NOW)["why"]
+    assert why[3]["answer"] == "Can't tell" and "at least 4, and there are 2" in why[3]["text"]
+    assert why[4]["state"] == "skip"
+
+
+def test_why_says_the_thresholds_in_use(monkeypatch):
+    for name, value in dict(MIN_AGE_HOURS=48, FLAT_SHARE=0.2, FLAT_VIEWS=7, MIN_COVERAGE=0.4, HISTORY_VIDEOS=9).items():
+        monkeypatch.setattr(nu, name, value)
+    r = nu.recommend(*setup(hours(240, 480, 0), 72), ONLINE, NOW)
+    text = " ".join(w["ask"] + w["text"] for w in r["why"])
+    assert r["verdict"] == "upload_now"
+    for said in ("Below 40%", "Is it 2 days old?", "Quiet is 96 or fewer: 20%", "(480), but at least 7", "your last 9 finished"):
+        assert said in text
+
+
+def test_quiet_limit_is_the_rule():
+    for best in range(0, 500):
+        limit = nu.quiet_views(best)
+        for last in (limit, limit + 1):
+            assert nu.is_flat(Counter({80: last}), 96, best) == (last <= max(nu.FLAT_VIEWS, nu.FLAT_SHARE * best))
+
+
 def test_hourly_views_counts_the_publish_hour():
     v = {"video_id": "a", "published": "2026-12-01T10:40"}
     rows = [{"video": "a", "hour": "2026-12-01T10:00", "external_views": 5},

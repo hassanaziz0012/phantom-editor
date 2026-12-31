@@ -24,7 +24,7 @@ pub fn go(to: &str) {
 pub fn back() { if let Some(r) = S.with_borrow_mut(|s| s.before.pop()) { turn(r) } }
 fn turn(r: Vec<String>) {
     let Some(a) = app() else { return S.with_borrow_mut(|s| s.route = r) }; let old = route(); let (was, now) = (page_of(&old), page_of(&r)); let other = was != now || (matches!(now, "video" | "upload") && old.get(1) != r.get(1));
-    if other { if a.global::<Shell>().get_over() == "script" { over("") } leave(was); store::turn(); pics::turn(); zoom::turn(&a); }
+    today::hide_why(&a); if other { if a.global::<Shell>().get_over() == "script" { over("") } leave(was); store::turn(); pics::turn(); zoom::turn(&a); }
     S.with_borrow_mut(|s| s.route = r.clone());
     if other { enter(now); let d = a.global::<Do>(); d.set_scroll_key(-2); d.set_scroll_tick(d.get_scroll_tick().wrapping_add(1)); d.set_tip_on(false); a.invoke_refocus() }
     fill(&a); if other { later(900, give_back) }
@@ -87,7 +87,7 @@ pub fn confirm(q: Ask, done: impl FnOnce(bool) + 'static) {
 }
 pub fn over(what: &str) {
     let Some(a) = app() else { return }; a.global::<Do>().set_modal(!what.is_empty()); let sh = a.global::<Shell>();
-    let was = sh.get_over(); if was == what { return } sh.set_over(what.into()); if was == "script" { read::closed_now(&a) } zoom::aside_for(&a, !what.is_empty()); if what.is_empty() { a.invoke_refocus() }
+    let was = sh.get_over(); if was == what { return } today::hide_why(&a); sh.set_over(what.into()); if was == "script" { read::closed_now(&a) } zoom::aside_for(&a, !what.is_empty()); if what.is_empty() { a.invoke_refocus() }
     if what == "palette" { sh.set_query("".into()); sh.set_hit_at(0); search(&a) }
 }
 pub fn new_video(idea: Option<Value>) {
@@ -140,6 +140,7 @@ fn key(a: &App, text: &str, ctrl: bool, alt: bool) -> bool {
     if ctrl && let Some(by) = match k.as_str() { "+" | "=" => Some(1), "-" | "_" => Some(-1), "0" => Some(0), _ => None } { zoom::step(by); return true }
     if ctrl && k == "k" { over(if over_now == "palette" { "" } else { "palette" }); return true }
     if !over_now.is_empty() { return false }
+    if k == "Escape" && today::hide_why(a) { return true }
     if alt { if k == "ArrowLeft" { back(); return true } return false }
     if !ctrl {
         if S.with_borrow_mut(|s| s.g.take()).is_some_and(|g| g.elapsed() < Duration::from_secs(1)) && let Some(n) = NAV.iter().find(|n| n.2 == k) { go(&format!("/{}", n.0)); return true }
