@@ -15,9 +15,22 @@ from __future__ import annotations
 
 import json
 import re
+from contextlib import contextmanager
 from pathlib import Path
 
+from shared.jsonio import write_json_atomic
+from shorts.locks import Busy, file_lock
+
 PLAN_NAME = "plan.json"
+# Kept outside the projects: touching a file in a finished project would count as working on it.
+LOCK_FILE = Path.home() / ".cache" / "phantom-editor" / "shorts_files.lock"
+
+
+@contextmanager
+def files_lock():
+    """Around every read-change-write of a plan.json or meta.json: several builders work on one project at once."""
+    with file_lock(LOCK_FILE, 60, Busy("another Shorts command is still writing plan.json or meta.json")):
+        yield
 
 
 def plan_path(project: Path) -> Path:
@@ -30,7 +43,17 @@ def load_plan(project: Path) -> dict | None:
 
 
 def save_plan(project: Path, plan: dict) -> None:
-    plan_path(project).write_text(json.dumps(plan, indent=2, ensure_ascii=False))
+    write_json_atomic(plan_path(project), plan)
+
+
+def save_clip_dir(project: Path, clip_id: str, name: str) -> None:
+    """Stores a clip's folder name, leaving whatever else changed in plan.json meanwhile."""
+    with files_lock():
+        plan = load_plan(project)
+        for _, clip in all_clips(plan) if plan else []:
+            if clip.get("id") == clip_id and clip.get("dir") != name:
+                clip["dir"] = name
+                save_plan(project, plan)
 
 
 def make_id(clip: dict) -> str:
@@ -93,7 +116,7 @@ def _link_legacy_dirs(plan: dict, shorts_dir: Path, write_meta: bool = True) -> 
             clip["dir"] = d.name
             if write_meta and meta.get("id") != clip["id"]:
                 meta["id"] = clip["id"]
-                meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False))
+                write_json_atomic(meta_path, meta)
             changed = True
             break
     return changed
@@ -128,6 +151,30 @@ def load_meta(folder: Path | None) -> dict:
     """The folder's meta.json, or {} when there is no folder or file yet."""
     path = folder / "meta.json" if folder else None
     return json.loads(path.read_text()) if path and path.is_file() else {}
+
+
+def update_meta(folder: Path, **fields) -> dict:
+    """Changes only these fields of the folder's meta.json (None removes one). Returns the new content."""
+    with files_lock():
+        meta = load_meta(folder)
+        meta.update(fields)
+        meta = {k: v for k, v in meta.items() if k not in fields or v is not None}
+        write_json_atomic(folder / "meta.json", meta)
+    return meta
+
+
+def clear_rerendered(folder: Path, mark) -> None:
+    """Removes meta.json's `rerendered` mark, unless it was rendered yet again since ``mark`` was read."""
+    with files_lock():
+        meta = load_meta(folder)
+        if meta.get("rerendered") == mark:
+            del meta["rerendered"]
+            write_json_atomic(folder / "meta.json", meta)
+
+
+def uploaded_id(meta: dict) -> str | None:
+    """The Short's YouTube video ID, once it's uploaded."""
+    return (meta.get("youtube") or {}).get("video_id")
 
 
 def sentence_range(value, n: int) -> tuple[int, int] | None:

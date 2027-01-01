@@ -25,10 +25,8 @@ only sees files it created itself. Only `login` ever opens a browser.
 from __future__ import annotations
 
 import argparse
-import fcntl
 import hashlib
 import sys
-import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -38,6 +36,7 @@ from shared.jsonio import write_text_atomic
 from shared.paths import YT_PROJECTS_DIR
 from shorts import plan as plans
 from shorts import sheet
+from shorts.locks import file_lock
 
 SCOPES = ["https://www.googleapis.com/auth/drive.file"]
 CONFIG_DIR = Path.home() / ".config" / "phantom-android"
@@ -288,32 +287,13 @@ def plan_changes(rows: list[tuple[int, dict]], files: list[dict], cleanup: bool 
 @contextmanager
 def _lock(wait: float):
     """One Drive sync at a time on this machine: Shorts render in parallel, and two syncs would upload twice."""
-    LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
-    with open(LOCK_FILE, "w") as f:
-        deadline = time.monotonic() + wait
-        while True:
-            try:
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    raise DriveError("another Drive sync is still running") from None
-                time.sleep(1)
+    with file_lock(LOCK_FILE, wait, DriveError("another Drive sync is still running")):
         yield
 
 
 def write_cells(service, sheet_id: str, values: dict[Key, str]) -> None:
     """Writes Drive file IDs, finding each row again first (an upload takes long enough for rows to move)."""
-    headers = sheet._read_headers(service, sheet_id)
-    col = next((i for i, h in enumerate(headers) if sheet._key(h) == COLUMN), None)
-    if col is None or not values:
-        return
-    data = [{"range": sheet._a1(n, col), "values": [[values[key]]]}
-            for n, r in sheet.read_rows(service, sheet_id, headers)
-            if (key := (r.get("project", ""), r.get("clip id", ""))) in values and r.get(COLUMN, "") != values[key]]
-    if data:
-        service.spreadsheets().values().batchUpdate(
-            spreadsheetId=sheet_id, body={"valueInputOption": "RAW", "data": data}).execute()
+    sheet.write_values(service, sheet_id, {key: {COLUMN: v} for key, v in values.items()})
 
 
 def _read(service, sheet_id: str) -> list[tuple[int, dict]]:
