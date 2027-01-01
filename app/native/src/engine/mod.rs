@@ -55,7 +55,7 @@ impl Engine {
             publisher: autopilot::Publisher::new(data.join("announcements.json")), autopilot: autopilot::Autopilot::new(data.join("autopilot.json")), previews: previews::Previews::new(&cache, &data), updates: update::Updates::new(data.join("update.json")), peer: OnceLock::new(), config }
     }
     fn start(&'static self) {
-        self.library.scan(); self.jobs.load(); self.sheets.status_jobs_lost(&self.jobs.every().iter().filter(|j| j["_meta"]["type"] == "short_status" && !j.b("_reported")).map(|j| j.s("project").to_string()).collect());
+        library::finish_moves(); self.library.scan(); self.jobs.load(); self.sheets.status_jobs_lost(&self.jobs.every().iter().filter(|j| j["_meta"]["type"] == "short_status" && !j.b("_reported")).map(|j| j.s("project").to_string()).collect());
         self.jobs.start(); self.publisher.recover(); self.sheets.start(); self.autopilot.start(); renders::start(); self.updates.start(); self.previews.cut_picks(); if let Some(p) = self.peer.get() { p.start() }
     }
     fn stop(&self) { if let Some(p) = self.peer.get() { p.stop() } self.previews.stop(); self.autopilot.stop(); self.sheets.stop(); self.jobs.stop() }

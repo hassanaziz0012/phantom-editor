@@ -99,7 +99,7 @@ Project `id` = folder name (URL-encoded in paths). Times are ISO 8601 with offse
 
 `GET /api/commands` -> `{"commands": [{"group","name","usage","needs_args","lane","interactive","publishes"}]}` parsed from the COMMANDS table in `phantom`.
 `GET /api/settings` -> Settings.
-`GET /api/recordings` -> `{"recordings": [{"file","recorded_at","size","has_mistakes","writing"}], "candidates": [project ids without raw]}` (OBS files in ~/Videos, as in the organize-recordings skill).
+`GET /api/recordings` -> `{"recordings": [{"file","recorded_at","size","has_mistakes","duration","writing","moving"}], "candidates": [project ids without raw]}`, `moving` = the video it's being copied into, or null (OBS files in ~/Videos, as in the organize-recordings skill).
 `GET /media/<id>/<path inside project>` file with Range. `GET /thumb/<id>/<path>?w=480` cached resized image.
 `POST /api/light` `{url}` (a `/media/` address) -> `{"ready": true}` or `{"making": true}`; the copy is then at `/light/<id>/<path>`, and `event: light` says when it's done.
 `GET /api/events` server-sent events: `event: change`, `data: {"what": ["projects","shorts","ideas","channel","jobs","today","settings","peer"], "id": optional}`; `event: job` with `{"id","progress","progress_text","status"}` (at most 2 per second per job); `event: render` with `{"id", "render"}` when a B-roll render moves (every 2-3 s); `event: toast` with `{"title","body","route","level"}`.
@@ -122,7 +122,7 @@ Project `id` = folder name (URL-encoded in paths). Times are ISO 8601 with offse
 | `PATCH /api/shorts/<project>/<clip>` | any of `decision, status, title, notes` | `status` only Approved/Rejected. Local at once, sheet in the background |
 | `POST /api/ideas` | `{idea, note?, decision?}` | His own idea: a new row in the sheet's Ideas tab, source type "My idea", the note as its source. Answers with the Idea; 409 if it's in the tab already. Local at once, sheet in the background |
 | `PATCH /api/ideas/<id>` | `{decision?, reason?}` | Same |
-| `POST /api/recordings/assign` | `{file, project}` | Moves the recording (and its .txt) into the project as raw.mp4 / mistakes.txt; never overwrites |
+| `POST /api/recordings/assign` | `{file, project}` | Moves the recording (and its .txt) into the project as raw.mp4 / mistakes.txt; never overwrites. To another disk it's copied in the background: the answer then says `moving`, and a copy that was cut off goes on at the next start |
 | `POST /api/jobs` | Spec | `{"type":"command","argv":["projects","process","--raw","raw.mp4","-y"],"project":id?,"title"?,"where"?:"pc|local"}` or `{"type":"claude","task":"organize|shorts_plan|shorts_broll|long_broll|thumbnail|studio_analysis|custom","project"?,"prompt"?}` |
 | `POST /api/jobs/<id>/cancel`, `/retry`, `/answer` `{text}` , `DELETE /api/jobs/<id>` | | |
 | `PATCH /api/settings` | partial Settings | |

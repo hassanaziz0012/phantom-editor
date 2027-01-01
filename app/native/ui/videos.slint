@@ -5,7 +5,7 @@ import { Shell } from "shell.slint";
 import { Read } from "read.slint";
 
 export struct VideoLine { kind: int, y: length, h: length, first: bool, last: bool, id: string, title: string, note: string, count: string, thumb: string, dur: string, when: string, steps: [Step], act: string, skip: bool, working: bool, progress: float } // kind: 0 heading, 1 video, 2 show more
-export struct Recording { file: string, when: string, note: string, writing: bool, pick: string }
+export struct Recording { file: string, when: string, note: string, busy: string, pick: string } // busy: why it can't be sorted now
 export struct BoardCard { id: string, title: string, note: string, thumb: string, dur: string, working: bool, doing: string, progress: float } // doing: what it says under the bar
 export struct BoardColumn { name: string, count: int, cards: [BoardCard] }
 
@@ -13,7 +13,7 @@ export global Videos {
     in property <bool> ready; in property <string> trouble; in property <string> view: "list"; in-out property <string> query; callback searched(string); callback set-view(string); callback retry;
     in property <[VideoLine]> lines; in property <length> total; callback act(string); callback skip-broll(string); callback more(string);
     in property <[BoardColumn]> board; in property <bool> none; in property <bool> no-match;
-    in property <[Recording]> recordings; in property <string> recordings-title; in property <[Opt]> candidates; callback choose(int, string); callback file(int);
+    in property <[Recording]> recordings; in property <bool> recordings-on; in property <string> recordings-title; in property <string> recordings-note; in property <string> recordings-error; callback recordings-retry; in property <[Opt]> candidates; callback choose(int, string); callback file(int);
     callback focus-search;
 }
 
@@ -31,14 +31,16 @@ component VideoRow inherits Rectangle {
         HorizontalLayout { alignment: end; width: Win.narrow ? self.preferred-width : 208px; if root.v.skip: VerticalLayout { alignment: center; Btn { h: 32px; kind: "plain"; label: "Skip"; tip: "No B-roll for this video"; clicked => { Videos.skip-broll(root.v.id); } } } if root.v.act != "": VerticalLayout { alignment: center; Btn { h: 32px; label: root.v.act; clicked => { Videos.act(root.v.id); } } } } }
 }
 component RecordingsPart inherits VerticalLayout {
-    HorizontalLayout { padding-left: 4px; padding-bottom: 8px; Title { text: Videos.recordings-title; } }
+    if Videos.recordings-error != "": Problem { text: Videos.recordings-error; button: "Try again"; clicked => { Videos.recordings-retry(); } }
+    if Videos.recordings-error == "": HorizontalLayout { padding-left: 4px; padding-bottom: 8px; Title { text: Videos.recordings-title; } }
+    if Videos.recordings-error == "" && Videos.recordings-note != "": HorizontalLayout { padding-left: 4px; padding-bottom: 12px; Para { text: Videos.recordings-note; color: C.dim; } }
     VerticalLayout { spacing: 3px; for r[i] in Videos.recordings: Rectangle { height: 60px; background: C.container; property <bool> last: i == Videos.recordings.length - 1; border-top-left-radius: i == 0 ? 28px : 6px; border-top-right-radius: i == 0 ? 28px : 6px; border-bottom-left-radius: last ? 28px : 6px; border-bottom-right-radius: last ? 28px : 6px;
         HorizontalLayout { padding-left: 12px; padding-right: 12px; spacing: 16px;
             VerticalLayout { alignment: center; KindTile { width: 72px; height: 40px; r: 8px; kind: "recording_unsorted"; s: 20px; } }
             HorizontalLayout { horizontal-stretch: 1; spacing: 10px; alignment: start; Strong { text: r.when; } Label { text: r.note; } }
-            if r.writing: Label { text: "Still recording"; }
-            if !r.writing: VerticalLayout { alignment: center; Drop { width: Win.narrow ? 220px : 300px; hint: "Which video is this?"; options: Videos.candidates; value: r.pick; shown: r.pick; name: "Video for the recording from " + r.when; picked(k) => { Videos.choose(i, k); } } }
-            if !r.writing: VerticalLayout { alignment: center; Btn { h: 32px; label: "File it"; enabled: r.pick != ""; clicked => { Videos.file(i); } } } } } }
+            if r.busy != "": Label { text: r.busy; overflow: elide; min-width: 0px; }
+            if r.busy == "" && Videos.candidates.length > 0: VerticalLayout { alignment: center; Drop { width: Win.narrow ? 220px : 300px; hint: "Which video is this?"; options: Videos.candidates; value: r.pick; shown: r.pick; name: "Video for the recording from " + r.when; picked(k) => { Videos.choose(i, k); } } }
+            if r.busy == "" && Videos.candidates.length > 0: VerticalLayout { alignment: center; Btn { h: 32px; label: "File it"; enabled: r.pick != ""; clicked => { Videos.file(i); } } } } } }
     Rectangle { height: 28px; }
 }
 component Top inherits HorizontalLayout {
@@ -56,7 +58,7 @@ export component VideosPage inherits Rectangle {
         l := VerticalLayout { y: 0px; x: (root.width - root.page-w) / 2 + 28px; width: root.w; height: self.preferred-height; padding-top: 28px; padding-bottom: 20px; alignment: start;
             Top { }
             if Videos.trouble != "": Problem { text: Videos.trouble; button: "Try again"; clicked => { Videos.retry(); } }
-            if Videos.view != "board" && Videos.query == "" && Videos.recordings.length > 0 && Videos.ready: RecordingsPart { }
+            if Videos.view != "board" && Videos.query == "" && Videos.recordings-on && Videos.ready: RecordingsPart { }
             if Videos.none: Empty { icon: "videos"; title: "No videos yet"; text: "Make the first one and its outline opens right away."; button: "New video"; go: true; clicked => { Shell.new-video(); } }
             if Videos.no-match: Empty { icon: "search"; title: "No match"; text: "No video has \"" + Videos.query + "\" in its name."; }
             if Videos.ready && !Videos.none && !Videos.no-match: list := Rectangle { height: Videos.total; property <length> top: s.absolute-position.y - self.absolute-position.y;
