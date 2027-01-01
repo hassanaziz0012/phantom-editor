@@ -17,9 +17,8 @@ Stages:
   5. B-roll            - Processing complete (final.mp4), needs its B-roll (the excalidraw-broll skill). The render
                          delivers a new final.mp4 and keeps the face-only video as final-face.mp4, which is how
                          this tool knows. `phantom projects skip-broll` skips it for a video that gets none.
-                         A video also stays here while it has no title.
-  6. Reviewed          - Has its B-roll (or skipped it), a title and a thumbnail; needs the rest of metadata.json
-                         (every key in REQUIRED_METADATA_KEYS and a URL for every entry in "resources").
+  6. Needs Details     - Has its B-roll (or skipped it) and a thumbnail; needs a complete metadata.json: a title, and
+                         the rest of it (every key in REQUIRED_METADATA_KEYS and a URL for every entry in "resources").
   7. Ready to Schedule - final.mp4 + complete metadata.json + thumbnail(s), ready for release/upload.
   8. Scheduled         - Ready to Schedule with a publishDate in metadata.json, needs YouTube upload
                          (`phantom publish yt` uploads it privately, set to go public on that date).
@@ -35,8 +34,8 @@ Stages:
                          comes first when a video needs both.
 
 A stage never claims something that isn't there: nothing is past Needs Thumbnail without a thumbnail, or
-Reviewed without a title. What can be done meanwhile (the edit, the B-roll) goes by the files, not by the
-stage: see `edit_due` and `broll_due`.
+past Needs Details without a title and the rest. What can be done meanwhile (the edit, the B-roll) goes by the
+files, not by the stage: see `edit_due` and `broll_due`.
 
 48 hours after publish (the scheduled publishDate if it has one), each uploaded video's analytics
 are read from YouTube Studio and stored in its metadata.json under "performanceCheck" (see
@@ -158,10 +157,6 @@ class VideoProject:
     def is_scripted(self) -> bool:
         # An .excalidraw presentation is optional: B-roll is generated from the outline instead.
         return self.has_outline
-
-    @property
-    def has_title(self) -> bool:
-        return bool(self.title and self.title.strip())
 
     @property
     def is_recorded(self) -> bool:
@@ -662,11 +657,11 @@ def analyze_project(project_dir: Path) -> VideoProject:
         project.next_step = with_title_todo(project, " AND ".join(todo))
         project.status_color = colors.ORANGE
 
-    # Stage 5: B-roll (final.mp4 exists, without B-roll, and this video isn't marked to go without; or it has no title)
-    elif project.final_file and (project.broll_due or not project.has_title):
+    # Stage 5: B-roll (final.mp4 exists, without B-roll, and this video isn't marked to go without)
+    elif project.broll_due:
         project.stage_num = BROLL_STAGE
         project.stage_name = "B-roll"
-        project.next_step = broll_todo(project) if project.broll_due else metadata_todo(project)
+        project.next_step = broll_todo(project)
         project.status_color = colors.MAGENTA
 
     # Stage 8: Scheduled (ready to upload, with a publish date in metadata.json). An unfinished
@@ -688,10 +683,10 @@ def analyze_project(project_dir: Path) -> VideoProject:
         )
         project.status_color = colors.CYAN
 
-    # Stage 6: Reviewed (B-roll settled, with a title and a thumbnail, metadata.json isn't complete)
+    # Stage 6: Needs Details (B-roll settled, with a thumbnail, metadata.json isn't complete: the title, a link)
     elif project.final_file:
         project.stage_num = 6
-        project.stage_name = "Reviewed"
+        project.stage_name = "Needs Details"
         project.next_step = metadata_todo(project)
         project.status_color = colors.PURPLE
 
@@ -883,7 +878,7 @@ def print_terminal_summary(projects: List[VideoProject], projects_dir: Path, ver
         f"{colors.BLUE}Needs recording: {stage_counts[3]}{colors.RESET} | "
         f"{colors.MAGENTA}Recorded: {stage_counts[4]}{colors.RESET} | "
         f"{colors.MAGENTA}B-roll: {stage_counts[BROLL_STAGE]}{colors.RESET} | "
-        f"{colors.PURPLE}Reviewed: {stage_counts[6]}{colors.RESET} | "
+        f"{colors.PURPLE}Needs details: {stage_counts[6]}{colors.RESET} | "
         f"{colors.CYAN}Ready: {stage_counts[7]}{colors.RESET} | "
         f"{colors.YELLOW}Scheduled: {stage_counts[8]}{colors.RESET} | "
         f"{colors.GREEN}Uploaded: {stage_counts[UPLOADED_STAGE]}{colors.RESET} | "
@@ -941,7 +936,7 @@ def main():
     )
     parser.add_argument(
         "--pending", action="store_true",
-        help="Display in-progress stages (Stages 2-6: Needs Thumbnail through Reviewed).",
+        help="Display in-progress stages (Stages 2-6: Needs Thumbnail through Needs Details).",
     )
     parser.add_argument("--broll", action="store_true", help="Display only processed projects that still need B-roll, with or without a thumbnail.")
     parser.add_argument(
