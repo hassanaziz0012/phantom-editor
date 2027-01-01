@@ -145,7 +145,7 @@ async def post_substack_note(
 
     if page is not None:
         return await _publish_note(page, text, resolved_images, resolved_video)
-    async with scraper_page(headless=headless, reuse_blank=True) as new_page:
+    async with scraper_page(headless=headless) as new_page:
         return await _publish_note(new_page, text, resolved_images, resolved_video)
 
 

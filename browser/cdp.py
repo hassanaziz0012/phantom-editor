@@ -337,7 +337,6 @@ async def scraper_page(
     headless: bool = False,
     port: int = CDP_PORT,
     profile_dir: Optional[Path] = None,
-    reuse_blank: bool = False,   # ignored: a blank tab may be another scraper's new one
 ):
     """
     Playwright attached to the shared Chrome, yielding one tab for the caller's work. The tab is
