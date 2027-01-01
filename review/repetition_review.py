@@ -296,7 +296,9 @@ def judge(cues: list[Cue], cands: Candidates) -> list[dict]:
     raw = ask_browserllm(prompt, provider="claude", model="sonnet", effort="high",
                          output_json=True, timeout=LLM_TIMEOUT_SEC)
     parsed = parse_json_response(raw)
-    items = parsed.get("repeats", []) if isinstance(parsed, dict) else parsed
+    items = parsed.get("repeats", False) if isinstance(parsed, dict) else parsed
+    if items is not None and not isinstance(items, list):
+        raise ValueError(f"The judge's reply has no list of repeats: {raw[:300]}")
     return [f for f in (_resolve_flag(item, cues) for item in items or []) if f is not None]
 
 

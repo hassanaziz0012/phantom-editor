@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field
 from browser.cdp import CDP_PORT, PROFILE_DIR, scraper_page
 from browser.cli import add_browser_options, run_cli
 from reddit.fetcher import HOME_URL, RedditFetcher
-from reddit.reddit_json import check_post_data, json_url, post_fields
+from reddit.reddit_json import check_post_data, json_url, post_fields, with_scheme
 
 # -----------------------------------------------------------------------------
 # Pydantic Schemas for Scraped Post Data
@@ -78,6 +78,7 @@ async def scrape_reddit_post(
     if not quiet:
         print(f"[*] Connecting to Chrome via CDP on port {port} (profile: {profile_path})...")
 
+    url = with_scheme(url)
     async with scraper_page(headless=headless, port=port, profile_dir=profile_path) as page:
         post_url = url
         if "/comments/" not in urlsplit(url).path:

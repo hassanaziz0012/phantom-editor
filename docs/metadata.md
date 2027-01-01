@@ -136,7 +136,7 @@ Orchestrates YouTube channel video summarization and vector embedding generation
 
 ### [utils.py](../metadata/utils.py)
 Shared helper module containing:
-- `ask_browserllm(prompt_text, provider="claude")`: re-exported from `agentic/ask_browserllm.py`, the one BrowserLLM client. It invokes `browserllm -p <file> --provider claude -o <file>` (add `--output-json` via `output_json=True` for JSON prompts), gives up after 15 minutes with a clear error, and moves on to the next profile (p9222, p9223, p9224, p9225) when one hits its usage limit.
+- `ask_browserllm(prompt_text, provider="claude")`: re-exported from `agentic/ask_browserllm.py`, the one BrowserLLM client. It invokes `browserllm -p <file> --provider claude -o <file>` (the reply is text; parse JSON replies with `parse_json_response`), gives up after 15 minutes with a clear error, and moves on to the next profile (p9222, p9223, p9224, p9225) when one hits its usage limit.
 - `ask_claude_json(prompt_name, profile, **fields)` and `load_project_inputs(target)`: the shared setup of the `meta create` generators (resolve the project, read the captions once, fill the prompt, parse the JSON reply). Each generator still makes its own AI call.
 - `parse_json_response(response_text)`: Parses JSON arrays or objects from the response (handles code fences and plain text).
 - `load_prompt(prompt_name, **kwargs)`: Loads prompts from `agentic/prompts/` and auto-injects deslopifier guidelines. All `{placeholders}` are filled in one pass, so a transcript containing `{title}` is left alone.

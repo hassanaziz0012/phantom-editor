@@ -18,7 +18,7 @@ My most recent uploads (don't repeat these):
 
 # Posts from my feed
 
-Each post: trend score (higher = taking off faster than usual), age, likes, views, engagement per hour, author and follower count, then the text. Quoted posts are indented.
+Each post: trend score (higher = taking off faster than usual), age, likes, views, author and follower count, then the text. Quoted posts are indented.
 
 My feed also has memes, politics and random viral stuff. Ignore anything that isn't about AI, tech, software, science/futurism breakthroughs, or the people and companies behind them. A post that's only a joke about a real story still counts as evidence the story is hot.
 

@@ -79,29 +79,112 @@ def extract_json_block(text: str) -> str:
     return text
 
 
-_CURLY_QUOTES = str.maketrans({"\u201c": '"', "\u201d": '"', "\u2018": "'", "\u2019": "'"})
+_QUOTES = '"\u201c\u201d\u201e'   # straight and curly double quotes
+# A bracket that opens JSON, as opposed to one in prose such as "[1]" or "[note]"
+_OPENS_JSON = re.compile(r'[\[{]\s*(?:[\[{"\u201c\u201d\u201e]|\w+"?\s*:|-?\d+\s*,)')
+
+
+def _closes_string(text: str, i: int) -> bool:
+    """Whether a quote just before text[i] can end a JSON string, judging by what follows it."""
+    rest = text[i:].lstrip()
+    if not rest or rest[0] in "}]:":
+        return True
+    if rest[0] != ",":
+        return False
+    rest = rest[1:].lstrip()
+    return not rest or rest[0] in _QUOTES + "{[-" or rest[0].isdigit() or rest.startswith(("true", "false", "null"))
+
+
+def _repair_quotes(text: str) -> str:
+    """JSON whose string quotes came out curly, or with unescaped quotes inside strings, made parseable."""
+    out: List[str] = []
+    in_string = False
+    i = 0
+    while i < len(text):
+        c = text[i]
+        if not in_string:
+            in_string = c in _QUOTES
+            c = '"' if in_string else c
+        elif c == "\\" and i + 1 < len(text):
+            i += 1
+            c += text[i]
+        elif c in _QUOTES:
+            in_string = not _closes_string(text, i + 1)
+            c = '\\"' if in_string else '"'
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def _span_end(text: str, start: int) -> Optional[int]:
+    """The index just past the bracket that closes text[start], or None if it's never closed."""
+    depth = 0
+    in_string = False
+    i = start
+    while i < len(text):
+        c = text[i]
+        if in_string:
+            if c == "\\":
+                i += 1
+            elif c == '"':
+                in_string = False
+        elif c == '"':
+            in_string = True
+        elif c in "[{":
+            depth += 1
+        elif c in "]}":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return None
+
+
+def _decode_embedded(text: str) -> Any:
+    """The JSON inside prose that has brackets of its own: the longest outermost bracketed part that parses.
+
+    Raises ValueError if a part that looks like JSON is broken or cut off, so that a piece
+    from inside it is never returned as the whole reply.
+    """
+    found: List[tuple] = []
+    pos = 0
+    for match in re.finditer(r"[\[{]", text):
+        start = match.start()
+        if start < pos:
+            continue
+        end = _span_end(text, start)
+        try:
+            if end is None:
+                raise ValueError("unclosed bracket")
+            found.append((end - start, json.loads(text[start:end], strict=False)))
+        except ValueError:
+            if _OPENS_JSON.match(text, start):
+                raise
+        pos = end or pos
+    if not found:
+        raise ValueError("no JSON found")
+    return max(found, key=lambda f: f[0])[1]
 
 
 def parse_json_response(response_text: str) -> Any:
     """Extracts and parses JSON object or array from LLM response."""
     json_text = extract_json_block(response_text)
     # Valid JSON first: curly quotes inside string values are legitimate content.
+    # strict=False: replies often have real line breaks inside strings.
     try:
-        return json.loads(json_text)
+        return json.loads(json_text, strict=False)
     except json.JSONDecodeError as first_error:
         error = first_error
+    repaired = _repair_quotes(json_text)
     try:
-        return json.loads(json_text.translate(_CURLY_QUOTES))
+        return json.loads(repaired, strict=False)
     except json.JSONDecodeError:
         pass
-    # Prose with brackets before the JSON: try each later "{" / "[" as the start.
-    decoder = json.JSONDecoder()
-    for text in (json_text, json_text.translate(_CURLY_QUOTES)):
-        for match in re.finditer(r"[{\[]", text):
-            try:
-                return decoder.raw_decode(text[match.start():])[0]
-            except json.JSONDecodeError:
-                continue
+    for text in (json_text, repaired):
+        try:
+            return _decode_embedded(text)
+        except ValueError:
+            continue
     raise error
 
 

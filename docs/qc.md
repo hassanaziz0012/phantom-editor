@@ -12,7 +12,9 @@ phantom qc check "<project>" --final --full   # adds a whole-file decode of fina
 
 Each check reports PASS, WARN (worth a look, never blocks), FAIL (blocks publishing) or SKIP (the render is
 older than the file the check needs). Results are cached per file (size + mtime) in `<project>/.qc-cache.json`,
-so a re-run on unchanged files is instant.
+so a re-run on unchanged files is instant. A result caused by an error (ffmpeg killed, a file that can't be read) isn't
+cached, and `--no-cache` measures again and replaces what was saved. A project folder that doesn't exist, or an
+`--only` ID with no such Short, is an error.
 
 ## Where it runs
 

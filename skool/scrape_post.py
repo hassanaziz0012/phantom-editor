@@ -189,7 +189,7 @@ async def scrape_skool_post(
     if not quiet:
         print(f"[*] Connecting to Chrome via CDP on port {port} (profile: {profile_path})...")
 
-    async with scraper_page(headless=headless, port=port, profile_dir=profile_path, reuse_blank=True) as page:
+    async with scraper_page(headless=headless, port=port, profile_dir=profile_path) as page:
         if not quiet:
             print(f"[*] Navigating to: {url}")
         await page.goto(url, wait_until="domcontentloaded")

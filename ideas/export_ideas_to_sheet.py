@@ -29,12 +29,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
+from googleapiclient.errors import HttpError
+
 from content.sheet_headers import ensure_header_row
 from projects.google_sheet_utils import column_letter, escape_formula, get_sheets_service, get_spreadsheet_id
 
 logger = logging.getLogger("phantom.ideas.export")
 
 IDEAS_SHEET_NAME = "Ideas"
+ARCHIVE_SHEET_NAME = "Ideas Archive"
 DEFAULT_IDEAS_HEADERS = ["Idea", "Source", "Source Type", "Confidence Score", "Best Formats", "Decision", "Reason"]
 
 # Options of the "Decision" dropdown in the sheet
@@ -193,6 +196,22 @@ def existing_idea_keys(service, spreadsheet_id: str, sheet_name: str, headers: L
     return {normalize_idea_text(row[0]) for row in result.get("values", []) if row}
 
 
+def archived_idea_keys(service, spreadsheet_id: str) -> set:
+    """Normalized text of every reviewed idea moved to the archive tab; empty if there's no such tab yet."""
+    try:
+        rows = service.spreadsheets().values().get(
+            spreadsheetId=spreadsheet_id, range=f"'{ARCHIVE_SHEET_NAME}'!A1:Z"
+        ).execute().get("values", [])
+    except HttpError as e:
+        if e.resp.status == 400:   # "Unable to parse range": the tab doesn't exist
+            return set()
+        raise
+    if not rows:
+        return set()
+    idea_col = next((i for i, h in enumerate(rows[0]) if "idea" in h.lower() or "title" in h.lower()), 0)
+    return {normalize_idea_text(row[idea_col]) for row in rows[1:] if len(row) > idea_col}
+
+
 def export_ideas_to_sheet(
     ideas: List[Union[Dict[str, Any], ContentIdea]],
     spreadsheet_id: Optional[str] = None,
@@ -218,8 +237,10 @@ def export_ideas_to_sheet(
 
     headers = ensure_ideas_sheet_headers(service, sheet_id, sheet_name)
 
-    # Skip ideas already in the sheet (any source), and repeats within this batch
+    # Skip ideas already in the sheet or its archive (any source), and repeats within this batch
     seen = existing_idea_keys(service, sheet_id, sheet_name, headers)
+    if sheet_name == IDEAS_SHEET_NAME:
+        seen |= archived_idea_keys(service, sheet_id)
     skipped_duplicates = 0
 
     # Convert ideas to rows
