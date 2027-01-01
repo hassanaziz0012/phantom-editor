@@ -57,6 +57,7 @@ Rules that keep it light:
 | `engine/update.rs` | The daily look for a release, and starting `app/shell/update-app.sh` |
 | `engine/peer.rs`, `previews.rs` | Laptop <-> PC: tunnel, gateway, small previews, light copies, and the clips to pick Shorts from |
 | `engine/phone.rs` | The door for phones: pairing, signatures, what a phone may not do |
+| `app/android/` | The Android app (Kotlin, Compose). `net/Link.kt` is the other side of `phone.rs` |
 | `app/demo.py` | Demo mode: fake projects, sheets, numbers and jobs; touches nothing real |
 | `app/shell/` | Icon, launcher entry, systemd unit, `install-app.sh`, `release-app.sh` (makes a release on GitHub), `update-app.sh` (installs one) |
 | `tests/test_app_update.py` | Releases and updates, against a stand-in for GitHub |

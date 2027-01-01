@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.Phantom" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/surface</item>
+        <item name="android:windowSplashScreenBackground">@color/surface</item>
+        <item name="android:windowLightStatusBar">@bool/light</item>
+    </style>
+    <color name="surface">#F9F9FF</color>
+    <bool name="light">true</bool>
+</resources>

@@ -1,0 +1,4 @@
+<resources>
+    <color name="surface">#121317</color>
+    <bool name="light">false</bool>
+</resources>

@@ -218,6 +218,20 @@ He reads it from where he records, without glasses, so it breaks the type table 
 - A 6px `--primary` line at the top shows how far he is. Everything else hides 3 seconds after the last movement.
 - Lines glide and light up as they arrive. Nothing bounces.
 
+## On the phone
+
+`app/android` has the same colors, type and words, in Material 3 Expressive's own phone parts. Raw colors are only in `ui/Theme.kt`, and in the black and white laid over a playing video.
+
+- **Getting around:** a bar at the bottom with Today, Videos, Shorts, Ideas and Channel. Jobs sit in the top bar with their badge, commands and settings behind the dots.
+- **Lists** are groups of cards: 24 round outside, 6 between, 3 apart. A row opens with a tap anywhere. What else it can do is behind a long press or on its page.
+- **Today** has one hero with the picture on top, then five rows and **Show more**.
+- **One video:** the player stays on top, tabs under the name. The next step is the first card on every tab, `--attention-container` while there's something to press.
+- **Shorts and Ideas** are decks: swipe right for yes, left for no, or the big buttons. The next one is there at once.
+- **Cutting** has steps of 5, 1 and 0.1 seconds as buttons, as a finger can't hit a frame on the line.
+- **Forms** open as sheets from the bottom, with one wide button at the end.
+- **A line under the top bar** says it when the PC is off or Tailscale isn't connected, and what still works.
+- Not there, as they only make sense at a desk: the board, zoom, shortcuts, the tray, dropping files, and opening files in other programs on the PC.
+
 ## Keyboard
 
 Keep every shortcut the app has: `Ctrl+K`, `/`, `?`, `G` then a letter, and each screen's own keys
