@@ -179,8 +179,12 @@ def auto_create_metadata(
                 )
 
             def run_timestamps() -> list[dict[str, str]] | None:
+                # Chapters must match final.mp4. Captions that were only found in the folder can belong to
+                # the unedited recording, so without trimmed.srt the step makes it from final.mp4.
+                given = target is not None and Path(target).expanduser().resolve() == captions_path
+                captions = captions_path if given or captions_path.name == "trimmed.srt" else None
                 return retry_with_backoff(
-                    lambda: generate_timestamps_for_project(target=project_dir, metadata_path=metadata_path, profile=profile, save=False, captions_path=captions_path),
+                    lambda: generate_timestamps_for_project(target=project_dir, metadata_path=metadata_path, profile=profile, save=False, captions_path=captions),
                     max_retries=3,
                     base_delay=2.0,
                     step_name="Timestamps generation",

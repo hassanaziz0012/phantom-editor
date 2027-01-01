@@ -32,7 +32,7 @@ def _key_id(key: str) -> str:
 def format_resources(data: Any) -> list[dict[str, str]]:
     """Normalizes Claude's response into `{"key", "url", "timestamp", "quote"}` entries."""
     if isinstance(data, dict):
-        data = data.get("resources", data.get("links", []))
+        data = data.get("resources")
 
     if not isinstance(data, list):
         raise ValueError(f"Expected a list of resources, got: {type(data)}")
@@ -55,6 +55,8 @@ def format_resources(data: Any) -> list[dict[str, str]]:
             }
         )
 
+    if data and not results:
+        raise ValueError("None of the resources in the response has a name.")
     return results
 
 

@@ -176,6 +176,10 @@ def summarize_channel(
     if reverse:
         videos.reverse()
 
+    # The list is always complete before --limit, so what it lacks was deleted or made private.
+    # Another channel's list says nothing about the videos of yours that are saved.
+    on_channel = {v.video_id for v in videos} if videos and channel is None else None
+
     if limit is not None and limit > 0:
         videos = videos[:limit]
 
@@ -191,10 +195,11 @@ def summarize_channel(
     results: List[Dict[str, Any]] = []
 
     def save_all() -> None:
-        """Channel videos in channel order, then any other cached entries."""
+        """Channel videos in channel order, then any other cached entries, without videos that left the channel."""
         ordered = [records_by_id[v.video_id] for v in videos if v.video_id in records_by_id]
         in_order = {r["video_id"] for r in ordered}
-        ordered += [r for r in existing_records if r.get("video_id") in records_by_id and r["video_id"] not in in_order]
+        ordered += [r for r in existing_records if r.get("video_id") in records_by_id and r["video_id"] not in in_order
+                    and (on_channel is None or r["video_id"] in on_channel)]
         save_videos(output_path, ordered)
         logger.info("Saved %d video record(s) to %s", len(ordered), output_path)
 
