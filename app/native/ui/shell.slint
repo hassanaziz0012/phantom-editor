@@ -1,6 +1,6 @@
 // The rail, the strips above a page, toasts, tooltips and dialogs.
 import { C, Win, View, T, Body, Para, Strong, Medium, Title, Label, LabelBold, Section, Mono } from "theme.slint";
-import { Ic, Layer, Ring, Press, Btn, Bar, Do, Field, KeyCap, Scroll, Thumb, MenuBox, Opt, Head } from "pieces.slint";
+import { Ic, Layer, Ring, Press, Btn, Bar, Do, Field, KeyCap, Scroll, Thumb, MenuBox, Head } from "pieces.slint";
 
 export struct NavItem { key: string, label: string, tip: string, count: int, hot: bool }
 export struct RunningJob { id: string, title: string, progress: float }
@@ -17,7 +17,6 @@ export global Shell {
     in property <string> update; in property <string> update-state; in property <string> update-tip; callback update-now; // the version that can be installed, and "ready", "waiting", "running" or "failed"
     callback nav(string); callback new-video; callback find; callback look-for-peer; callback retry;
     in property <string> trouble;            // the engine doesn't answer at all
-    in property <bool> starting: true;
     // what lies over the page
     in-out property <string> over;           // "", palette, keys, new, confirm, batch
     callback closed;
@@ -151,11 +150,6 @@ export component Sheet inherits Rectangle { // the dim layer and the box on it
             if root.title != "": Section { x: 24px; y: 26px; height: 28px; width: parent.width - 90px; text: root.title; overflow: elide; }
             if root.title != "": Btn { x: parent.width - 56px; y: 20px; width: 40px; kind: "plain"; icon: "x"; tip: "Close"; clicked => { root.close(); } }
             Rectangle { x: root.plain ? 0px : 24px; y: root.title != "" ? 74px : root.plain ? 0px : 24px; width: parent.width - 2 * self.x; height: parent.height - self.y - (root.plain ? 0px : 24px); @children } } }
-}
-export component WillList inherits VerticalLayout { // exactly what will happen
-    in property <[Opt]> items; spacing: 3px;
-    for x[i] in root.items: Rectangle { background: C.highest; border-top-left-radius: i == 0 ? 16px : 6px; border-top-right-radius: self.border-top-left-radius; border-bottom-left-radius: i == root.items.length - 1 ? 16px : 6px; border-bottom-right-radius: self.border-bottom-left-radius;
-        HorizontalLayout { padding: 10px; padding-left: 14px; padding-right: 14px; spacing: 16px; Para { text: x.key; horizontal-stretch: 1; } if x.text != "": Label { text: x.text; } } }
 }
 export component Confirm inherits Sheet {
     title: Shell.ask-title; body-h: cl.preferred-height; close => { Shell.answer(false); }
