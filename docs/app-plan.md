@@ -36,7 +36,7 @@ Rules that keep it light:
 1. Nothing heavy stays loaded. Work that needs Google, YouTube Studio or a browser runs as a short Python process that prints JSON (`app/sheets_worker.py`, `app/channel_worker.py`), so its memory is given back. The same goes for ffmpeg.
 2. No polling from the window. One event stream (`/api/events`) says what changed; the window fetches that part again.
 3. The window is drawn by the processor, with no graphics driver in memory. Pictures are decoded at the size they're shown.
-4. The player keeps at most 30 MB of pictures waiting. A file that needs more (4K, or 1080p with many reference pictures) shows its keyframes only while the engine makes a **light copy** (1080p, one at a time, at idle priority, in `~/.cache/phantom-app/light/`, thrown away after a month unused). Project files are never changed.
+4. The player keeps at most 30 MB of pictures waiting. A file that needs more (4K, or 1080p with many reference pictures) shows its keyframes only while the engine makes a **light copy** (1080p, one at a time, at idle priority, in `~/.cache/phantom-app/light/`, thrown away after a month unused). Clips to pick Shorts from play from files of their own in `picks/` next to it. Project files are never changed.
 5. The rules for a video's stage are in `projects/current_pipeline.py` and once more in `project.rs`. `tests/test_app_engine.py` checks that both agree: change them together.
 
 ## Files
@@ -55,7 +55,7 @@ Rules that keep it light:
 | `engine/attention.rs`, `autopilot.rs`, `notify.rs` | Today list, scheduled work and publishing, desktop notifications |
 | `engine/renders.rs` | How far the B-roll renders are, from the file `broll_kit/progress.py` writes |
 | `engine/update.rs` | The daily look for a release, and starting `app/shell/update-app.sh` |
-| `engine/peer.rs`, `previews.rs` | Laptop <-> PC: tunnel, gateway, small previews and light copies |
+| `engine/peer.rs`, `previews.rs` | Laptop <-> PC: tunnel, gateway, small previews, light copies, and the clips to pick Shorts from |
 | `app/demo.py` | Demo mode: fake projects, sheets, numbers and jobs; touches nothing real |
 | `app/shell/` | Icon, launcher entry, systemd unit, `install-app.sh`, `release-app.sh` (makes a release on GitHub), `update-app.sh` (installs one) |
 | `tests/test_app_update.py` | Releases and updates, against a stand-in for GitHub |
@@ -88,7 +88,7 @@ Project `id` = folder name (URL-encoded in paths). Times are ISO 8601 with offse
 
 `GET /api/projects/<id>` -> Project plus `outline` (text), `metadata` (raw object), `titles` (`[{rank,title,total}]`), `mistakes` (`[{"label","time"}]`), `cuts` (`[{"start","end"}]` seconds), `summary` (`{"review": [Flag], "repetition": [Flag], "review_note", "repetition_note", "runtime", "final_length"}`, Flag = `{"start","end","kind","text","original_start","original_end"}`), `files` (`[{name,size,mtime,kind}]`), `media` (`{"raw","final"}` URLs or null), `upload` (`{"ready": bool, "problems": [str], "publish_at", "thumbnail", "description_preview", "post_text"}`).
 
-`GET /api/shorts` -> `{"clips": [Clip], "synced_at", "pending_writes", "error"}`. **Clip** = `{"id" (clip id), "project", "rank", "score", "verdict", "duration", "decision", "status", "title", "hook_line", "scores": {"hook","alone","payoff","pull"}, "idea", "reason", "transcript", "source_times", "broll", "long_url", "posted_urls", "publish_date", "notes", "media" (short.mp4 URL or null), "source_media" (what a pick plays: the face-only final-face.mp4 if there is one, else final.mp4; URL or null), "segments": [{"start","end"}]}`.
+`GET /api/shorts` -> `{"clips": [Clip], "synced_at", "pending_writes", "error"}`. **Clip** = `{"id" (clip id), "project", "rank", "score", "verdict", "duration", "decision", "status", "title", "hook_line", "scores": {"hook","alone","payoff","pull"}, "idea", "reason", "transcript", "source_times", "broll", "long_url", "posted_urls", "publish_date", "notes", "media" (short.mp4 URL or null), "preview" (a pick's own small file, cut out of source_media; URL, or null until it's made), "source_media" (what a pick is cut from: the face-only final-face.mp4 if there is one, else final.mp4; URL or null), "segments": [{"start","end"}]}`.
 
 `GET /api/ideas` -> `{"ideas": [Idea], "synced_at", "pending_writes", "error"}`. **Idea** = `{"id" (stable hash of idea+source), "idea", "source", "source_url", "source_type", "score", "formats": [], "decision", "reason"}`.
 

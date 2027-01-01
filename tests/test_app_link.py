@@ -269,11 +269,6 @@ def test_the_pc_goes_away_mid_request(pair):
 def test_previews(pair):
     if not shutil.which("ffmpeg"):
         pytest.skip("needs ffmpeg")
-    rows = [{"project": p, "clip id": "c2", "decision": d, "status": "Candidate"} for p, d in (("video", ""), ("picked", "Selected"))]
-    (pair.pc.fake / "sheet.json").write_text(json.dumps({"shorts": rows, "ideas": []}))
-    pair.pc.ask("POST", "/api/refresh", {"what": "sheets"})
-    wait(lambda: len(pair.pc.get("/api/shorts")["clips"]) == 2)
-    write(pair.pc.projects / "picked/final-face.mp4", b"nothing to pick here any more")
     for rel, size in (("video/final.mp4", "1920x1080"), ("video/final-face.mp4", "1280x720"), ("video/shorts/c1/short.mp4", "1080x1920")):
         file = pair.pc.projects / rel
         file.parent.mkdir(parents=True, exist_ok=True)
@@ -281,24 +276,34 @@ def test_previews(pair):
                         "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", file], check=True)
         os.utime(file, (time.time() - 3600,) * 2)
     before = sorted(pair.pc.projects.rglob("*"))
+    rows = [{"project": "video", "clip id": "c2", "decision": "", "status": "Candidate", "source times": "00:00.5-00:00.9, 00:00.0-00:00.4"}]
+    (pair.pc.fake / "sheet.json").write_text(json.dumps({"shorts": rows, "ideas": []}))
+    pair.pc.ask("POST", "/api/refresh", {"what": "sheets"})
+    pick = lambda m: (m.get("/api/shorts")["clips"] or [{"preview": None}])[0]
+    wait(lambda: pick(pair.pc)["preview"], 40)
+    cut = next((pair.pc.home / "cache/picks").glob("*.mp4")).read_bytes()
+    assert pair.laptop.ask("GET", pick(pair.laptop)["preview"], raw=True) == (200, cut)
     made = pair.pc.home / "cache" / "previews"
-    wait(lambda: len(list(made.glob("*.json"))) == 3 and not list(made.glob("*.part")), 120)   # one every 20 seconds
+    wait(lambda: len(list(made.glob("*.json"))) == 2 and not list(made.glob("*.part")), 90)   # one every 20 seconds
     assert sorted(p for p in pair.pc.projects.rglob("*") if p.name != ".phantom-sync") == before, "nothing is written into a project"
+    assert not list((pair.laptop.home / "cache/picks").iterdir()), "the laptop cuts nothing itself"
     pair.laptop.stop()
     pair.laptop.start()   # it looks 20 seconds after it starts, and then every five minutes
     here = pair.laptop.home / "cache" / "previews"
     wait(lambda: len(list(here.glob("*.mp4"))) == 3, 60)
     sizes = {subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=width,height", "-of", "csv=p=0", f],
                             capture_output=True, text=True).stdout.strip() for f in here.glob("*.mp4")}
-    assert sizes == {"960,540", "540,960"}
+    assert sizes == {"960,540", "540,960", "1280,720"}
+    pair.settle()
     pair.down()
     status, data = pair.laptop.ask("GET", "/media/video/final.mp4", headers={"Range": "bytes=0-99"}, raw=True)
     assert status == 206 and len(data) == 100
-    play = lambda: pair.laptop.ask("GET", next(c for c in pair.laptop.get("/api/shorts")["clips"] if c["project"] == "video")["source_media"], raw=True)
+    assert pair.laptop.ask("GET", pick(pair.laptop)["preview"], raw=True) == (200, cut), "a pick's own file came along"
     copy = {json.loads(f.read_text())["rel"]: f.with_suffix(".mp4") for f in here.glob("*.json")}
-    assert play() == (200, copy["video/final-face.mp4"].read_bytes()), "a pick shows only the face here too"
-    copy["video/final-face.mp4"].unlink()
-    assert play() == (200, copy["video/final.mp4"].read_bytes()), "until that one is here, the finished video"
+    copy["pick/video/c2"].unlink()
+    clip = pick(pair.laptop)
+    assert clip["preview"] is None and clip["source_media"].startswith("/media/video/final-face.mp4")
+    assert pair.laptop.ask("GET", clip["source_media"], raw=True) == (200, copy["video/final.mp4"].read_bytes()), "without it, the finished video's preview"
 
 
 # ── ssh ──────────────────────────────────────────────────────────────────────

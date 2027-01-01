@@ -3,7 +3,7 @@ use super::*;
 use super::player::Film;
 use crate::json::or;
 
-#[derive(Default)] struct State { seen: Vec<String>, at: String, edit: bool, undo: Vec<(Value, Value)>, plays: bool, wide: bool, broll: bool, list: Vec<String>, films: String }
+#[derive(Default)] struct State { seen: Vec<String>, at: String, edit: bool, undo: Vec<(Value, Value)>, plays: bool, wide: bool, broll: bool, list: Vec<String>, films: String, film: Film }
 thread_local! { static S: RefCell<State> = RefCell::default(); }
 const PATH: &str = "/api/shorts";
 fn approving() -> bool { shell::part(1) == "approve" }
@@ -32,11 +32,14 @@ pub fn fill(a: &App) {
     S.with_borrow_mut(|s| s.list = list.iter().map(|c| key_of(c)).collect()); v.set_at(cur.and_then(|c| list.iter().position(|x| std::ptr::eq(*x, c))).map_or(-1, |i| i as i32)); v.set_some_left(left > 0); v.set_left(if left > 0 { format!("{left} to go") } else { "All decided".into() }.into());
     if let Some(c) = cur {
         let s = said(c, approve); v.set_state(if s.is_empty() { "" } else if s == if approve { "Approved" } else { "Selected" } { "yes" } else { "no" }.into());
-        let own = c.b("media"); let url = if own { c.s("media") } else { c.s("source_media") }; v.set_own(own); v.set_no_media(if url.is_empty() { "The video for this Short is on the PC." } else { "" }.into());
+        // A pick has a small file of its own, cut out of the long video. Until that's made, the long video itself plays, from part to part
+        let (own, cut) = (c.b("media"), c.b("preview")); let url = c.s(if own { "media" } else if cut { "preview" } else { "source_media" }); v.set_own(own); v.set_no_media(if url.is_empty() { "The video for this Short is on the PC." } else { "" }.into());
         let parts: Vec<(f64, f64)> = if own { vec![] } else if c.a("segments").is_empty() { vec![(0., c.f("duration").unwrap_or(0.))] } else { c.a("segments").iter().map(|s| (s.f("start").unwrap_or(0.), s.f("end").unwrap_or(0.))).collect() };
         let all: f64 = parts.iter().map(|p| p.1 - p.0).sum(); let mut t = 0.; v.set_joins(rows("shorts/joins", parts.iter().take(parts.len().saturating_sub(1)).map(|p| { t += p.1 - p.0; (t / all) as f32 }).collect()));
-        let (wide, plays, edit, same) = S.with_borrow_mut(|s| { let same = s.films == key_of(c); if !same { s.films = key_of(c); s.wide = false } (s.wide, s.plays, s.edit, same) }); v.set_wide(wide); let _ = same;
-        player::show((!url.is_empty()).then(|| Film { url: format!("{url}#{}", c.s("id")), length: if own { c.f("duration").unwrap_or(0.) } else { all }, parts, cover: !wide, play: plays, ..Default::default() }));
+        let (wide, plays, edit, before) = S.with_borrow_mut(|s| { let before = (s.films == key_of(c)).then(|| s.film.clone()); if before.is_none() { s.films = key_of(c); s.wide = false } (s.wide, s.plays, s.edit, before) }); v.set_wide(wide);
+        let p = a.global::<Play>(); let begun = p.get_open() && (p.get_playing() || p.get_at() > 0.); // one he's watching isn't swapped under him
+        let (url, length, parts) = match before.filter(|b| begun && !b.url.is_empty() && !url.is_empty()) { Some(b) => (b.url, b.length, b.parts), None => (if url.is_empty() { String::new() } else { format!("{url}#{}", c.s("id")) }, if own { c.f("duration").unwrap_or(0.) } else { all }, if cut { vec![] } else { parts }) };
+        let film = Film { url, length, parts, cover: !wide, play: plays, ..Default::default() }; S.with_borrow_mut(|s| s.film = film.clone()); player::show((!film.url.is_empty()).then_some(film));
         v.set_title(or(c.s("title"), "No title yet").into()); v.set_edit(edit); v.set_hook(if c.b("hook_line") && c.s("hook_line") != c.s("title") { format!("\"{}\"", c.s("hook_line")) } else { String::new() }.into()); v.set_clip_problem(if c.b("problem") { format!("Not approved. The check found: {}", c.s("problem")) } else { String::new() }.into());
         v.set_score(score(&c["score"]).into()); v.set_verdict(c.s("verdict").into()); v.set_scores(rows("shorts/scores", [("hook", "Hook"), ("alone", "Stands alone"), ("payoff", "Payoff"), ("pull", "Pull")].iter().filter_map(|(k, n)| { let x = c["scores"].f(k)?; Some(ScoreRow { name: (*n).into(), v: (x / if x > 10. { 100. } else { 10. }).min(1.) as f32, text: score(&c["scores"][*k]).into() }) }).collect()));
         v.set_reason(c.s("reason").into()); v.set_idea(if c.s("idea") != c.s("title") && c.s("idea") != c.s("reason") { c.s("idea") } else { "" }.into()); v.set_said(c.s("transcript").into()); v.set_from(c.s("project").into()); v.set_from_times(c.s("source_times").into());
