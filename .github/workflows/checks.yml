@@ -25,7 +25,9 @@ jobs:
   tests:
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    container: archlinux:base-devel
+    container:
+      image: archlinux:base-devel
+      options: --shm-size=2g   # /dev/shm stands in for another disk, and takes a recording of 400 MB
     env:
       PHANTOM_BUILD_DIR: /opt/phantom-build
       CARGO_HOME: /opt/cargo

@@ -98,9 +98,11 @@ def in_two_days():
 
 
 def restart(app, change=None, how="terminate"):
+    file = app.home / "data" / "announcements.json"
+    if change:   # a job shows as done just before its result is noted here
+        wait(lambda: json.loads(file.read_text())[NAME]["state"] == "up")
     app.stop(how)
     if change:
-        file = app.home / "data" / "announcements.json"
         records = json.loads(file.read_text())
         change(records[NAME])
         file.write_text(json.dumps(records))
