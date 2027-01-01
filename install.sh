@@ -36,6 +36,16 @@ chmod +x "$PHANTOM_SRC"
 echo "Linking $PHANTOM_DEST to $PHANTOM_SRC..."
 ln -sfn "$PHANTOM_SRC" "$PHANTOM_DEST"
 
+# The commit-msg hook kept in .githooks. Hooks already set up some other way are left as they are.
+if git -C "$SCRIPT_DIR" rev-parse --git-dir >/dev/null 2>&1; then
+    hooks="$(git -C "$SCRIPT_DIR" config core.hooksPath || true)"
+    if [ -z "$hooks" ]; then
+        git -C "$SCRIPT_DIR" config core.hooksPath .githooks
+    elif [ "$hooks" != .githooks ]; then
+        echo "Warning: git's hooks are in '$hooks', so .githooks/commit-msg isn't turned on."
+    fi
+fi
+
 echo "Installing Python dependencies (uv sync)..."
 (cd "$SCRIPT_DIR" && unset VIRTUAL_ENV && uv sync)
 
