@@ -227,7 +227,7 @@ fn describe(s: &mut State, p: &Project) -> Res<Value> {
 /// The 9 stages, each checked by its own files, like the bar of `phantom projects status`.
 fn steps(p: &Project) -> Value {
     let (n, last, raw) = (p.stage, p.last.is_some(), !p.raws.is_empty()); let done = [n > 1 || !p.scripts.is_empty() || p.outline.is_some() || raw || last, p.has_outline() || raw || last || n > 2, !p.thumbs.is_empty(), n > 4 || raw || last, n > 4 || last, n > 5 || p.broll_made || p.broll_skipped, n > 7 || (last && p.has_metadata() && !p.thumbs.is_empty()), n > 8 || p.yt.is_some() || p.uploaded.is_some(), p.yt.is_some()];
-    STEPS.iter().enumerate().map(|(i, (k, l))| json!({"key": k, "label": if *k == "broll" && p.broll_skipped && !p.broll_made { "No B-roll" } else { l }, "done": done[i], "current": n < 9 && i == if n == 5 && !p.broll_due() { 6 } else { n as usize }})).collect()
+    STEPS.iter().enumerate().map(|(i, (k, l))| json!({"key": k, "label": if *k == "broll" && p.broll_skipped && !p.broll_made { "No B-roll" } else { l }, "done": done[i], "current": n < 9 && i == n as usize})).collect()
 }
 /// What's still missing before it can be uploaded, apart from B-roll.
 fn details(p: &Project) -> (Value, String) {

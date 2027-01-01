@@ -728,7 +728,7 @@ def test_the_same_stage_as_the_command_line(app):
 
 
 def test_a_stage_never_claims_what_is_not_there(app):
-    """Without a thumbnail a video waits at Needs Thumbnail however far the rest is, and without a title it isn't Reviewed."""
+    """Without a thumbnail a video waits at Needs Thumbnail however far the rest is, and without a title at Needs Details."""
     entry = lambda: next(p for p in app.get("/api/projects")["projects"] if p["id"] == NAME)
     now = lambda stage: wait(lambda: (p := entry())["stage_name"] == stage and p)
     today = lambda: {i["kind"]: i for i in app.get("/api/state")["today"]}
@@ -755,11 +755,11 @@ def test_a_stage_never_claims_what_is_not_there(app):
     assert p["stage_name"] == "Needs Thumbnail" and p["next"] == "Add a thumbnail. It needs a title and details too." and p["meanwhile"] is None
     assert current(p) == ["thumbnail"] and done(p) == ["new", "script", "record", "edit", "broll"]
 
-    write(folder / "thumbnail.png", b"t")   # a thumbnail alone doesn't make it Reviewed
-    p = now("B-roll")
+    write(folder / "thumbnail.png", b"t")   # with it, only the title and the details are left
+    p = now("Needs Details")
     assert p["action"]["label"] == "Fill in details" and current(p) == ["ready"] and "make_broll" not in today()
     write(folder / "metadata.json", json.dumps({**METADATA, "resources": [{"key": "Repo", "url": ""}]}))
-    assert now("Reviewed")["next"] == "Fill in: link for Repo."
+    assert wait(lambda: (p := entry())["has_metadata"] is False and p["title"] and p)["next"] == "Fill in: link for Repo." and entry()["stage_name"] == "Needs Details"
 
     (folder / "thumbnail.png").unlink()   # his "Freelancer Intro": everything but the thumbnail
     write(folder / "metadata.json", json.dumps(METADATA), 0)
