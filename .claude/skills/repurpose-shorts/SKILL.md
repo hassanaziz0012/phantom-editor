@@ -98,6 +98,7 @@ Then stop. Do not post before the user answers.
    phantom shorts status "<project>" --approve all --reject <id>,<id>
    ```
    (`--approve <id>,<id>` for specific ones; `phantom shorts status "<project>"` lists the rows.)
+   A Short that is already on YouTube can't be rejected here: pass on what the command says to do in Studio.
 2. Preview what would be uploaded:
    ```bash
    phantom shorts post yt "<project>" --dry-run
@@ -109,7 +110,7 @@ Then stop. Do not post before the user answers.
    ```bash
    phantom shorts post yt "<project>"
    ```
-   It schedules one Short per day and writes Status = Scheduled, Publish date and Posted URLs back to the
+   It schedules two Shorts a day (around 13:00 and 18:00) and writes Status = Scheduled, Publish date and Posted URLs back to the
    sheet. It never posts to X, Substack or email. Never pipe it through `tail`/`head`: it ends with a
    "Summary:" list (one line per Short with publish time and URL), so read the whole output file.
 4. Report one line per Short: title, publish date, YouTube URL.
@@ -117,5 +118,6 @@ Then stop. Do not post before the user answers.
 ## Useful flags
 
 - `phantom shorts make "<project>" --replan`: redo the plan. The old one is kept as `plan.prev.json`.
-- `phantom shorts make "<project>" --only <id>`: render one clip.
+- `phantom shorts make "<project>" --only <id>`: render one clip. A Short already on YouTube is skipped
+  (`--force` renders it anyway). An Approved Short that is rendered again needs approving again.
 - `--no-sheet`: skip the sheet sync.
