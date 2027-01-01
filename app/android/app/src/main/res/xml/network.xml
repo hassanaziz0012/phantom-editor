@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Plain HTTP, because it only ever goes through Tailscale, which encrypts it: net/Link.kt refuses every address that isn't Tailscale's. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

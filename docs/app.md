@@ -219,6 +219,26 @@ message says when it has arrived. If it fails, it stays on the laptop.
 PC's desktop reports that you are using it, the laptop stays quiet. Some desktops don't report
 this, and then both computers show it.
 
+## On your phone
+
+The Android app (`app/android`) does what the window does: see what's next, watch, cut, pick titles and Shorts, decide ideas,
+upload, answer Claude, read an outline. Your files stay on the PC. The phone only shows them and tells the PC what to do, over
+[Tailscale](https://tailscale.com), at home and away.
+
+1. Install Tailscale on the PC and on the phone, signed in to the same account.
+2. Install the app: [app/android/README.md](../app/android/README.md).
+3. On the PC, open **Settings**, then **Phone**, and press **Pair a phone**. Type the code on the phone. It works once, for five minutes.
+
+The PC listens for phones only while one is paired or being paired, only on its Tailscale address, and only answers requests
+signed with the key that pairing made. Another device on your Tailscale can't do anything without that key. **Remove** in the same place shuts a
+phone out at once. A phone can't pair other phones, change which computer is the PC, or let Claude run without asking.
+
+While the PC is off, the phone shows what it said last. Ideas and Shorts picks are kept on the phone and sent when the PC is back.
+On mobile data videos play as the small previews the PC makes, when it has one.
+
+Notifications on the phone are off until you turn them on in the app's settings. It then looks every 15 minutes, and stays quiet
+about what you've seen on the PC.
+
 ## Troubleshooting
 
 ```bash
@@ -232,6 +252,7 @@ systemctl --user restart phantom-app     # running jobs keep going
 |---|---|
 | "Phantom is not running" | Restart the service and read the log above |
 | Laptop says the PC is off, but it is on | Run `ssh -o BatchMode=yes arch true`; if it asks or fails, fix ssh first. Then press refresh |
+| The phone says the PC is off, but it is on | Check that `tailscale status` on the PC lists the phone, and that Phantom runs there. A firewall on the PC has to let port 8766 in on `tailscale0` |
 | "Update failed" | Press it: Settings says why. The app you had keeps working |
 | Nothing opens from the app (folder, browser) | The service has no desktop session: run `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP`, then restart it |
 | "The app isn't built on this computer yet" | `phantom app install` |
