@@ -14,7 +14,7 @@ export struct PostRow { name: string, note: string, failed: bool, send: string, 
 export global Video {
     in property <string> trouble; callback retry; in property <bool> known; in property <bool> ready; in property <string> tab; callback set-tab(string);
     in property <string> title; in property <string> name; in property <string> stage; in property <string> public; in property <string> yt;
-    in property <bool> has-job; in property <bool> job-open; in property <string> stopped; in property <string> job-title; in property <float> job-progress; in property <string> job-note; callback see-job; in property <bool> broll-due; in property <bool> broll-open; in property <bool> broll-skipped; callback skip-broll(bool); in property <string> next; in property <string> act; in property <bool> act-go; callback run;
+    in property <bool> has-job; in property <bool> job-open; in property <string> stopped; in property <string> job-title; in property <float> job-progress; in property <string> job-note; callback see-job; in property <bool> broll-due; in property <bool> broll-open; in property <bool> broll-skipped; callback skip-broll(bool); in property <string> next; in property <string> act; in property <bool> act-go; callback run; in property <string> also; callback run-also; // also: what can be done while it has no thumbnail
     in property <[Step]> steps; in property <[PostRow]> posts; callback post-send(int); callback post-skip(int);
     // watch
     in property <bool> no-video; in property <bool> both; in property <string> which; callback set-which(string); in property <string> took; callback open-on(string);
@@ -194,6 +194,7 @@ export component VideoPage inherits Rectangle {
                         if Video.has-job && Video.job-open: VerticalLayout { alignment: center; Btn { label: "See progress"; clicked => { Video.see-job(); } } }
                         if !Video.has-job: VerticalLayout { horizontal-stretch: 1; alignment: center; Label { text: "Next step"; } Title { text: Video.next; wrap: word-wrap; min-width: 0px; } if Video.stopped != "": Label { text: Video.stopped; color: C.error; wrap: word-wrap; min-width: 0px; } }
                         if !Video.has-job && Video.broll-due: VerticalLayout { alignment: center; Btn { kind: "plain"; label: "Skip B-roll"; clicked => { Video.skip-broll(true); } } }
+                        if !Video.has-job && Video.also != "": VerticalLayout { alignment: center; Btn { kind: "plain"; label: Video.also; clicked => { Video.run-also(); } } }
                         if !Video.has-job && Video.act != "": VerticalLayout { alignment: center; Btn { kind: Video.act-go ? "go" : ""; label: Video.act; clicked => { Video.run(); } } } } } }
             Rectangle { height: Win.lower ? 12px : 16px; }
             HorizontalLayout { padding-left: 4px; padding-right: 4px; WideTrack { horizontal-stretch: 1; steps: Video.steps; } }
