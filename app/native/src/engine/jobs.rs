@@ -152,7 +152,7 @@ impl Jobs {
         let code = self.exit_code(id); let mut done = false;
         let j = self.change(id, |j| {
             if j["status"] != "running" { return } done = true;
-            if j.b("_cancelled") { set(j, json!({"status": "cancelled", "progress_text": "Stopped"})) }
+            if j.b("_cancelled") || code.is_none() && error.is_none() && j["_meta"]["type"] == "archive" { set(j, json!({"status": "cancelled", "progress_text": "Stopped"})) }
             else if error.is_some() || code.is_none() { set(j, json!({"status": "failed", "error": error.unwrap_or_else(|| "It was cut off before it finished. The computer may have been restarted.".into())})) }
             else if j["kind"] == "claude" { let log = self.read_all(id, j["_log_from"].as_u64().unwrap_or(0)); set(j, claude::outcome(&log, code.unwrap_or(1))) }
             else if code != Some(0) { let t = last_error(&self.tail(id, 64 << 10)); set(j, json!({"status": "failed", "error": if t.is_empty() { "It ended with an error. The log has the details.".into() } else { t }})) }

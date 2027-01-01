@@ -7,6 +7,25 @@ const AUTO: [(&str, &str, &str); 4] = [("refresh", "Keep numbers fresh", "Checks
 const TELL: [(&str, &str, &str); 4] = [("jobs", "Jobs", "When something finishes, fails or has a question."), ("upload_window", "Time to upload", "When the last video has gone quiet."), ("underperforming", "Video underperforming", "When a new video gets fewer clicks than usual."), ("daily", "Waiting on you", "One summary a day, only if something waits.")];
 const MODES: [(&str, &str); 3] = [("auto", "Decide for itself, with safety checks"), ("acceptEdits", "Edit files, nothing riskier"), ("plan", "Only look and plan")];
 
+const ARCHIVE: &str = "/api/archive";
+const AGES: [(&str, &str); 4] = [("14", "14 days"), ("30", "30 days"), ("60", "60 days"), ("90", "90 days")];
+const KINDS: [(&str, &str, &str); 3] = [("keep", "Keep them as they are", "Only copies and files Phantom can make again are deleted. Nothing of yours is lost, and it frees about half."),
+    ("small", "Keep smaller copies", "The picture loses a little quality for good. Frees about 90%."), ("delete", "Delete the recording", "The raw recording is gone for good. A smaller copy of the finished video stays.")];
+thread_local! { static ALL_AWAY: Cell<bool> = const { Cell::new(false) }; }
+const FEW: usize = 5;
+/// Storage is about the PC's disk, so on the laptop this shows and changes the PC's settings.
+fn storage(v: &Settings) {
+    let d = store::data(ARCHIVE); v.set_storage(d.is_some()); v.set_storage_trouble(if d.is_none() { store::error(ARCHIVE).map_or(String::new(), |e| e.text) } else { String::new() }.into()); let Some(d) = d else { return };
+    let days = d.i("after_days"); let kind = d.s("recordings"); v.set_archive(d.b("on")); v.set_archive_note(format!("{days} days after they go public on YouTube. One that still waits for Shorts or a new thumbnail gets {}.", days * 3).into());
+    let age = days.to_string(); let own = format!("{days} days"); let extra = (!AGES.iter().any(|a| a.0 == age)).then_some((age.as_str(), own.as_str())); v.set_ages(options("settings/ages", AGES.iter().copied().chain(extra))); v.set_age(age.as_str().into()); v.set_age_name(own.as_str().into());
+    v.set_kinds(options("settings/kinds", KINDS.iter().map(|k| (k.0, k.1)))); let k = KINDS.iter().find(|k| k.0 == kind); v.set_kind(kind.into()); v.set_kind_name(k.map_or("", |k| k.1).into()); v.set_kind_note(k.map_or("", |k| k.2).into());
+    let all = d.a("videos"); let freed = all.iter().filter_map(|x| x.f("freed")).sum::<f64>(); let free = format!("{} free on the disk.", format::size(d.f("free")));
+    v.set_storage_sum(if d.b("running") { format!("Archiving a video right now. {free}") } else if all.is_empty() { format!("Nothing archived yet. {free}") } else { format!("{} archived{}. {free}", crate::engine::util::count(all.len(), "video"), if freed > 0. { format!(", {} freed", format::size(Some(freed))) } else { String::new() }) }.into());
+    let n = if ALL_AWAY.get() { all.len() } else { all.len().min(FEW) }; v.set_away_more((all.len() - n) as i32); let jobs = store::data("/api/jobs"); let coming = |name: &str| jobs.as_ref().is_some_and(|j| j.a("jobs").iter().any(|j| matches!(j.s("status"), "queued" | "running") && j.s("title") == format!("Bring back {name}")));
+    v.set_away(rows("settings/away", all[..n].iter().map(|x| { let mut note = vec![]; if x.b("at") { note.push(format!("Archived {}", format::day(x.s("at")))) } if x["size"].is_number() { note.push(format::size(x.f("size"))) } if x.b("without_recording") { note.push("without the recording".into()) } Away { name: x.s("name").into(), title: x.s("title").into(), note: if note.is_empty() { "Archived earlier".to_string() } else { note.join(", ") }.into(), busy: coming(x.s("name")) } }).collect()));
+}
+fn keep(key: &'static str, x: Value) { let y = x.clone(); store::patch(ARCHIVE, move |d| d[key] = x); api("PATCH", ARCHIVE, Some(json!({ key: y })), |r| { if let Err(e) = r { shell::oops(&e) } store::load(ARCHIVE) }) }
+
 /// A change log from GitHub in lines. A line that isn't a point, a heading or empty goes on where the one before it stopped.
 fn news(t: &str) -> Vec<News> {
     let mut out: Vec<News> = vec![]; let mut open = false;
@@ -24,7 +43,7 @@ pub fn fill(a: &App, st: &Value) {
     let list = |g: &str, l: &[(&str, &str, &str)]| l.iter().map(|(k, t, n)| Toggle { key: (*k).into(), label: (*t).into(), note: (*n).into(), on: d[g].b(k) }).collect(); v.set_auto(rows("settings/auto", list("autopilot", &AUTO))); v.set_tell(rows("settings/tell", list("notify", &TELL)));
     v.set_daily_at(or(d["notify"].s("daily_at"), "10:30").into()); v.set_daily(d["notify"].b("daily")); v.set_goal(d.i("schedule_goal_per_week") as i32); v.set_model(d["claude"].s("model").into());
     let mode = or(d["claude"].s("permission_mode"), "auto"); let extra = (!MODES.iter().any(|m| m.0 == mode)).then_some((mode, mode)); v.set_modes(options("settings/modes", MODES.iter().copied().chain(extra))); v.set_mode(mode.into()); v.set_mode_name(MODES.iter().find(|m| m.0 == mode).map_or(mode, |m| m.1).into());
-    let (m, p) = (&st["machine"], &st["machine"]["peer"]); v.set_me(m.s("name").into()); v.set_me_note(format!("{}{}", if m.s("role") == "pc" { "The PC. Heavy work runs here." } else { "The laptop, this one." }, if m.b("demo") { " Demo data, nothing here is real." } else { "" }).into());
+    storage(&v); let (m, p) = (&st["machine"], &st["machine"]["peer"]); v.set_me(m.s("name").into()); v.set_me_note(format!("{}{}", if m.s("role") == "pc" { "The PC. Heavy work runs here." } else { "The laptop, this one." }, if m.b("demo") { " Demo data, nothing here is real." } else { "" }).into());
     v.set_has_peer(p.is_object()); v.set_peer(p.s("name").into()); v.set_peer_on(p.b("online")); 
     v.set_peer_note(if p.b("online") { "Connected.".into() } else { format!("Offline, last seen {}.", format::ago(p.s("last_seen"))).into() });
     let u = &m["app"]; let n = &u["next"]; let own = u.s("version"); let (base, extra) = own.split_once('-').unwrap_or((own, "")); // 1.2.3-4-gabc1234: built here from later code
@@ -48,6 +67,8 @@ fn save(group: &str, key: &str, x: Value) {
 }
 pub fn hook(a: &App) {
     let v = a.global::<Settings>(); v.on_set_theme(|t| look::set(&t)); v.on_retry(|| store::load(PATH)); v.on_flip(|g, k, on| save(&g, &k, on.into())); v.on_set_daily(|t| save("notify", "daily_at", t.as_str().into())); v.on_set_goal(|n| save("", "schedule_goal_per_week", n.into())); v.on_set_model(|m| save("claude", "model", m.trim().into())); v.on_set_mode(|m| save("claude", "permission_mode", m.as_str().into()));
+    v.on_set_archive(|on| keep("on", on.into())); v.on_set_age(|d| keep("after_days", d.parse::<i64>().unwrap_or(30).into())); v.on_set_kind(|k| keep("recordings", k.as_str().into())); v.on_show_away(|| { ALL_AWAY.set(true); refresh() });
+    v.on_bring_back(|n| tell("POST", format!("{ARCHIVE}/{}/restore", crate::net::enc(&n)), json!({}), |_| { store::load("/api/jobs"); store::load(ARCHIVE); shell::note("Bringing it back", "It shows up in Videos again in a moment.") }));
     v.on_update(update); v.on_stop_waiting(|| tell("POST", "/api/update", json!({ "do": "wait no more" }), |_| store::load("/api/state")));
     v.on_check(|| { if let Some(a) = app() { a.global::<Settings>().set_checking(true) } api("POST", "/api/update", Some(json!({ "do": "check" })), |r| { if let Some(a) = app() { a.global::<Settings>().set_checking(false) } if let Err(e) = r { shell::oops(&e) } store::load("/api/state") }) });
     v.on_check_peer(|| tell("POST", "/api/refresh", json!({ "what": "peer" }), |_| shell::note("Looking for it now", "")));

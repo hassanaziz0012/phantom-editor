@@ -379,3 +379,17 @@ def test_the_tunnel(tmp_path):
     finally:
         laptop.stop()
         pc.stop()
+
+
+def test_the_laptop_shows_and_sets_the_pcs_archive(pair):
+    note = pair.pc.projects.parent / "YT Archive/Old/.phantom-archive.json"
+    write(note, json.dumps({"archived_at": "2026-12-30T10:00:00+05:00", "size": 5, "freed": 9}))
+    assert [v["name"] for v in pair.laptop.get("/api/archive")["videos"]] == ["Old"]
+    assert pair.laptop.ask("PATCH", "/api/archive", {"after_days": 90})[0] == 200
+    assert pair.pc.get("/api/archive")["after_days"] == 90 and json.loads((pair.laptop.home / "config/app.json").read_text()).get("storage", {}).get("after_days") != 90
+    pair.down()
+    wait(lambda: not pair.link()["online"])
+    assert pair.laptop.get("/api/archive")["videos"][0]["name"] == "Old"
+    for call in (("PATCH", "/api/archive", {"after_days": 14}), ("POST", "/api/archive/Old/restore", {})):
+        status, answer = pair.laptop.ask(*call)
+        assert status == 409 and "PC is off" in answer["error"]

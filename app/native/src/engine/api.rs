@@ -31,7 +31,7 @@ pub fn check_command(argv: &Value, internal: bool) -> Res<Cmd> {
 }
 /// (title in plain words, the command line to show)
 pub fn describe_command(c: &Cmd, argv: &Value) -> (String, String) {
-    let title = match (c.group.as_str(), c.name.as_str()) { ("projects", "process") => "Edit the recording", ("projects", "status") => "Check videos", ("projects", "cleanup") => "Clean up files", ("shorts", "make") => "Make Shorts", ("shorts post", "yt") => "Schedule Shorts", ("shorts", "sync") => "Update the Shorts sheet", ("meta", "create") => "Write the details", ("meta", "titles") => "Think of titles", ("meta", "desc") => "Write the description", ("meta", "tweet") => "Write the post", ("meta", "timestamps") => "Make the chapters", ("meta", "resources") => "Check the links",
+    let title = match (c.group.as_str(), c.name.as_str()) { ("projects", "process") => "Edit the recording", ("projects", "status") => "Check videos", ("projects", "archive") => "Archive a video", ("projects", "restore") => "Bring back a video", ("shorts", "make") => "Make Shorts", ("shorts post", "yt") => "Schedule Shorts", ("shorts", "sync") => "Update the Shorts sheet", ("meta", "create") => "Write the details", ("meta", "titles") => "Think of titles", ("meta", "desc") => "Write the description", ("meta", "tweet") => "Write the post", ("meta", "timestamps") => "Make the chapters", ("meta", "resources") => "Check the links",
         ("meta", "recommend") => "Pick videos to watch next", ("ideas", "archive") => "Archive the ideas you decided on", ("qc", "check") => "Check the video", ("publish", "yt") => "Upload to YouTube", ("publish", "x") => "Post to X", ("publish", "substack") => "Post to Substack", ("publish", "email") => "Send the email", _ => "" };
     let title = if title.is_empty() { let t = c.name.replace('-', " ").to_lowercase(); t[..1].to_uppercase() + &t[1..] } else { title.into() };
     let shown = argv.as_array().into_iter().flatten().map(|a| { let a = a.text(); if !a.is_empty() && a.chars().all(|c| c.is_alphanumeric() || "_./:=@,-".contains(c)) { a.to_string() } else { Value::from(a).to_string() } }).collect::<Vec<_>>().join(" "); (title, cut(&format!("phantom {shown}"), 500))
@@ -73,6 +73,9 @@ fn route(method: &str, p: &[&str], mut ask: Ask) -> Res<Option<Value>> {
         ("POST", ["ideas"]) => e.sheets.add_idea(&ask.json()?)?,
         ("PATCH", ["ideas", id]) => { e.sheets.edit_idea(id, &ask.json()?)?; e.sheets.idea_list().into_iter().find(|x| x["id"] == *id).ok_or(Fail::Gone)? }
         ("GET", ["channel"]) => e.channel.get(),
+        ("GET", ["archive"]) => super::archive::state()?,
+        ("PATCH", ["archive"]) => super::archive::change(&ask.json()?)?,
+        ("POST", ["archive", name, "restore"]) => super::archive::restore(name)?,
         ("GET", ["update"]) => e.updates.status(),
         ("POST", ["update"]) => { match ask.json()?.s("do") { "check" => e.updates.check()?, "install" => e.updates.install()?, "wait no more" => e.updates.cancel(), _ => return no("Check, install or stop waiting.") } e.updates.status() }
         ("GET", ["jobs"]) => json!({"jobs": e.jobs.list()}),
@@ -89,7 +92,7 @@ fn route(method: &str, p: &[&str], mut ask: Ask) -> Res<Option<Value>> {
         ("POST", ["recordings", "assign"]) => { let b = ask.json()?; let Some(to) = b["project"].as_str() else { return no("Pick a video for this recording.") }; e.assign_recording(&b["file"], to)?; let mut d = project(to)?; d["moving"] = library::moving_into(&e.projects.join(to)).into(); d }
         ("POST", ["refresh"]) => done(e.refresh(&ask.json()?["what"]))?,
         ("POST", ["light"]) => previews::want(ask.json()?.s("url"))?,
-        (_, ["state" | "projects" | "shorts" | "ideas" | "channel" | "jobs" | "commands" | "settings" | "recordings" | "refresh" | "light" | "update"] | ["projects" | "ideas" | "jobs", _] | ["projects", _, "metadata" | "outline" | "cuts" | "thumbnail" | "skip-repackage" | "skip-broll" | "upload" | "open"] | ["announcements" | "shorts", _, _] | ["jobs", _, "log" | "cancel" | "retry" | "answer"] | ["recordings", "assign"]) => return wrong(),
+        (_, ["state" | "projects" | "shorts" | "ideas" | "channel" | "jobs" | "commands" | "settings" | "recordings" | "refresh" | "light" | "update" | "archive"] | ["projects" | "ideas" | "jobs", _] | ["projects", _, "metadata" | "outline" | "cuts" | "thumbnail" | "skip-repackage" | "skip-broll" | "upload" | "open"] | ["announcements" | "shorts", _, _] | ["jobs", _, "log" | "cancel" | "retry" | "answer"] | ["recordings", "assign"] | ["archive", _, "restore"]) => return wrong(),
         _ => return Ok(None),
     };
     Ok(Some(answer))

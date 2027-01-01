@@ -567,6 +567,90 @@ def test_edits_new_recordings_once(app):
     wait(lambda: edits(app).count("plain") == 2)
 
 
+# ── Putting finished videos away ─────────────────────────────────────────────
+
+def archives(app):
+    return [line.split("|")[1] for line in app.ran() if "|projects archive" in line]
+
+
+def put_away(app, name, freed=3_600_000_000, at="2026-12-30T10:00:00+05:00", **note):
+    folder = app.projects.parent / "YT Archive" / name
+    write(folder / "metadata.json", json.dumps({"title": f"{name}, the title"}))
+    write(folder / ".phantom-archive.json", json.dumps({"archived_at": at, "size": 700_000_000, "freed": freed, **note}))
+    return folder
+
+
+def again(app):
+    app.stop()
+    app.start()
+
+
+def test_archives_by_itself_once_a_day(app):
+    now = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    script(app, "projects-archive", "echo 'Archived \"One\", 3.6 GB freed. 1 more to do.'")
+    again(app)
+    time.sleep(7)
+    assert not archives(app), "switched off"
+    ok(app.ask("PATCH", "/api/archive", {"on": True}))
+    again(app)
+    wait(lambda: archives(app) == ["projects archive --auto"])
+    wait(lambda: not app.get("/api/archive")["running"])
+    assert not [j for j in app.get("/api/jobs")["jobs"]] and "Archived" not in (app.fake / "ran.txt").read_text(), "more is coming, so no word yet"
+    for name in ("One", "Two"):
+        put_away(app, name, at=now)
+    put_away(app, "Long ago")
+    script(app, "projects-archive", "echo 'Archived \"Two\", 3.6 GB freed.'")
+    again(app)
+    wait(lambda: len(archives(app)) == 2)
+    said = wait(lambda: [line for line in (app.fake / "ran.txt").read_text().splitlines() if "notify-send" in line and "Archived" in line])
+    assert len(said) == 1 and "Archived 2 finished videos" in said[0] and "7.2 GB freed" in (app.fake / "ran.txt").read_text()
+    again(app)
+    time.sleep(7)
+    assert len(archives(app)) == 2, "once a day"
+
+
+def test_a_failed_archive_is_told_and_a_cut_off_one_goes_on(app):
+    ok(app.ask("PATCH", "/api/archive", {"on": True}))
+    script(app, "projects-archive", "sleep 60")
+    again(app)
+    wait(lambda: app.get("/api/archive")["running"])
+    app.stop("kill")
+    subprocess.run(["pkill", "-9", "-f", str(app.home / "data/jobs")])      # a power cut: no exit code
+    script(app, "projects-archive", "echo '❌ StudioAuthError: signed out' >&2; exit 1")
+    app.start()
+    assert not app.get("/api/jobs")["jobs"], "nothing to worry him with"
+    failed = wait(lambda: app.get("/api/jobs")["jobs"])
+    assert [(j["title"], j["status"], j["error"]) for j in failed] == [("Archive finished videos", "failed", "StudioAuthError: signed out")]
+
+
+def test_the_list_of_archived_videos(app):
+    put_away(app, "First")
+    put_away(app, "Later", at="2026-12-31T10:00:00+05:00", deleted=["raw.mp4", "final-face.mp4"])
+    write(app.projects.parent / "YT Archive/By the old command/outline.md", "x")
+    (app.projects.parent / "YT Archive/.half.copying").mkdir()
+    d = app.get("/api/archive")
+    assert (d["on"], d["after_days"], d["recordings"], d["running"]) == (False, 30, "keep", False) and d["free"] > 0
+    assert [(v["name"], v["title"], v["size"], v["without_recording"]) for v in d["videos"]] == [
+        ("Later", "Later, the title", 700_000_000, True), ("First", "First, the title", 700_000_000, False), ("By the old command", "By the old command", None, False)]
+    assert ok(app.ask("PATCH", "/api/archive", {"after_days": 60, "recordings": "small"}))["after_days"] == 60
+    assert json.loads((app.home / "config/app.json").read_text())["storage"] == {"on": False, "after_days": 60, "recordings": "small"}
+    for bad in ({"after_days": 3}, {"recordings": "burn"}, {"on": "yes"}, {"else": 1}):
+        assert app.ask("PATCH", "/api/archive", bad)[0] == 400
+
+
+def test_bringing_one_back(app):
+    put_away(app, "-- odd 'name' | 100%")
+    script(app, "projects-restore", f"""mv "{app.projects.parent}/YT Archive/$4" "{app.projects}/" """)
+    job = ok(app.ask("POST", "/api/archive/--%20odd%20'name'%20%7C%20100%25/restore", {}))
+    assert ended(app, job)["status"] == "done" and "|projects restore -- -- odd 'name' | 100%" in app.ran()[-1]
+    wait(lambda: [p["id"] for p in app.get("/api/projects")["projects"]] == ["-- odd 'name' | 100%"])
+    assert app.get("/api/archive")["videos"] == []
+    put_away(app, "-- odd 'name' | 100%")
+    refused(app.ask("POST", "/api/archive/--%20odd%20'name'%20%7C%20100%25/restore", {}), "already a video")
+    for wrong in ("nope", "..", ".hidden", "..%2FYT%20Projects"):
+        assert app.ask("POST", f"/api/archive/{wrong}/restore", {})[0] == 404
+
+
 # ── New recordings ───────────────────────────────────────────────────────────
 
 def recordings(app, n):

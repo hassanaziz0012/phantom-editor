@@ -62,6 +62,9 @@ PROJECTS = [
     ("Stop writing prompts like this", 10, 388, ("#EF4444", "#450A0A"), "STOP"),
     ("5 agents, one laptop", 11, 566, ("#8B5CF6", "#2E1065"), "5 AGENTS"),
 ]
+# name, GB it takes now, GB that were freed
+ARCHIVED = [("I gave an agent my calendar", 0.7, 7.9), ("The only 3 prompts I reuse", 0.5, 5.2), ("Cloud or laptop? A week with both", 0.9, 9.4), ("My whole stack in 9 minutes", 0.4, 4.6),
+            ("Automating invoices for a plumber", 0.8, 8.3), ("Why your agent forgets", 0.6, 6.1), ("Nobody needs this dashboard", 0.5, 5.8)]
 TITLES = {
     "Model vs Harness": ["The Model Isn't the Problem. Your Harness Is.", "Why the Same Model Feels Smarter in Another App",
                          "Model vs Harness: What Actually Matters", "I Swapped the Harness, Not the Model",
@@ -273,7 +276,16 @@ class Demo:
     def build(self) -> None:
         self._files()
         self._jobs()
+        self._archive()
         write_json_atomic(self.root / "sheet.json", {"shorts": self.shorts, "ideas": self.ideas})
+
+    def _archive(self) -> None:
+        """Videos that were put away earlier."""
+        for n, (name, size, freed) in enumerate(ARCHIVED):
+            folder = self.projects_dir.parent / "YT Archive" / name
+            folder.mkdir(parents=True)
+            write_json_atomic(folder / "metadata.json", {"title": name})
+            write_json_atomic(folder / ".phantom-archive.json", {"archived_at": ago(days=2 + 4 * n), "size": int(size * 1e9), "freed": int(freed * 1e9)})
 
     # ── Files ─────────────────────────────────────────────────────────────────
 

@@ -1,6 +1,6 @@
 //! The engine: one light process that holds everything together and answers the window, the phantom commands and the other
 //! computer. Work that needs Google, YouTube or a browser runs as a separate process, so its memory is given back.
-pub mod util; pub mod project; pub mod library; pub mod claude; pub mod jobs; pub mod sheets; pub mod channel; pub mod notify; pub mod autopilot; pub mod attention; pub mod api; pub mod server; pub mod previews; pub mod peer; pub mod renders; pub mod update;
+pub mod util; pub mod project; pub mod library; pub mod claude; pub mod jobs; pub mod sheets; pub mod channel; pub mod notify; pub mod autopilot; pub mod attention; pub mod api; pub mod server; pub mod previews; pub mod peer; pub mod renders; pub mod update; pub mod archive;
 use crate::{json::J, re};
 use serde_json::{Value, json};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}, sync::{Mutex, OnceLock, atomic::{AtomicU16, Ordering::Relaxed}, mpsc}};
@@ -14,13 +14,14 @@ pub fn repo() -> &'static Path { static R: OnceLock<PathBuf> = OnceLock::new(); 
 pub fn python() -> PathBuf { if let Some(p) = std::env::var_os("PHANTOM_PYTHON") { return p.into() } let p = repo().join(".venv/bin/python"); if p.exists() { p } else { "python3".into() } }
 
 // ── Settings: app.json, and defaults for whatever it doesn't say ───────────
-fn defaults() -> Value { json!({"autopilot": {"refresh": true, "process": true, "plan_shorts": false, "fetch_ideas": false}, "notify": {"jobs": true, "upload_window": true, "underperforming": true, "daily": true, "daily_at": "10:30"}, "schedule_goal_per_week": 3, "claude": {"model": "", "permission_mode": "auto"}, "peer": {"role": "pc", "ssh_host": ""}}) }
+fn defaults() -> Value { json!({"autopilot": {"refresh": true, "process": true, "plan_shorts": false, "fetch_ideas": false}, "notify": {"jobs": true, "upload_window": true, "underperforming": true, "daily": true, "daily_at": "10:30"}, "schedule_goal_per_week": 3, "storage": {"on": true, "after_days": 30, "recordings": "keep"}, "claude": {"model": "", "permission_mode": "auto"}, "peer": {"role": "pc", "ssh_host": ""}}) }
 /// `base` with its own keys taken from `extra` where it has them.
 fn merge(base: &Value, extra: &Value) -> Value { let mut out = base.clone(); if let (Some(o), Some(x)) = (out.as_object_mut(), extra.as_object()) { for (k, v) in x { if let Some(b) = o.get_mut(k) { *b = if b.is_object() && v.is_object() { merge(b, v) } else { v.clone() } } } } out }
 fn check_settings(s: &Value) -> Res<()> {
     fn known(s: &Value, d: &Value, at: &str) -> Res<()> { for (k, v) in s.as_object().unwrap() { let Some(w) = d.get(k) else { return no(format!("Unknown setting: {at}{k}")) }; if w.is_object() { if !v.is_object() { return no(format!("{at}{k} must be an object.")) } known(v, w, &format!("{at}{k}."))? } else if !(w.is_boolean() && v.is_boolean() || w.is_string() && v.is_string() || w.is_i64() && (v.is_i64() || v.is_u64())) { return no(format!("{at}{k} has the wrong kind of value.")) } } Ok(()) }
     if !s.is_object() { return no("Settings must be an object.") } known(s, &defaults(), "")?;
     if let Some(t) = s["notify"]["daily_at"].as_str() && !re!(r"^([01]\d|2[0-3]):[0-5]\d$").is_match(t) { return no("The daily time must look like 10:30.") } if !s["schedule_goal_per_week"].is_null() && !(0..=50).contains(&s["schedule_goal_per_week"].as_i64().unwrap_or(-1)) { return no("The weekly goal must be between 0 and 50.") }
+    if !s["storage"]["after_days"].is_null() && !(7..=365).contains(&s["storage"]["after_days"].as_i64().unwrap_or(0)) { return no("Between 7 and 365 days.") } if let Some(k) = s["storage"]["recordings"].as_str() && !archive::KINDS.contains(&k) { return no("Keep the recordings, keep smaller copies, or delete them.") }
     if !matches!(s["peer"]["role"].as_str(), None | Some("pc" | "laptop")) { return no("The role must be pc or laptop.") } let host = s["peer"].s("ssh_host"); if !host.is_empty() && !re!(r"^[A-Za-z0-9_][A-Za-z0-9_.@-]*$").is_match(host) { return no("That computer name can't be used.") } // it ends up in an ssh command line
     if !matches!(s["claude"]["permission_mode"].as_str(), None | Some("auto" | "acceptEdits" | "manual" | "dontAsk" | "plan" | "bypassPermissions")) { return no("Unknown permission mode.") } let model = s["claude"].s("model"); if model.starts_with('-') || !re!(r"^[A-Za-z0-9._\[\]-]*$").is_match(model) { return no("That model name can't be used.") } Ok(())
 }
@@ -112,6 +113,7 @@ impl Engine {
     pub fn job_finished(&self, j: &Value) {
         let output = self.jobs.tail(j.s("id"), 512 << 10); let project = j.s("project"); let status = j.s("status");
         if j["_meta"]["type"] == "short_status" { self.sheets.status_done(project, j["_meta"].a("clips"), matches!(status, "done" | "handed_over"), &output, j.s("error")); if status == "failed" { return } } // status_done said why, clip by clip
+        if j["_meta"]["type"] == "archive" && archive::ended(j, &output) { self.autopilot.archive_again() } if j["_meta"]["type"] == "restore" { self.publish("change", json!({"what": ["archive"]})) }
         self.publisher.job_ended(j, &output); if project.is_empty() { self.library.scan() } else { self.library.invalidate(Some(project)) }
         if status == "done" && (matches!(j["_spec"].a("argv").first().map(J::text), Some("shorts" | "ideas")) || matches!(j["_spec"].s("task"), "shorts_plan" | "shorts_broll")) { e().sheets.refresh() } self.notify.job_ended(j)
     }
@@ -149,4 +151,4 @@ pub fn serve(demo: bool, port: Option<u16>) -> i32 {
     e().stop(); if let Some(r) = &e().demo { for j in e().jobs.active() { let _ = e().jobs.cancel(j.s("id")); } let t = std::time::Instant::now(); while t.elapsed().as_secs() < 6 && e().jobs.every().iter().any(|j| j["_pid"].as_i64().is_some_and(jobs::group_alive)) { std::thread::sleep(std::time::Duration::from_millis(100)) } let _ = fs::remove_dir_all(r); } 0
 }
 #[cfg(test)] mod tests { use super::*;
-    #[test] fn settings() { let d = defaults(); assert!(check_settings(&d).is_ok()); for (bad, why) in [(json!({"x": 1}), "Unknown setting: x"), (json!({"notify": {"daily": "yes"}}), "notify.daily has the wrong kind of value."), (json!({"peer": {"ssh_host": "-oProxy"}}), "That computer name can't be used."), (json!({"schedule_goal_per_week": 2.5}), "schedule_goal_per_week has the wrong kind of value.")] { assert_eq!(check_settings(&bad).unwrap_err().to_string(), why) } assert_eq!(merge(&d, &json!({"peer": {"role": "laptop"}, "old": 1}))["peer"], json!({"role": "laptop", "ssh_host": ""})) } }
+    #[test] fn settings() { let d = defaults(); assert!(check_settings(&d).is_ok()); for (bad, why) in [(json!({"x": 1}), "Unknown setting: x"), (json!({"notify": {"daily": "yes"}}), "notify.daily has the wrong kind of value."), (json!({"peer": {"ssh_host": "-oProxy"}}), "That computer name can't be used."), (json!({"storage": {"after_days": 3}}), "Between 7 and 365 days."), (json!({"storage": {"recordings": "burn"}}), "Keep the recordings, keep smaller copies, or delete them."), (json!({"schedule_goal_per_week": 2.5}), "schedule_goal_per_week has the wrong kind of value.")] { assert_eq!(check_settings(&bad).unwrap_err().to_string(), why) } assert_eq!(merge(&d, &json!({"peer": {"role": "laptop"}, "old": 1}))["peer"], json!({"role": "laptop", "ssh_host": ""})) } }
