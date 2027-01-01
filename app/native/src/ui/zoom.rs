@@ -2,18 +2,22 @@
 // A page keeps its size and layout. It is drawn at a bigger scale, so text stays sharp, and the window shows a part of it that can be moved about.
 use super::*;
 use std::time::Instant;
+use i_slint_core::{input::{BackendMouseEvent, TouchPhase as Phase}, lengths::logical_point_from_api};
 use slint::{LogicalPosition, platform::{PointerEventButton, WindowEvent as Say}, winit_030::{CustomApplicationHandler, EventResult, WinitWindowAccessor, winit::{event_loop::ActiveEventLoop, event::{DeviceId, ElementState, MouseButton, MouseScrollDelta, Touch, TouchPhase, WindowEvent}, keyboard::{Key, NamedKey}}}};
 
 const MOST: f32 = 8.;
+/// How far one click of the wheel moves a page, and how much further a page goes than a touchpad says. The toolkit's own 60 and 1 feel slow next
+/// to other programs: here a click moves as far as in Chrome, and a touchpad as far as in GNOME's own apps (MAGIC_SCROLL_FACTOR in GTK).
+const CLICK: f32 = 120.; const PAD: f32 = 2.5;
 type At = (f32, f32);   // the screen's own pixels
 type Finger = (DeviceId, u64);
 struct State {
     base: f32, z: f32, x: f32, y: f32,                      // the screen's scale, the zoom, and the page's corner that's on show, in the page's own size
     ctrl: bool, shift: bool, mouse: At, stale: bool, hand: bool,   // stale: the toolkit still has the mouse where it was before the zoom
     fingers: Vec<(Finger, At)>, first: Option<Finger>, taken: bool, was: (At, f32), pinch: bool,
-    kept: Option<(f32, f32, f32)>, turn: u64, sharp: f32, press: Option<Instant>, clearing: bool, late: Vec<(Touch, bool)>, again: bool, speed: f32, heard: Option<Instant>,   // how fast a finger goes over the script
+    kept: Option<(f32, f32, f32)>, turn: u64, sharp: f32, press: Option<Instant>, clearing: bool, late: Vec<(Touch, bool)>, again: bool, speed: f32, heard: Option<Instant>, lean: At,   // lean: which way two fingers on the touchpad go. speed: how fast a finger goes over the script
 }
-const NEW: State = State { base: 1., z: 1., x: 0., y: 0., ctrl: false, shift: false, mouse: (0., 0.), stale: false, hand: false, fingers: vec![], first: None, taken: false, was: ((0., 0.), 0.), pinch: false, kept: None, turn: 0, sharp: 1., press: None, clearing: false, late: vec![], again: false, speed: 0., heard: None };
+const NEW: State = State { base: 1., z: 1., x: 0., y: 0., ctrl: false, shift: false, mouse: (0., 0.), stale: false, hand: false, fingers: vec![], first: None, taken: false, was: ((0., 0.), 0.), pinch: false, kept: None, turn: 0, sharp: 1., press: None, clearing: false, late: vec![], again: false, speed: 0., heard: None, lean: (0., 0.) };
 thread_local! { static S: RefCell<State> = const { RefCell::new(NEW) }; }
 
 fn script(a: &App) -> bool { a.global::<Shell>().get_over() == "script" }
@@ -81,6 +85,11 @@ pub fn step(by: i32) {
 fn tidy(a: &App) { if S.with_borrow(|s| s.z != 1. && s.z < 1.04) { set(a, (1., 0., 0.)) } }
 
 // ── Fingers and the mouse ──────────────────────────────────────────────────
+/// Two fingers on a touchpad never go perfectly straight. Only the way they mostly go counts: on the Videos board, where a column scrolls inside a
+/// page that goes sideways, the little bit of drift would reach the other one, which then eats the swipe or the glide after it.
+fn one_way(lean: &mut At, (x, y): At) -> At {
+    *lean = (lean.0 * 0.8 + x.abs(), lean.1 * 0.8 + y.abs()); if lean.0 > lean.1 { (x, 0.) } else { (0., y) }
+}
 /// What the window hears before the toolkit does.
 pub fn event(a: &App, e: &WindowEvent) -> EventResult {
     use EventResult::{PreventDefault as Mine, Propagate as Theirs}; let z = S.with_borrow(|s| s.z);
@@ -95,11 +104,13 @@ pub fn event(a: &App, e: &WindowEvent) -> EventResult {
             if script(a) { read::stir() }
             if hand { let k = a.window().scale_factor(); pan(a, (p.0 - was.0) / k, (p.1 - was.1) / k); return Mine }
         }
-        WindowEvent::MouseWheel { delta, .. } => {
-            let (ctrl, shift, at, stale, base) = S.with_borrow(|s| (s.ctrl, s.shift, s.mouse, s.stale, base(a))); let (x, y) = match delta { MouseScrollDelta::LineDelta(x, y) => (x * 60., y * 60.), MouseScrollDelta::PixelDelta(d) => (d.x as f32 / base, d.y as f32 / base) };
-            if ctrl { if y != 0. { zoom(a, (y / 380.).exp(), at); if y < 0. { tidy(a) } } return Mine }
+        WindowEvent::MouseWheel { delta, phase, .. } => {
+            let (ctrl, shift, at, stale, base) = S.with_borrow(|s| (s.ctrl, s.shift, s.mouse, s.stale, base(a))); if ctrl { let y = match delta { MouseScrollDelta::LineDelta(_, y) => y * 60., MouseScrollDelta::PixelDelta(d) => d.y as f32 / base }; if y != 0. { zoom(a, (y / 380.).exp(), at); if y < 0. { tidy(a) } } return Mine }
+            let (x, y) = match delta { MouseScrollDelta::LineDelta(x, y) => (x * CLICK, y * CLICK), MouseScrollDelta::PixelDelta(d) => { let by = (d.x as f32 / base * PAD, d.y as f32 / base * PAD); if z == 1. { S.with_borrow_mut(|s| { if *phase == TouchPhase::Started { s.lean = (0., 0.) } one_way(&mut s.lean, by) }) } else { by } } };
             if script(a) { read::roll(y); return Mine }
             if z != 1. || stale { let (x, y) = (x / z, y / z); let (x, y) = if shift && x == 0. { (y, x) } else { (x, y) }; drag(a, at, x, y); return Mine }
+            let phase = match phase { TouchPhase::Started => Phase::Started, TouchPhase::Moved => Phase::Moved, TouchPhase::Ended => Phase::Ended, TouchPhase::Cancelled => Phase::Cancelled };
+            say(a, Say::internal(BackendMouseEvent::Wheel { position: logical_point_from_api(point(a, at)), delta_x: x, delta_y: y, phase })); return Mine
         }
         WindowEvent::MouseInput { state, button, .. } => {
             let (down, stale, at, hand) = S.with_borrow(|s| (*state == ElementState::Pressed, s.stale, s.mouse, s.hand));
@@ -162,4 +173,13 @@ fn touch(a: &App, t: &Touch) -> bool {
 pub fn forget() { S.with_borrow_mut(|s| { let (ctrl, shift) = (s.ctrl, s.shift); *s = State { ctrl, shift, ..NEW } }) }
 pub fn hook(a: &App) {
     forget(); let v = a.global::<View>(); v.on_step(step); let w = a.as_weak(); v.on_look(move |x, y, wide, high| if let Some(a) = w.upgrade() { look(&a, x, y, wide, high) });
+}
+
+#[cfg(test)] mod tests {
+    use super::*;
+    #[test] fn a_swipe_goes_one_way() {
+        let mut lean = (0., 0.); let mut go = |x, y| one_way(&mut lean, (x, y));
+        for _ in 0..9 { assert_eq!(go(0.6, -10.), (0., -10.)) } assert_eq!(go(2., 1.), (0., 1.));
+        for _ in 0..9 { go(12., 1.); } assert_eq!(go(12., 1.), (12., 0.)); assert_eq!(go(0., 0.), (0., 0.));
+    }
 }
