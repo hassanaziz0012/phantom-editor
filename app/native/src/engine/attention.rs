@@ -8,6 +8,8 @@ fn call(label: &str, method: &str, path: String, body: Value) -> Value { json!({
 /// Everything an item can have; the rest of its fields stay empty.
 #[derive(Default)] struct Item<'a> { kind: &'a str, priority: u8, title: String, detail: String, action: Value, project: Option<&'a str>, secondary: Value, since: Value }
 impl Item<'_> { fn json(self) -> Value { json!({"id": self.project.map_or(self.kind.to_string(), |p| format!("{}:{p}", self.kind)), "kind": self.kind, "priority": self.priority, "title": self.title, "detail": self.detail, "project": self.project, "action": self.action, "secondary": self.secondary, "since": self.since}) } }
+/// What the Pick side of the Shorts page holds.
+pub fn pickable(c: &Value) -> bool { c.s("decision").is_empty() && matches!(c.s("status"), "" | "Candidate") }
 pub fn undecided(c: &Value) -> bool { c.s("decision").is_empty() && matches!(c.s("status"), "" | "Candidate") && !matches!(c.s("verdict"), "drop" | "replaced") }
 
 pub fn build() -> Vec<Value> {

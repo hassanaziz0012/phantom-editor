@@ -6,6 +6,7 @@ Claude. What matters most is here: nothing is published twice, no edit is lost, 
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import time
@@ -378,6 +379,76 @@ def test_a_pick_plays_the_face_only_video(sheet):
     assert sheet.ask("GET", short(sheet, 1)["source_media"], raw=True) == (200, b"face")
     write(folder / "shorts/b2-clip/short.mp4", b"made")
     assert short(sheet, 2)["media"].startswith("/media/My%20video/shorts/b2-clip/short.mp4"), "a finished one plays itself"
+
+
+def film(path, seconds, size="1920x1080", tone=440):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc=size={size}:rate=30", "-f", "lavfi", "-i", f"sine={tone}", "-t", str(seconds),
+                    "-c:v", "libx264", "-preset", "ultrafast", "-g", "30", "-pix_fmt", "yuv420p", "-c:a", "aac", path], check=True)
+    os.utime(path, (time.time() - 3600,) * 2)
+
+
+def test_each_pick_gets_a_file_of_its_own(app):
+    """Played from the long video, a clip stops where it jumps from one part to the next. So it's cut out of it, in the app's cache."""
+    if not shutil.which("ffmpeg"):
+        pytest.skip("needs ffmpeg")
+    folder = project(app)
+    film(folder / "final.mp4", 8)
+    film(folder / "final-face.mp4", 8, "1280x720")
+    write(folder / "shorts/plan.json", "{}")
+    before = {p: p.stat().st_mtime_ns for p in folder.rglob("*")}
+    times = "00:05.0-00:06.5, 00:01.2-00:03.2"
+    (app.fake / "sheet.json").write_text(json.dumps({"ideas": [], "shorts": [
+        clip(1, **{"source times": times}), clip(2, **{"source times": times, "decision": "Discarded"}), clip(3, **{"source times": times, "status": "Rendered"}), clip(4)]}))
+    ok(app.ask("POST", "/api/refresh", {"what": "sheets"}))
+    address = wait(lambda: app.get("/api/shorts")["clips"] and short(app, 1)["preview"], 40)
+    assert [short(app, n)["preview"] for n in (2, 3, 4)] == [None] * 3, "nothing for clips that are decided or whose times aren't known"
+    cache = app.home / "cache/picks"
+    (made,) = cache.glob("*.mp4")
+    assert app.ask("GET", address, raw=True) == (200, made.read_bytes())
+    look = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height,nb_frames", "-show_entries", "format=duration", "-of", "json", made], capture_output=True).stdout)
+    assert {s["codec_type"] for s in look["streams"]} == {"video", "audio"} and look["streams"][0]["height"] == 720
+    assert abs(int(look["streams"][0]["nb_frames"]) - 105) <= 1 and abs(float(look["format"]["duration"]) - 3.5) < 0.08
+
+    # Cut again when the clip or the video changes
+    (app.fake / "sheet.json").write_text(json.dumps({"ideas": [], "shorts": [clip(1, **{"source times": "00:05.0-00:06.5"})]}))
+    ok(app.ask("POST", "/api/refresh", {"what": "sheets"}))
+    assert wait(lambda: short(app, 1)["preview"] not in (None, address) and short(app, 1)["preview"], 40)
+
+    # Decided: it stays for a day, for an undo, and then only Phantom's own file goes
+    ok(app.ask("PATCH", "/api/shorts/My%20video/b1", {"decision": "Selected"}))
+    note = next(cache.glob("*.json"))
+    since = wait(lambda: json.loads(note.read_text()).get("decided"), 40)
+    assert made.exists() and short(app, 1)["preview"]
+    ok(app.ask("PATCH", "/api/shorts/My%20video/b1", {"decision": ""}))
+    wait(lambda: "decided" not in json.loads(note.read_text()), 40)
+    ok(app.ask("PATCH", "/api/shorts/My%20video/b1", {"decision": "Discarded"}))
+    wait(lambda: "decided" in json.loads(note.read_text()), 40)
+    write(note, json.dumps({**json.loads(note.read_text()), "decided": since - 90000}))
+    wait(lambda: not list(cache.iterdir()), 40)
+    assert short(app, 1)["preview"] is None
+    assert {p: p.stat().st_mtime_ns for p in folder.rglob("*")} == before, "his own files are never touched"
+
+
+def test_a_pick_is_cut_without_the_graphics_chip_if_need_be(tmp_path):
+    """A chip that encodes the engine's small trial but not the clip: the processor does it then."""
+    if not shutil.which("ffmpeg"):
+        pytest.skip("needs ffmpeg")
+    tools = tmp_path / "tools"
+    write(tools / "ffmpeg", f"""#!/bin/bash
+echo "$*" >> "{tmp_path}/ffmpeg.txt"
+case "$*" in *testsrc*) exit 0;; *vaapi*) exit 1;; esac
+exec {shutil.which("ffmpeg")} "$@"
+""").chmod(0o755)
+    app = Machine(tmp_path, env={"PATH": f"{tools}:{os.environ['PATH']}", "PHANTOM_VAAPI_DEVICE": "/dev/null", "PHANTOM_X264": ""})
+    try:
+        film(project(app) / "final.mp4", 3)
+        (app.fake / "sheet.json").write_text(json.dumps({"ideas": [], "shorts": [clip(1, **{"source times": "00:01.0-00:02.0"})]}))
+        ok(app.ask("POST", "/api/refresh", {"what": "sheets"}))
+        wait(lambda: app.get("/api/shorts")["clips"] and short(app, 1)["preview"], 40)
+        assert sum("h264_vaapi" in line and "testsrc" not in line for line in (tmp_path / "ffmpeg.txt").read_text().splitlines()) == 1
+    finally:
+        app.stop()
 
 
 def test_edits_show_at_once_and_survive(sheet):
