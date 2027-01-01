@@ -6,17 +6,20 @@ video projects, their current stage in the content pipeline, and the next step r
 
 Stages:
   1. New               - New project folder created, needs outline.md (the video script).
-  2. Scripted          - outline.md (filled-in "# Hook" & "# Outline" sections, plus a
-                         [LIKE / SUBSCRIBE] marker for the engagement CTA) created, needs a thumbnail.
-                         An .excalidraw presentation is optional (B-roll is generated).
-  3. Added Thumbnail   - Thumbnail(s) designed, needs raw video recordings. The packaging comes before
-                         the recording so the recording can be shaped to deliver on the thumbnail.
+  2. Needs Thumbnail   - outline.md (filled-in "# Hook" & "# Outline" sections, plus a
+                         [LIKE / SUBSCRIBE] marker for the engagement CTA) created, or the video recorded,
+                         but no thumbnail yet. Every video without one waits here until it has one, also
+                         when it's recorded, edited or finished: its next step says what else is left.
+                         The packaging comes before the recording so the recording can be shaped to
+                         deliver on the thumbnail. An .excalidraw presentation is optional (B-roll is generated).
+  3. Needs Recording   - outline.md and thumbnail(s) are there, needs the raw video recording.
   4. Recorded          - The recording (raw.mp4) is present, needs Phantom processing (final.mp4).
   5. B-roll            - Processing complete (final.mp4), needs its B-roll (the excalidraw-broll skill). The render
                          delivers a new final.mp4 and keeps the face-only video as final-face.mp4, which is how
                          this tool knows. `phantom projects skip-broll` skips it for a video that gets none.
-  6. Reviewed          - B-roll done or skipped, needs a complete metadata.json (every key in
-                         REQUIRED_METADATA_KEYS and a URL for every entry in "resources").
+                         A video also stays here while it has no title.
+  6. Reviewed          - Has its B-roll (or skipped it), a title and a thumbnail; needs the rest of metadata.json
+                         (every key in REQUIRED_METADATA_KEYS and a URL for every entry in "resources").
   7. Ready to Schedule - final.mp4 + complete metadata.json + thumbnail(s), ready for release/upload.
   8. Scheduled         - Ready to Schedule with a publishDate in metadata.json, needs YouTube upload
                          (`phantom publish yt` uploads it privately, set to go public on that date).
@@ -31,8 +34,9 @@ Stages:
                          `phantom shorts make` has rendered at least one clip. Needs Repackaging
                          comes first when a video needs both.
 
-Projects recorded without a thumbnail still advance by their files, with "design thumbnail" added
-to their next step until one exists.
+A stage never claims something that isn't there: nothing is past Needs Thumbnail without a thumbnail, or
+Reviewed without a title. What can be done meanwhile (the edit, the B-roll) goes by the files, not by the
+stage: see `edit_due` and `broll_due`.
 
 48 hours after publish (the scheduled publishDate if it has one), each uploaded video's analytics
 are read from YouTube Studio and stored in its metadata.json under "performanceCheck" (see
@@ -77,6 +81,7 @@ FACE_VIDEO_STEM = "final-face"
 BROLL_DIRNAME = "broll"
 # Set in metadata.json by `phantom projects skip-broll` (projects/skip_broll.py)
 BROLL_SKIPPED_KEY = "brollSkipped"
+THUMBNAIL_STAGE = 2
 BROLL_STAGE = 5
 UPLOADED_STAGE = 9
 # Post-upload flags, outside the 1-9 pipeline
@@ -153,6 +158,24 @@ class VideoProject:
     def is_scripted(self) -> bool:
         # An .excalidraw presentation is optional: B-roll is generated from the outline instead.
         return self.has_outline
+
+    @property
+    def has_title(self) -> bool:
+        return bool(self.title and self.title.strip())
+
+    @property
+    def is_recorded(self) -> bool:
+        return bool(self.raw_files) or self.final_file is not None
+
+    @property
+    def edit_due(self) -> bool:
+        """Recorded and not processed yet, whatever its stage."""
+        return bool(self.raw_files) and self.final_file is None and not self.yt_url
+
+    @property
+    def broll_due(self) -> bool:
+        """Processed, without B-roll, and not marked to go without, whatever its stage."""
+        return self.final_file is not None and not self.broll_made and not self.broll_skipped and not self.yt_url
 
     def to_dict(self) -> dict:
         return {
@@ -472,11 +495,12 @@ def stage_label(stage_num: int) -> str:
     return f"Stage {stage_num}/{UPLOADED_STAGE}" if stage_num <= UPLOADED_STAGE else f"Stage {stage_num}"
 
 
-def with_thumbnail_todo(project: VideoProject, next_step: str) -> str:
-    """Append the thumbnail step for projects that got past Scripted without one."""
-    if project.thumbnail_files:
-        return next_step
-    return f"{next_step} AND design thumbnail (e.g. thumbnail.png)"
+def broll_todo(project: VideoProject) -> str:
+    todo = "Finish the B-roll (broll/ is there, not rendered yet)" if project.broll_started else "Make the B-roll: run /excalidraw-broll on this project"
+    return f"{todo} (or `phantom projects skip-broll`)"
+
+
+PROCESS_TODO = "Process video using Phantom (`phantom projects process`)"
 
 
 def with_title_todo(project: VideoProject, next_step: str) -> str:
@@ -621,12 +645,28 @@ def analyze_project(project_dir: Path) -> VideoProject:
         project.next_step = f"Video uploaded to YouTube{date_info}! All pipeline stages complete! 🚀{shorts_info}{check_info}"
         project.status_color = colors.GREEN
 
-    # Stage 5: B-roll (final.mp4 exists, without B-roll, and this video isn't marked to go without)
-    elif project.final_file and not project.broll_made and not project.broll_skipped:
+    # Stage 2: Needs Thumbnail (scripted or recorded, no thumbnail yet: however far the rest is)
+    elif not project.thumbnail_files and (project.is_scripted or project.is_recorded):
+        project.stage_num = THUMBNAIL_STAGE
+        project.stage_name = "Needs Thumbnail"
+        todo = ["Design the thumbnail (e.g. thumbnail.png)"]
+        if not project.is_recorded:
+            todo[0] += " before recording"
+        elif project.edit_due:
+            todo.append(PROCESS_TODO)
+        else:
+            if project.broll_due:
+                todo.append(broll_todo(project))
+            if not project.has_metadata:
+                todo.append(metadata_todo(project))
+        project.next_step = with_title_todo(project, " AND ".join(todo))
+        project.status_color = colors.ORANGE
+
+    # Stage 5: B-roll (final.mp4 exists, without B-roll, and this video isn't marked to go without; or it has no title)
+    elif project.final_file and (project.broll_due or not project.has_title):
         project.stage_num = BROLL_STAGE
         project.stage_name = "B-roll"
-        todo = "Finish the B-roll (broll/ is there, not rendered yet)" if project.broll_started else "Make the B-roll: run /excalidraw-broll on this project"
-        project.next_step = with_thumbnail_todo(project, f"{todo} (or `phantom projects skip-broll`)")
+        project.next_step = broll_todo(project) if project.broll_due else metadata_todo(project)
         project.status_color = colors.MAGENTA
 
     # Stage 8: Scheduled (ready to upload, with a publish date in metadata.json). An unfinished
@@ -648,35 +688,25 @@ def analyze_project(project_dir: Path) -> VideoProject:
         )
         project.status_color = colors.CYAN
 
-    # Stage 6: Reviewed (final.mp4 exists, its B-roll is settled, missing a complete metadata.json or a thumbnail)
+    # Stage 6: Reviewed (B-roll settled, with a title and a thumbnail, metadata.json isn't complete)
     elif project.final_file:
         project.stage_num = 6
         project.stage_name = "Reviewed"
-        if project.has_metadata:
-            project.next_step = with_title_todo(project, "Design and add thumbnail (e.g. thumbnail.png)")
-        else:
-            project.next_step = with_thumbnail_todo(project, metadata_todo(project))
+        project.next_step = metadata_todo(project)
         project.status_color = colors.PURPLE
 
     # Stage 4: Recorded (raw.mp4 present, no final.mp4)
-    elif len(project.raw_files) > 0:
+    elif project.raw_files:
         project.stage_num = 4
         project.stage_name = "Recorded"
-        project.next_step = with_thumbnail_todo(project, "Process video using Phantom (`phantom projects process`)")
+        project.next_step = PROCESS_TODO
         project.status_color = colors.MAGENTA
 
-    # Stage 3: Added Thumbnail (scripted + thumbnail(s), no raw video files)
-    elif project.is_scripted and project.thumbnail_files:
-        project.stage_num = 3
-        project.stage_name = "Added Thumbnail"
-        project.next_step = "Record the video so it delivers on the thumbnail, and save it here as raw.mp4"
-        project.status_color = colors.ORANGE
-
-    # Stage 2: Scripted (filled-in outline.md with the CTA marker present, no thumbnail or raw video files)
+    # Stage 3: Needs Recording (scripted + thumbnail(s), no raw video files)
     elif project.is_scripted:
-        project.stage_num = 2
-        project.stage_name = "Scripted"
-        project.next_step = "Design the thumbnail (e.g. thumbnail.png) before recording"
+        project.stage_num = 3
+        project.stage_name = "Needs Recording"
+        project.next_step = "Record the video so it delivers on the thumbnail, and save it here as raw.mp4"
         project.status_color = colors.BLUE
 
     # Stage 1: New (No raw video files, and a filled-in outline.md is missing)
@@ -730,51 +760,28 @@ def sort_by_actionability(projects: List[VideoProject]) -> List[VideoProject]:
 
 def render_stage_bar(proj: VideoProject) -> str:
     """Render a visual step pipeline indicator checking actual completion of each step."""
-    steps = ["New", "Script", "Thumb", "Rec", "B-roll", "Rev", "Ready", "Sched", "Upload"]
+    # Each is what the stage of that number waits for, checked by its own files
+    steps = ["Outline", "Thumb", "Record", "Edit", "B-roll", "Details", "Ready", "Sched", "Upload"]
+    edited = proj.final_file is not None
+    complete = [
+        proj.is_scripted or proj.is_recorded or proj.stage_num > 2,
+        bool(proj.thumbnail_files),
+        proj.is_recorded or proj.stage_num > 3,
+        edited or proj.stage_num > 4,
+        proj.stage_num > 5 or proj.broll_made or proj.broll_skipped,
+        proj.stage_num > 6 or (edited and proj.has_metadata),
+        proj.stage_num > 7 or (edited and proj.has_metadata and bool(proj.thumbnail_files)),
+        proj.stage_num > 8 or bool(proj.yt_url) or bool(proj.uploaded_date),
+        proj.stage_num == 9 or bool(proj.yt_url),
+    ]
     parts = []
-    for idx, name in enumerate(steps, 1):
+    for idx, (name, is_complete) in enumerate(zip(steps, complete), 1):
         if idx == proj.stage_num:
             parts.append(f"{colors.BOLD}{colors.GREEN}[{idx}:{name}]{colors.RESET}")
+        elif is_complete:
+            parts.append(f"{colors.GREEN}✓{idx}{colors.RESET}")
         else:
-            is_complete = False
-            if idx == 1:
-                is_complete = (
-                    proj.stage_num > 1
-                    or len(proj.script_files) > 0
-                    or proj.outline_file is not None
-                    or len(proj.raw_files) > 0
-                    or proj.final_file is not None
-                )
-            elif idx == 2:
-                is_complete = proj.is_scripted or proj.stage_num > 2
-            elif idx == 3:
-                # Checked by file, so a project recorded before its thumbnail shows the gap.
-                is_complete = bool(proj.thumbnail_files)
-            elif idx == 4:
-                is_complete = (
-                    proj.stage_num > 4
-                    or len(proj.raw_files) > 0
-                    or proj.final_file is not None
-                )
-            elif idx == 5:
-                is_complete = proj.stage_num > 5 or proj.broll_made
-            elif idx == 6:
-                is_complete = proj.stage_num > 6 or (proj.final_file is not None and proj.has_metadata)
-            elif idx == 7:
-                is_complete = proj.stage_num > 7 or (
-                    proj.final_file is not None
-                    and proj.has_metadata
-                    and bool(proj.thumbnail_files)
-                )
-            elif idx == 8:
-                is_complete = proj.stage_num > 8 or bool(proj.yt_url) or bool(proj.uploaded_date)
-            elif idx == 9:
-                is_complete = proj.stage_num == 9 or bool(proj.yt_url)
-
-            if is_complete:
-                parts.append(f"{colors.GREEN}✓{idx}{colors.RESET}")
-            else:
-                parts.append(f"{colors.GRAY}{idx}:{name}{colors.RESET}")
+            parts.append(f"{colors.GRAY}{idx}:{name}{colors.RESET}")
     if proj.stage_num == REPACKAGE_STAGE:
         parts.append(f"{colors.BOLD}{colors.RED}[{REPACKAGE_STAGE}:Repack]{colors.RESET}")
     if proj.stage_num == REPURPOSE_STAGE:
@@ -872,8 +879,8 @@ def print_terminal_summary(projects: List[VideoProject], projects_dir: Path, ver
     
     stat_line = (
         f" {colors.GRAY}New: {stage_counts[1]}{colors.RESET} | "
-        f"{colors.BLUE}Scripted: {stage_counts[2]}{colors.RESET} | "
-        f"{colors.ORANGE}Thumbnail: {stage_counts[3]}{colors.RESET} | "
+        f"{colors.ORANGE}Needs thumbnail: {stage_counts[THUMBNAIL_STAGE]}{colors.RESET} | "
+        f"{colors.BLUE}Needs recording: {stage_counts[3]}{colors.RESET} | "
         f"{colors.MAGENTA}Recorded: {stage_counts[4]}{colors.RESET} | "
         f"{colors.MAGENTA}B-roll: {stage_counts[BROLL_STAGE]}{colors.RESET} | "
         f"{colors.PURPLE}Reviewed: {stage_counts[6]}{colors.RESET} | "
@@ -928,12 +935,15 @@ def main():
         help=f"Path to YouTube projects directory (default: {YT_PROJECTS_DIR}).",
     )
     parser.add_argument("--new", action="store_true", help="Display only new stage projects (Stage 1).")
-    parser.add_argument("--scripted", action="store_true", help="Display only scripted stage projects (Stage 2).")
+    parser.add_argument(
+        "--needs-thumbnail", "--scripted", action="store_true",
+        help="Display only projects without a thumbnail, recorded or not (Stage 2).",
+    )
     parser.add_argument(
         "--pending", action="store_true",
-        help="Display in-progress stages (Stages 3-6: Added Thumbnail through Reviewed).",
+        help="Display in-progress stages (Stages 2-6: Needs Thumbnail through Reviewed).",
     )
-    parser.add_argument("--broll", action="store_true", help="Display only processed projects that still need B-roll (Stage 5).")
+    parser.add_argument("--broll", action="store_true", help="Display only processed projects that still need B-roll, with or without a thumbnail.")
     parser.add_argument(
         "--finished", action="store_true",
         help="Display ready to schedule, scheduled, uploaded, needs-repackaging or repurpose projects (Stages 7-11).",
@@ -965,12 +975,10 @@ def main():
     filter_stages = set()
     if args.new:
         filter_stages.add(1)
-    if args.scripted:
-        filter_stages.add(2)
+    if args.needs_thumbnail:
+        filter_stages.add(THUMBNAIL_STAGE)
     if args.pending:
-        filter_stages.update([3, 4, BROLL_STAGE, 6])
-    if args.broll:
-        filter_stages.add(BROLL_STAGE)
+        filter_stages.update([THUMBNAIL_STAGE, 3, 4, BROLL_STAGE, 6])
     if args.finished:
         filter_stages.update([7, 8, UPLOADED_STAGE, REPACKAGE_STAGE, REPURPOSE_STAGE])
     if args.repackage:
@@ -978,8 +986,8 @@ def main():
     if args.repurpose:
         filter_stages.add(REPURPOSE_STAGE)
 
-    if filter_stages:
-        projects = [p for p in all_projects if p.stage_num in filter_stages]
+    if filter_stages or args.broll:
+        projects = [p for p in all_projects if p.stage_num in filter_stages or (args.broll and p.broll_due)]
     else:
         projects = all_projects
     projects = sort_by_actionability(projects)

@@ -122,6 +122,11 @@ says which step it's at. It moves by itself, also on the laptop while the PC ren
 `broll/research/progress.json` every 3 seconds and the app reads it. A render that stops says at which step. When the PC is off, the laptop can't
 know how far it is, so it shows no bar.
 
+## Videos without a thumbnail
+
+A video with no thumbnail is at **Needs Thumbnail**, also when it's recorded, edited or finished. Its card says what else is left. The edit and the
+B-roll don't wait for it: Today still offers them, and so does the video's page. With the thumbnail in, it moves to where it really is.
+
 ## Videos without B-roll
 
 After the edit a video waits at **B-roll** until the render delivers it. **Make B-roll** has Claude do it; if you do it in your own Claude session,

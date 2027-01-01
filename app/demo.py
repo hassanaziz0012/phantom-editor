@@ -45,15 +45,16 @@ CHECK = {"checked_at": ago(hours=20), "window_days": 2, "needs_repackaging": Tru
          "video": {"ctr": 2.1, "impressions": 8420, "views": 214, "avg_view_duration_since_publish_ms": 171000},
          "channel_28d": {"ctr": 4.6, "avg_view_duration_ms": 214000}}
 
-# name, stage it should land in, seconds, colours, words on the thumbnail
+# name, how far its files are (the stage it lands in, or Needs Thumbnail without one), seconds, colours, words on the thumbnail
 PROJECTS = [
     ("Why I stopped using n8n", 1, 0, None, ""),
     ("Claude Code for people who can't code", 2, 0, None, ""),
     ("I let AI run my inbox for 30 days", 3, 0, ("#F97316", "#7C2D12"), "30 DAYS"),
     ("Use ALL your weekly quota", 4, 512, ("#22C55E", "#052E16"), "USE IT ALL"),
     ("How prompt caching works", 4, 431, ("#0EA5E9", "#082F49"), "90% OFF"),
-    ("Model vs Harness", 5, 507, None, ""),
+    ("Model vs Harness", 5, 507, ("#64748B", "#0F172A"), "VS"),
     ("Prompts are dead, long live specs", 5, 402, ("#F43F5E", "#4C0519"), "SPECS"),
+    ("Who I am and what I build", 6, 133, None, ""),
     ("I let two agents argue", 6, 455, ("#6366F1", "#1E1B4B"), "FIGHT"),
     ("The $0 a month video editor", 7, 463, ("#EAB308", "#422006"), "$0"),
     ("Build a voice agent in 20 minutes", 8, 623, ("#EC4899", "#500724"), "20 MIN"),

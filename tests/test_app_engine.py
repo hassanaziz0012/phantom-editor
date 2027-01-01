@@ -8,6 +8,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import time
 import urllib.request
 from datetime import datetime, timedelta
@@ -531,7 +532,8 @@ def test_the_same_stage_as_the_command_line(app):
              {"final": b"f", "metadata": {**full, "publishDate": in_two_days()}, "thumb": b"t"}, {"metadata": {**full, "url": URL, "uploadedDate": "2020-01-01"}},
              {"metadata": {**full, "url": URL, "uploadedDate": datetime.now().date().isoformat()}},
              {"metadata": {**full, "url": URL, "uploadedDate": "2026-01-01", "performanceCheck": {"checked_at": "2026-01-03T10:00", "needs_repackaging": True, "video": {}, "channel_28d": {}}}},
-             {"raw": b"r", "metadata": "{broken"}]
+             {"raw": b"r", "metadata": "{broken"}, {"final": b"f", "thumb": b"t", "metadata": {**full, "title": " "}}, {"final": b"f", "thumb": b"t", "metadata": "[1]"},
+             {"final": b"f", "metadata": {**full, "titleReviewed": False}}]
     skipped = {"brollSkipped": {"skipped_at": "2026-12-30T12:00:00+05:00"}}
     cases += [{**c, "face": b"f"} for c in cases if "final" in c] + [{"raw": b"r", "metadata": skipped}, {"final": b"f", "metadata": skipped}, {"final": b"f", "thumb": b"t", "metadata": {**full, **skipped}},
               {"final": b"f", "thumb": b"t", "metadata": {**full, "brollSkipped": None}}]
@@ -555,6 +557,71 @@ def test_the_same_stage_as_the_command_line(app):
     assert {p["stage_num"] for p in ours.values()} == set(range(1, 12)) - {9}
 
 
+def test_a_stage_never_claims_what_is_not_there(app):
+    """Without a thumbnail a video waits at Needs Thumbnail however far the rest is, and without a title it isn't Reviewed."""
+    entry = lambda: next(p for p in app.get("/api/projects")["projects"] if p["id"] == NAME)
+    now = lambda stage: wait(lambda: (p := entry())["stage_name"] == stage and p)
+    today = lambda: {i["kind"]: i for i in app.get("/api/state")["today"]}
+    done = lambda p: [s["key"] for s in p["steps"] if s["done"]]
+    current = lambda p: [s["key"] for s in p["steps"] if s["current"]]
+    folder = project(app)
+    p = now("Needs Thumbnail")
+    assert p["next"] == "Design the thumbnail before you record." and p["meanwhile"] is None and current(p) == ["thumbnail"]
+
+    write(folder / "raw.mp4", b"r")   # recorded before it had one: the edit doesn't wait
+    p = wait(lambda: (p := entry())["edit_due"] and p)
+    assert p["stage_name"] == "Needs Thumbnail" and p["action"]["label"] == "Add a thumbnail" and p["meanwhile"]["label"] == "Start the edit" and "edit" in p["next"]
+    write(folder / "mistakes.txt", "Mistake #1: 00:05")
+    wait(lambda: entry()["meanwhile"]["label"] == "Mark cuts" and "needs_cuts" in today())
+
+    write(folder / "final.mp4", b"f")   # nor does the B-roll
+    p = wait(lambda: (p := entry())["broll_due"] and p)
+    assert p["stage_name"] == "Needs Thumbnail" and p["meanwhile"]["label"] == "Make B-roll" and not p["edit_due"]
+    assert today()["make_broll"]["action"]["spec"]["task"] == "long_broll" and "needs_cuts" not in today()
+    assert any("no B-roll" in w for w in app.get(HERE)["upload"]["warnings"]) or not (folder / "metadata.json").exists()
+
+    write(folder / "final-face.mp4", b"f")   # his "new broll test": finished, no title, no thumbnail
+    p = wait(lambda: (p := entry())["broll_made"] and p)
+    assert p["stage_name"] == "Needs Thumbnail" and p["next"] == "Add a thumbnail. It needs a title and details too." and p["meanwhile"] is None
+    assert current(p) == ["thumbnail"] and done(p) == ["new", "script", "record", "edit", "broll"]
+
+    write(folder / "thumbnail.png", b"t")   # a thumbnail alone doesn't make it Reviewed
+    p = now("B-roll")
+    assert p["action"]["label"] == "Fill in details" and current(p) == ["ready"] and "make_broll" not in today()
+    write(folder / "metadata.json", json.dumps({**METADATA, "resources": [{"key": "Repo", "url": ""}]}))
+    assert now("Reviewed")["next"] == "Fill in: link for Repo."
+
+    (folder / "thumbnail.png").unlink()   # his "Freelancer Intro": everything but the thumbnail
+    write(folder / "metadata.json", json.dumps(METADATA), 0)
+    p = wait(lambda: (p := entry())["has_metadata"] and p)
+    assert p["stage_name"] == "Needs Thumbnail" and p["next"] == "Add a thumbnail. The rest is done." and "metadata_gaps" in today()
+    write(folder / "metadata.json", json.dumps({**METADATA, "titleReviewed": False}), -5)
+    wait(lambda: "approve_title" in today())
+    write(folder / "metadata.json", json.dumps(METADATA), -10)
+    write(folder / "thumbnail.png", b"t")
+    now("Ready to Schedule")
+
+
+def test_the_status_command_lists_by_what_is_due(tmp_path, capsys, monkeypatch):
+    from projects import current_pipeline as pipeline
+    for name, files in {"scripted": ["outline.md"], "recorded": ["raw.mp4"], "edited": ["raw.mp4", "final.mp4"], "with B-roll": ["final.mp4", "final-face.mp4"],
+                        "due": ["final.mp4", "thumbnail.png"], "to record": ["outline.md", "thumbnail.png"], "empty": []}.items():
+        (tmp_path / name).mkdir()
+        for file in files:
+            write(tmp_path / name / file, "# Hook\n\nHi\n\n# Outline\n\n- One\n\n[LIKE / SUBSCRIBE]\n")
+
+    def listed(*options):
+        monkeypatch.setattr(sys, "argv", ["status", "--dir", str(tmp_path), "--no-sync", "--no-analytics", *options])
+        pipeline.main()
+        return capsys.readouterr().out
+    names = lambda *options: {p["name"] for p in json.loads(listed("--json", *options))["projects"]}
+    assert names("--needs-thumbnail") == names("--scripted") == {"scripted", "recorded", "edited", "with B-roll"}
+    assert names("--broll") == {"edited", "due"}
+    assert names("--pending") == {"scripted", "recorded", "edited", "with B-roll", "due", "to record"}
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", listed())
+    assert "✓1 ➔ [2:Thumb] ➔ ✓3 ➔ ✓4 ➔ ✓5 ➔ 6:Details" in plain and "Needs thumbnail: 4 | Needs recording: 1" in plain
+
+
 def test_a_video_can_skip_its_broll(app):
     """Processed videos wait for B-roll, and one can go without: at any time before the upload, and back again."""
     entry = lambda: next(p for p in app.get("/api/projects")["projects"] if p["id"] == NAME)
@@ -562,7 +629,7 @@ def test_a_video_can_skip_its_broll(app):
     skip = lambda **body: app.ask("POST", HERE + "/skip-broll", body)
     folder = project(app, raw=b"r")
     assert not (folder / "metadata.json").exists()
-    assert ok(skip())["broll_skipped"] and entry()["stage_num"] == 4 and json.loads((folder / "metadata.json").read_text())["brollSkipped"]["skipped_at"]
+    assert ok(skip())["broll_skipped"] and entry()["stage_num"] == 2 and json.loads((folder / "metadata.json").read_text())["brollSkipped"]["skipped_at"]
     ok(skip(undo=True))
     write(folder / "metadata.json", json.dumps({**METADATA, "mine": 1}), 0)
     write(folder / "thumbnail.png", b"t")

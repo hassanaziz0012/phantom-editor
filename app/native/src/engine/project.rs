@@ -25,6 +25,12 @@ pub struct Project {
 impl Project {
     pub fn has_outline(&self) -> bool { self.outline.is_some() && self.outline_missing.is_empty() && self.cta }
     pub fn has_metadata(&self) -> bool { self.metadata.is_some() && self.broken.is_none() && self.missing.is_empty() && self.blank.is_empty() }
+    pub fn has_title(&self) -> bool { self.title.as_ref().is_some_and(|t| !t.trim().is_empty()) }
+    pub fn recorded(&self) -> bool { !self.raws.is_empty() || self.last.is_some() }
+    /// Recorded and not edited yet, whatever its stage.
+    pub fn edit_due(&self) -> bool { !self.raws.is_empty() && self.last.is_none() && self.yt.is_none() }
+    /// Edited, without B-roll, and not marked to go without, whatever its stage.
+    pub fn broll_due(&self) -> bool { self.last.is_some() && !self.broll_made && !self.broll_skipped && self.yt.is_none() }
     /// raw.mp4, or whatever the recording is called.
     pub fn raw(&self) -> Option<&PathBuf> { self.raws.iter().find(|f| name(f) == "raw.mp4").or(self.raws.first()) }
     pub fn json(&self) -> Value {
@@ -101,9 +107,11 @@ pub fn analyze(dir: &Path) -> Project {
     p.broll_started = broll.is_some_and(|b| p.last.as_ref().is_none_or(|l| at(&b) >= at(l))); // older than final.mp4, it belongs to a cut that was replaced
     decide(&mut p); p
 }
+/// A stage never claims something that isn't there: nothing is past Needs Thumbnail without a thumbnail, or Reviewed without a title.
+/// What can be done meanwhile goes by the files: edit_due and broll_due.
 fn decide(p: &mut Project) {
     let ready = p.last.is_some() && p.has_metadata() && !p.thumbs.is_empty(); let c = &p.check;
-    let thumb = |s: String| if p.thumbs.is_empty() { s + " AND design thumbnail (e.g. thumbnail.png)" } else { s }; let title = |s: String| if p.reviewed { s } else { s + " AND approve a title (`phantom meta approve-title`)" };
+    let title = |s: String| if p.reviewed { s } else { s + " AND approve a title (`phantom meta approve-title`)" };
     let (stage, words, mut next) = if p.yt.is_some() && full(&c["needs_repackaging"]) && !full(&c["repackaged"]) && !full(&c["repackagingSkipped"]) { (10, "Needs Repackaging", format!("Rework the title & thumbnail (or `phantom meta skip-repackage`): {}", describe_check(c))) }
     else if p.yt.is_some() && p.built == 0 { (11, "Repurpose", if p.planned { "Clips are ranked: set Decision = Selected in the Short Videos sheet, then run /repurpose-shorts again to render them" } else { "Turn it into Shorts: run /repurpose-shorts on this project" }.into()) }
     else if p.yt.is_some() {
@@ -111,13 +119,18 @@ fn decide(p: &mut Project) {
         let check = if full(&c["repackaged"]) { format!(" Repackaged ({}) after a below-average performance check: {}", repackaged(&c["repackaged"]), describe_check(c)) } else if full(&c["repackagingSkipped"]) { format!(" Repackaging skipped after a below-average performance check: {}", describe_check(c)) } else if full(c) { format!(" Performance check passed: {}", describe_check(c)) } else if let Some(s) = &p.check_skipped { format!(" Performance check skipped: {s}") } else { " Performance check runs 48h after publish.".into() };
         (9, "Uploaded", format!("Video uploaded to YouTube{date}! All pipeline stages complete! 🚀 {} Short(s) built.{check}", p.built))
     }
-    else if p.last.is_some() && !p.broll_made && !p.broll_skipped { (5, "B-roll", thumb(format!("{} (or `phantom projects skip-broll`)", if p.broll_started { "Finish the B-roll (broll/ is there, not rendered yet)" } else { "Make the B-roll: run /excalidraw-broll on this project" }))) }
+    else if p.thumbs.is_empty() && (p.has_outline() || p.recorded()) {
+        let mut t = vec![format!("Design the thumbnail (e.g. thumbnail.png){}", if p.recorded() { "" } else { " before recording" })];
+        if p.edit_due() { t.push(PROCESS.into()) } else if p.recorded() { if p.broll_due() { t.push(broll(p)) } if !p.has_metadata() { t.push(todo(p)) } }
+        (2, "Needs Thumbnail", title(t.join(" AND ")))
+    }
+    else if p.broll_due() { (5, "B-roll", broll(p)) }
+    else if p.last.is_some() && !p.has_title() { (5, "B-roll", todo(p)) }
     else if ready && let Some(d) = &p.scheduled { (8, "Scheduled", title(format!("Upload video to YouTube (`phantom publish yt`); it goes public on {d} 🚀"))) }
     else if ready { (7, "Ready to Schedule", title("Upload video to YouTube (`phantom publish yt`) or set publishDate in metadata.json".into())) }
-    else if p.last.is_some() { (6, "Reviewed", if p.has_metadata() { title("Design and add thumbnail (e.g. thumbnail.png)".into()) } else { thumb(todo(p)) }) }
-    else if !p.raws.is_empty() { (4, "Recorded", thumb("Process video using Phantom (`phantom projects process`)".into())) }
-    else if p.has_outline() && !p.thumbs.is_empty() { (3, "Added Thumbnail", "Record the video so it delivers on the thumbnail, and save it here as raw.mp4".into()) }
-    else if p.has_outline() { (2, "Scripted", "Design the thumbnail (e.g. thumbnail.png) before recording".into()) }
+    else if p.last.is_some() { (6, "Reviewed", todo(p)) }
+    else if !p.raws.is_empty() { (4, "Recorded", PROCESS.into()) }
+    else if p.has_outline() { (3, "Needs Recording", "Record the video so it delivers on the thumbnail, and save it here as raw.mp4".into()) }
     else {
         let mut t = vec![]; if p.outline.is_none() { t.push(format!("write outline.md with # Hook & # Outline sections and a {MARKER} marker")) } else {
             if !p.outline_missing.is_empty() { t.push(format!("fill in the {} section(s) of outline.md", p.outline_missing.iter().map(|s| format!("# {s}")).collect::<Vec<_>>().join(" & "))) }
@@ -127,6 +140,8 @@ fn decide(p: &mut Project) {
     if stage <= 6 && let Some(d) = &p.scheduled { next += &format!(" (scheduled to go public on {d})") }
     (p.stage, p.stage_name, p.next) = (stage, words, next)
 }
+const PROCESS: &str = "Process video using Phantom (`phantom projects process`)";
+fn broll(p: &Project) -> String { format!("{} (or `phantom projects skip-broll`)", if p.broll_started { "Finish the B-roll (broll/ is there, not rendered yet)" } else { "Make the B-roll: run /excalidraw-broll on this project" }) }
 fn todo(p: &Project) -> String {
     if p.metadata.is_none() { return format!("Create metadata.json file ({})", REQUIRED.join(", ")) } if let Some(e) = &p.broken { return format!("Fix metadata.json ({e})") }
     let mut t = vec![]; if !p.missing.is_empty() { t.push(format!("Fill in metadata.json ({})", p.missing.join(", "))) } if !p.blank.is_empty() { t.push(format!("Fill in the resource URLs in metadata.json ({})", p.blank.join(", "))) } t.join(" AND ")
