@@ -252,7 +252,7 @@ def main():
         for r in tr:
             r["share"] = round(100 * (r.get("external_views") or 0) / total, 1)
         add(f"\nTraffic sources, {period}:\n")
-        add(table(tr, [("traffic_source_type", "source"), ("external_views", "views"), ("share", "share %"),
+        add(table(tr, [("traffic_source", "source"), ("external_views", "views"), ("share", "share %"),
                        ("video_thumbnail_impressions", "impr"), ("video_thumbnail_impressions_vtr", "CTR"),
                        ("average_watch_percentage", "avg %")]))
     for period, n in (("28d", 20), ("lifetime", 30)):

@@ -88,7 +88,8 @@ phantom studio vocab dimensions            # all 143 dimension names
 ```
 
 * `METRIC%` gives a metric as a share of the total (how Studio shows demographics).
-* `--limit 0` returns all rows (up to 10,000; Studio doesn't page these results).
+* Rows by time (day, week, hour...) are all returned; other queries stop at 50. `--limit` changes that, 0 returns all rows, and a warning on stderr says when a limit left some out.
+* Studio returns at most 10,000 rows at a time. Rows by day or hour beyond that are fetched in several parts; other queries print a warning or stop with an error.
 * Not every metric/dimension pair is supported. Studio answers those with HTTP 400 and the name it rejected.
 
 ### Retention, typical ranges and Studio's comparisons

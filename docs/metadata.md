@@ -128,7 +128,7 @@ Recommends 2-3 videos from your channel (topically related, prerequisites or fol
 ---
 
 ### [prepare_yt_recommendations.py](../metadata/recommendations/prepare_yt_recommendations.py)
-Orchestrates YouTube channel video summarization and vector embedding generation with Google Gemini. Embeddings are cached per video by a hash of its title and summary, so only new or edited videos are sent to Gemini. Supports `--json` mode, which keeps stdout for the JSON report alone (`success`, `summary`, `stats`, `issues`).
+Orchestrates YouTube channel video summarization and vector embedding generation with Google Gemini. Embeddings are cached per video by a hash of its title and summary, so only new or edited videos are sent to Gemini. Videos deleted from your channel (or made private) are removed from the saved list. Supports `--json` mode, which keeps stdout for the JSON report alone (`success`, `summary`, `stats`, `issues`).
 
 * **CLI Command**: `phantom meta prepare-recommendations [<channel>] [--limit <int>] [--force] [--fresh] [--json]`
 

@@ -17,6 +17,7 @@ from pathlib import Path
 from metadata.read_metadata import write_metadata_json
 from metadata.utils import load_metadata_json
 from shared.terminal import edit_text, highlight_json
+from twitter.length import X_LIMIT, x_length
 
 # Enable GNU readline for interactive terminal editing (fixes arrow key escape sequences like ^[[D)
 try:
@@ -138,11 +139,11 @@ def get_tweet_template(title: str = "") -> str:
             # Unknown placeholders or stray braces: show the two known ones filled in
             rendered = tweet_template.replace("{url}", sample_url).replace("{title}", title)
 
-        rendered_len = len(rendered)
-        if rendered_len > 280:
+        rendered_len = x_length(rendered)
+        if rendered_len > X_LIMIT:
             print(
-                f"❌ Error: Tweet is too long ({rendered_len}/280 characters including YouTube URL, "
-                f"{rendered_len - 280} over limit). Please enter a shorter template.\n"
+                f"❌ Error: Tweet is too long ({rendered_len}/{X_LIMIT} characters including YouTube URL, "
+                f"{rendered_len - X_LIMIT} over limit). Please enter a shorter template.\n"
             )
             continue
 
