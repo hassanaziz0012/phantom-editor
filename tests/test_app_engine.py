@@ -430,6 +430,27 @@ def test_each_pick_gets_a_file_of_its_own(app):
     assert {p: p.stat().st_mtime_ns for p in folder.rglob("*")} == before, "his own files are never touched"
 
 
+def test_a_pick_is_cut_without_the_graphics_chip_if_need_be(tmp_path):
+    """A chip that encodes the engine's small trial but not the clip: the processor does it then."""
+    if not shutil.which("ffmpeg"):
+        pytest.skip("needs ffmpeg")
+    tools = tmp_path / "tools"
+    write(tools / "ffmpeg", f"""#!/bin/bash
+echo "$*" >> "{tmp_path}/ffmpeg.txt"
+case "$*" in *testsrc*) exit 0;; *vaapi*) exit 1;; esac
+exec {shutil.which("ffmpeg")} "$@"
+""").chmod(0o755)
+    app = Machine(tmp_path, env={"PATH": f"{tools}:{os.environ['PATH']}", "PHANTOM_VAAPI_DEVICE": "/dev/null", "PHANTOM_X264": ""})
+    try:
+        film(project(app) / "final.mp4", 3)
+        (app.fake / "sheet.json").write_text(json.dumps({"ideas": [], "shorts": [clip(1, **{"source times": "00:01.0-00:02.0"})]}))
+        ok(app.ask("POST", "/api/refresh", {"what": "sheets"}))
+        wait(lambda: app.get("/api/shorts")["clips"] and short(app, 1)["preview"], 40)
+        assert sum("h264_vaapi" in line and "testsrc" not in line for line in (tmp_path / "ffmpeg.txt").read_text().splitlines()) == 1
+    finally:
+        app.stop()
+
+
 def test_edits_show_at_once_and_survive(sheet):
     (sheet.fake / "sheet-down").touch()
     edit = lambda n, body: sheet.ask("PATCH", f"/api/shorts/My%20video/b{n}", body)

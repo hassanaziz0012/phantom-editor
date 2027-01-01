@@ -23,9 +23,9 @@ fn chip() -> Option<&'static str> {
 }
 /// `size` is the short side of the copy, `q` how much is left out. Few threads and no looking ahead: with ffmpeg's usual
 /// settings a 4K file takes over 500 MB while this runs, this way about 250. `parts`: only these seconds, one after the other.
-fn encode(from: &Path, to: &Path, parts: &[(f64, f64)], size: u32, q: &str) -> io::Result<Child> {
+fn encode(from: &Path, to: &Path, parts: &[(f64, f64)], size: u32, q: &str, chip: Option<&str>) -> io::Result<Child> {
     let mut a: Vec<String> = vec![]; for (p, w) in [("setpriv", vec!["--pdeathsig", "TERM"]), ("nice", vec!["-n", "19"]), ("ionice", vec!["-c", "3"])] { if std::env::var("PATH").unwrap_or_default().split(':').any(|d| Path::new(d).join(p).is_file()) { a.push(p.into()); a.extend(w.into_iter().map(Into::into)) } }
-    let scale = format!("scale=w='if(gt(iw,ih),-2,min({size},iw))':h='if(gt(iw,ih),min({size},ih),-2)'"); let mut add = |w: &[&str]| a.extend(w.iter().map(|x| x.to_string())); add(&["ffmpeg", "-v", "error", "-nostdin", "-y"]); let chip = chip(); if let Some(c) = chip { add(&["-vaapi_device", c]) }
+    let scale = format!("scale=w='if(gt(iw,ih),-2,min({size},iw))':h='if(gt(iw,ih),min({size},ih),-2)'"); let mut add = |w: &[&str]| a.extend(w.iter().map(|x| x.to_string())); add(&["ffmpeg", "-v", "error", "-nostdin", "-y"]); if let Some(c) = chip { add(&["-vaapi_device", c]) }
     let from = from.to_string_lossy(); let last = if chip.is_some() { ",format=nv12,hwupload" } else { "" }; add(&["-filter_threads", "1"]);
     if parts.is_empty() { add(&["-threads", "2", "-i", &from, "-map", "0:v:0", "-map", "0:a:0?", "-vf", &format!("{scale}{last}")]) } else {
         for (start, end) in parts { add(&["-threads", "2", "-ss", &format!("{start:.3}"), "-t", &format!("{:.3}", end - start), "-i", &from]) } let n = parts.len(); let all = |f: &dyn Fn(usize) -> String| (0..n).map(f).collect::<String>();
@@ -83,8 +83,12 @@ impl Previews {
         }
     }
     fn build(&self, dir: &Path, rel: &str, f: &Path, parts: &[(f64, f64)], size: u32, q: &str, idle: bool) -> bool {
-        let k = key(rel); let part = dir.join(format!("{k}.part")); let Ok(m) = fs::metadata(f) else { return false }; let Ok(mut p) = encode(f, &part, parts, size, q) else { return false };
-        let ok = loop { match p.try_wait() { Ok(Some(s)) => break s.success(), Ok(None) => {} Err(_) => break false } std::thread::sleep(Duration::from_millis(500)); if self.stopping.load(Relaxed) || idle && e().jobs.heavy_running() { let _ = p.kill(); let _ = p.wait(); let _ = fs::remove_file(&part); return false } };
+        let k = key(rel); let part = dir.join(format!("{k}.part")); let Ok(m) = fs::metadata(f) else { return false }; let mut ok = false;
+        for chip in if chip().is_some() { vec![chip(), None] } else { vec![None] } { // what the graphics chip can't do, the processor can
+            let Ok(mut p) = encode(f, &part, parts, size, q, chip) else { return false };
+            ok = loop { match p.try_wait() { Ok(Some(s)) => break s.success(), Ok(None) => {} Err(_) => break false } std::thread::sleep(Duration::from_millis(500)); if self.stopping.load(Relaxed) || idle && e().jobs.heavy_running() { let _ = p.kill(); let _ = p.wait(); let _ = fs::remove_file(&part); return false } };
+            if ok { break }
+        }
         let same = fs::metadata(f).is_ok_and(|n| source(&n, parts) == source(&m, parts)); let mut done = false; if same { let mut n = json!({"rel": rel, "source": source(&m, parts)}); if ok && fs::rename(&part, dir.join(format!("{k}.mp4"))).is_ok() { n["size"] = fs::metadata(dir.join(format!("{k}.mp4"))).map_or(0, |m| m.len()).into(); done = true } else { n["failed"] = true.into(); println!("could not make a smaller copy of {rel}") } let _ = write_json(&dir.join(format!("{k}.json")), &n, 2); } let _ = fs::remove_file(part); done
     }
     pub fn serve(&self, path: &str, q: &[(String, String)]) -> Reply {
