@@ -103,11 +103,11 @@ pub fn set_setting(k: &str, v: &str) { remember(|all| all[k] = v.into()) }
 
 /// A picture from the clipboard, or picture files copied in a file manager.
 fn paste() {
-    aside(|| {
+    let id = video::id(); aside(|| {
         let mut c = arboard::Clipboard::new().ok()?;
         if let Ok(i) = c.get_image() { let mut png = vec![]; let (w, h) = (i.width as u32, i.height as u32); image::ImageEncoder::write_image(image::codecs::png::PngEncoder::new(&mut png), &i.bytes, w, h, image::ExtendedColorType::Rgba8).ok()?; return Some((vec![("pasted.png".to_string(), png)], vec![])) }
         Some((vec![], c.get_text().ok()?.lines().filter_map(|l| Some(std::path::PathBuf::from(net::dec(l.trim().strip_prefix("file://")?)))).collect::<Vec<_>>()))
-    }, |r| if let Some((pics, files)) = r { if pics.is_empty() { video::add_files(files) } else { video::add_pictures(pics) } })
+    }, |r| if let Some((pics, files)) = r { if pics.is_empty() { video::add_files(id, files) } else { video::add_pictures(id, pics) } })
 }
 
 // ── Opening and closing ────────────────────────────────────────────────────
@@ -117,7 +117,7 @@ pub fn open(route: &str) {
     let new = route == "/new"; if !route.is_empty() && !new { shell::go(route) }
     if let Some(a) = app() { a.window().set_minimized(false); let _ = a.show(); use slint::winit_030::WinitWindowAccessor; a.window().with_winit_window(|w| w.focus_window()); if new { shell::new_video(None) } return refresh() }
     let a = App::new().unwrap_or_else(|x| { eprintln!("The window can't open here: {x}"); std::process::exit(1) }); look::hook(&a); zoom::hook(&a); read::hook(&a); pics::hook(&a); shell::hook(&a); player::hook(&a); today::hook(&a); videos::hook(&a); video::hook(&a); shorts::hook(&a); ideas::hook(&a); channel::hook(&a); jobs::hook(&a); commands::hook(&a); setup::hook(&a);
-    { use slint::winit_030::{WinitWindowAccessor, EventResult, winit::event::WindowEvent}; let me = a.as_weak(); a.window().on_winit_window_event(move |_, e| { match e { WindowEvent::HoveredFile(_) => over(true), WindowEvent::HoveredFileCancelled => over(false), WindowEvent::Focused(true) => if let Some(a) = me.upgrade() { look::frame(&a) }, WindowEvent::DroppedFile(f) => { over(false); video::add_files(vec![f.clone()]) } _ => {} } me.upgrade().map_or(EventResult::Propagate, |a| zoom::event(&a, e)) }); }
+    { use slint::winit_030::{WinitWindowAccessor, EventResult, winit::event::WindowEvent}; let me = a.as_weak(); a.window().on_winit_window_event(move |_, e| { match e { WindowEvent::HoveredFile(_) => over(true), WindowEvent::HoveredFileCancelled => over(false), WindowEvent::Focused(true) => if let Some(a) = me.upgrade() { look::frame(&a) }, WindowEvent::DroppedFile(f) => { over(false); if video::takes_pictures() { video::add_files(video::id(), vec![f.clone()]) } } _ => {} } me.upgrade().map_or(EventResult::Propagate, |a| zoom::event(&a, e)) }); }
     let r = remembered(); let (w, h) = arg("--size").and_then(|s| { let (w, h) = s.split_once('x')?; Some((w.parse().ok()?, h.parse().ok()?)) }).unwrap_or((r.f("width").unwrap_or(1280.) as f32, r.f("height").unwrap_or(820.) as f32)); a.window().set_size(slint::LogicalSize::new(w.max(640.), h.max(480.))); if r.b("maximized") { a.window().set_maximized(true) }
     // Closing the window drops everything it holds; the tray stays
     a.window().on_close_requested(|| { later(0, close); slint::CloseRequestResponse::HideWindow });
@@ -127,7 +127,7 @@ pub fn open(route: &str) {
 }
 pub fn close() {
     let Some(a) = app() else { return }; let (max, s) = (a.window().is_maximized(), a.window().size().to_logical(zoom::base(&a))); if arg("--size").is_none() && !a.window().is_fullscreen() { remember(|r| { if !max { r["width"] = s.width.round().into(); r["height"] = s.height.round().into() } r["maximized"] = max.into() }) }
-    if matches!(shell::part(0).as_str(), "video") { video::leave() }
+    match shell::part(0).as_str() { "video" => video::leave(), "shorts" => shorts::leave(), _ => {} }
     player::close(); let _ = std::fs::remove_file(open_note()); let _ = a.hide(); drop(a); APP.with_borrow_mut(|a| a.take()); shell::closed();
     ROWS.with_borrow_mut(|r| r.clear()); store::forget(); pics::forget(); zoom::forget(); shell::give_back(); later(1500, || { shell::give_back(); if app().is_none() { shell::give_back_code() } })
 }

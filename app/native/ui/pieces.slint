@@ -17,7 +17,6 @@ export global Do {
     callback act(string);            // an action button, by id
     callback close-over; callback open-url(string); callback key(string, bool, bool, bool) -> bool;     // text, ctrl, alt, shift
     in-out property <bool> modal;            // a dialog is open: Tab stays inside it
-    pure callback sel(string, string) -> bool;
     in-out property <string> tip; in-out property <length> tip-x; in-out property <length> tip-y; in-out property <bool> tip-on;
     in-out property <int> scroll-key;        // 1 page down, -1 page up, 2 end, -2 start: the page's main part follows it
     in-out property <int> scroll-tick; in-out property <int> find-tick;
@@ -130,6 +129,7 @@ export component Scroll inherits Rectangle { // a part that scrolls up and down,
     clip: true;
     property <int> tick: keys ? Do.scroll-tick : 0; changed tick => { if (!root.keys) { return; } if (Do.scroll-key == 2) { root.to(root.content); } else if (Do.scroll-key == -2) { root.to(0px); } else { root.to(-root.at + (Do.scroll-key == 3 ? 60px : Do.scroll-key == -3 ? -60px : Do.scroll-key * root.height * 0.9)); } }
     public function to(y: length) { f.content-y = min(0px, max(root.height - root.content, -y)); }
+    public function show(y: length, h: length) { let top = y - root.absolute-position.y; if (top < 72px) { root.to(top - root.at - 72px); } else if (top + h > root.height - 72px) { root.to(top - root.at + h - root.height + 72px); } }   // something in it, by where it is in the window: a row's room around it stays in view
     f := Flickable { width: 100%; height: 100%; mouse-drag-pan-enabled: false; content-width: root.width; content-height: max(root.height, root.content); @children }
     if root.bar && root.content > root.height + 1px: Rectangle { x: parent.width - 8px; width: 8px; height: 100%;
         thumb := Rectangle { x: ta.has-hover || ta.pressed ? 1px : 3px; width: ta.has-hover || ta.pressed ? 6px : 4px; border-radius: self.width / 2; background: ta.pressed ? C.outline : C.highest;
@@ -354,13 +354,14 @@ export component Empty inherits VerticalLayout {
     Rectangle { height: 20px; }
     if root.button != "": HorizontalLayout { spacing: 8px; alignment: start; Btn { label: root.button; kind: root.go ? "go" : ""; clicked => { root.clicked(); } } if root.second != "": Btn { kind: "plain"; label: root.second; clicked => { root.second-clicked(); } } }
 }
-export component LinkText inherits TouchArea { // underlined while the mouse is on it
+export component LinkText inherits Rectangle { // underlined while the mouse is on it
     in property <string> text; in property <bool> strong; in property <color> ink: C.text; in property <bool> out; in property <bool> small; in property <bool> line-always;
-    mouse-cursor: pointer; horizontal-stretch: 0; vertical-stretch: 0;
+    callback clicked; horizontal-stretch: 0; vertical-stretch: 0;
     HorizontalLayout { spacing: 4px;
         Rectangle { min-width: 0px; VerticalLayout { t := T { text: root.text; color: root.ink; font-family: root.strong ? "Phantom 650" : root.small ? "Phantom 500" : "Phantom 400"; font-size: root.small ? 12px : 14px; line: root.small ? 1.1377 : 1.219; overflow: elide; min-width: 0px; } }
-            if root.has-hover || root.line-always: Rectangle { y: parent.height - 2px; height: 1px; width: min(parent.width, t.preferred-width); x: 0px; background: root.ink; } }
+            if p.hover || root.line-always: Rectangle { y: parent.height - 2px; height: 1px; width: min(parent.width, t.preferred-width); x: 0px; background: root.ink; } }
         if root.out: VerticalLayout { alignment: center; Ic { n: "out"; s: 16px; ink: root.ink; } } }
+    Ring { on: p.focused; r: 6px; } p := Press { width: 100%; height: 100%; name: root.text; clicked => { root.clicked(); } }
 }
 export component Head inherits VerticalLayout { // a small heading, 14/20
     in property <string> text; in property <string> count; in property <string> note; in property <color> ink: C.dim;
