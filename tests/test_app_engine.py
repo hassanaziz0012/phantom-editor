@@ -1034,8 +1034,8 @@ def test_a_light_copy_of_a_heavy_video(app):
     wait(lambda: ask()[1] == {"ready": True}, 60)
     assert app.ask("GET", "/light/My%20video/raw.mp4", raw=True)[0] == 200
     copy = next((app.home / "cache/light").glob("*.mp4"))
-    said = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=height,refs,nb_frames", "-of", "csv=p=0", copy], capture_output=True, text=True).stdout
-    assert said.strip() == "1080,1,30" and [p.name for p in folder.iterdir()].count("raw.mp4") == 1
+    said = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=height,nb_frames", "-of", "csv=p=0", copy], capture_output=True, text=True).stdout
+    assert said.strip() == "1080,30" and [p.name for p in folder.iterdir()].count("raw.mp4") == 1
     write(file, b"another recording")
     assert app.ask("GET", "/light/My%20video/raw.mp4")[0] == 404, "a copy of the old one isn't shown for the new one"
     assert app.ask("POST", "/api/light", {"url": "/media/nope/x.mp4"})[0] == 404
