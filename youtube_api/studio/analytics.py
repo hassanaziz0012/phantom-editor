@@ -19,6 +19,8 @@ from youtube_api.studio.cards import blank_undefined, date_id_to_iso
 from youtube_api.studio.session import Studio, StudioError
 
 DEFAULT_PERIOD = "28d"
+AUTO_LIMIT = -1    # the default: every row when they're by time, else DEFAULT_LIMIT
+DEFAULT_LIMIT = 50
 MAX_ROWS = 10000   # join ignores paging (any pageOffset is a 400), so one big page
 TIME_DIMENSIONS = {"MINUTE", "HOUR", "DAY", "WEEK", "WEEK_MONDAY", "MONTH", "QUARTER", "YEAR"}
 FIRST_DAY = date(2005, 4, 23)   # YouTube's first upload; "lifetime" over time starts here
@@ -190,12 +192,12 @@ def query(
     period: str = DEFAULT_PERIOD,
     order_by: Optional[str] = None,
     ascending: bool = False,
-    limit: Optional[int] = 50,
+    limit: Optional[int] = AUTO_LIMIT,
 ) -> list[dict]:
     """
     Rows of metrics by dimensions for the channel (default), some videos or a playlist.
     filters maps a dimension to the values to keep, e.g. {"TRAFFIC_SOURCE_TYPE": ["YT_SEARCH"]}.
-    limit=None fetches every row.
+    limit=None fetches every row; by default that's what rows by time get, and others the top 50.
     """
     if videos:
         restricts = [{"dimension": {"type": "VIDEO"}, "inValues": list(videos)}]
@@ -206,12 +208,13 @@ def query(
     for dim, values in (filters or {}).items():
         restricts.append({"dimension": {"type": dim}, "inValues": list(values)})
 
+    time_dims = [d for d in dimensions if d in TIME_DIMENSIONS]
     orders = []
     if order_by:
         direction = "ANALYTICS_ORDER_DIRECTION_ASC" if ascending else "ANALYTICS_ORDER_DIRECTION_DESC"
         key = {"dimension": {"type": order_by}} if order_by in dimensions else {"metric": {"type": order_by.rstrip("%")}}
         orders.append({**key, "direction": direction})
-    elif time_dims := [d for d in dimensions if d in TIME_DIMENSIONS]:
+    elif time_dims:
         orders.append({"dimension": {"type": time_dims[0]}, "direction": "ANALYTICS_ORDER_DIRECTION_ASC"})
 
     tr = time_range(period)
@@ -228,17 +231,53 @@ def query(
         "currency": "USD",
         "returnDataInNewFormat": True,
     }
-    if dimensions:
-        q["limit"] = {"pageSize": min(limit or MAX_ROWS, MAX_ROWS), "pageOffset": 0}
+    if not dimensions:
+        return _join(studio, q)
+    by_time = (order_by or next(iter(time_dims), None)) in time_dims
+    if limit == AUTO_LIMIT:
+        limit = None if by_time else DEFAULT_LIMIT
+    if limit is None or limit >= MAX_ROWS:
+        return _every_row(studio, q)
+
+    q["limit"] = {"pageSize": limit + 1, "pageOffset": 0}   # one more, to see whether any are left out
+    rows = _join(studio, q)
+    if len(rows) > limit:
+        print(f"warning: only the first {limit} rows are shown; --limit 0 gets all of them.", file=sys.stderr)
+    return rows[:limit]
+
+
+def _every_row(studio: Studio, q: dict) -> list[dict]:
+    """
+    Every row of a query. Studio returns at most MAX_ROWS and rows by time come oldest first, so at
+    that cap the newest would be missing: the period is then asked for in two halves instead.
+    """
+    rows = _join(studio, {**q, "limit": {"pageSize": MAX_ROWS, "pageOffset": 0}})
+    if len(rows) < MAX_ROWS:
+        return rows
+    dims = {d["type"] for d in q["dimensions"]}
+    what = f"Studio returned {MAX_ROWS} rows, its cap, so this {'/'.join(d['type'] for d in q['dimensions'])} query is probably truncated."
+    first = q["orders"][0] if q["orders"] else {}
+    if first.get("dimension", {}).get("type") not in TIME_DIMENSIONS or first["direction"] != "ANALYTICS_ORDER_DIRECTION_ASC":
+        print(f"warning: {what}", file=sys.stderr)   # the last rows are the least important ones
+        return rows
+    days = q["timeRange"].get("dateIdRange")
+    # Weeks and longer could be cut in two by a split, and a share of the total would be of each half
+    if days and dims & TIME_DIMENSIONS <= {"MINUTE", "HOUR", "DAY"} and not any(m.get("asPercentagesOfTotal") for m in q["metrics"]):
+        start, end = (datetime.strptime(str(days[k]), "%Y%m%d").date() for k in ("inclusiveStart", "exclusiveEnd"))
+        middle = start + (end - start) // 2
+        if start < middle < end:
+            return [row for a, b in ((start, middle), (middle, end)) for row in _every_row(
+                studio, {**q, "timeRange": {"dateIdRange": {"inclusiveStart": _date_id(a), "exclusiveEnd": _date_id(b)}}})]
+    raise StudioError(f"{what} The newest rows are missing; ask for a shorter period.")
+
+
+def _join(studio: Studio, q: dict) -> list[dict]:
     response = studio.call("yta_web/join", {"nodes": [{"key": "q", "value": {"query": q}}]})
     try:
         table = response["results"][0]["value"]["resultTable"]
     except (KeyError, IndexError) as e:
         raise StudioError(f"unexpected join response: {str(response)[:300]}") from e
-    rows = parse_table(table)
-    if dimensions and len(rows) >= MAX_ROWS and (limit is None or limit >= MAX_ROWS):
-        print(f"warning: Studio returned {MAX_ROWS} rows, its cap, so this {'/'.join(dimensions)} query is probably truncated.", file=sys.stderr)
-    return rows
+    return parse_table(table)
 
 
 def report(studio: Studio, name: str, *, period: Optional[str] = None, **kwargs) -> list[dict]:

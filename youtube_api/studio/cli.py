@@ -333,12 +333,13 @@ def main():
             p.add_argument("--json", action="store_true", help="print JSON instead of a table")
         return p
 
-    def scope(p, limit=50):
+    def scope(p):
         p.add_argument("--period", "-p", help="7d, 28d (default), 90d, 365d, 48h, 60m, lifetime, 2026, 2026-11 or 2026-11-01:2026-11-19")
         p.add_argument("--video", "-v", help="only these videos (IDs or URLs, comma-separated)")
         p.add_argument("--playlist", help="only this playlist")
         p.add_argument("--filter", "-f", action="append", help="DIMENSION=value[,value] (repeatable), e.g. CREATOR_CONTENT_TYPE=SHORTS")
-        p.add_argument("--limit", "-n", type=int, default=limit, help=f"max rows (default {limit}, 0 = all)")
+        p.add_argument("--limit", "-n", type=int, default=analytics.AUTO_LIMIT,
+                       help=f"max rows (default {analytics.DEFAULT_LIMIT}, or all when they're by time; 0 = all)")
 
     add("login", cmd_login, "import the Studio session from the logged-in p9222 Chrome", json_flag=False)
     add("whoami", cmd_whoami, "show the saved session and check it still works")
