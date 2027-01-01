@@ -13,7 +13,7 @@ pub fn pickable(c: &Value) -> bool { c.s("decision").is_empty() && matches!(c.s(
 pub fn undecided(c: &Value) -> bool { c.s("decision").is_empty() && matches!(c.s("status"), "" | "Candidate") && !matches!(c.s("verdict"), "drop" | "replaced") }
 
 pub fn build() -> Vec<Value> {
-    let projects = e().library.list(); let mut out = vec![]; running(&mut out); recordings(&mut out); videos(&mut out, &projects); shorts(&mut out);
+    let projects = e().library.list(); let mut out = vec![]; running(&mut out); recordings(&mut out); videos(&mut out, &projects); finished(&mut out, &projects); shorts(&mut out);
     let n = e().sheets.idea_list().iter().filter(|i| i.s("decision").is_empty()).count(); if n > 0 { out.push(Item { kind: "ideas_review", priority: 3, title: format!("{} to look at", count(n, "idea")), detail: "Yes, no or maybe.".into(), action: open("Look at ideas", "/ideas"), since: json!(e().sheets.synced()), ..Default::default() }.json()) }
     channel(&mut out, &projects); trouble(&mut out); let mut seen = std::collections::HashSet::new(); out.retain(|i| seen.insert(i.s("id").to_string())); out.sort_by(|a, b| { let k = |i: &Value| (i.i("priority"), or(i.s("since"), "9").to_string(), i.s("id").to_string()); k(a).cmp(&k(b)) }); out
 }
@@ -42,9 +42,16 @@ fn videos(out: &mut Vec<Value>, projects: &[Value]) {
         else if (7..=8).contains(&stage) { let d = when(p.s("public_at")).map_or("The video, details and thumbnail are done.".into(), |t| format!("Set to go public {}.", t.format("%A %-d %B, %H:%M"))); out.push(Item { kind: "ready_to_upload", priority: 1, title: format!("Ready to upload: {}", or(title, n)), detail: d, action: open("Review and upload", page(n, "upload")), ..base() }.json()) }
         if stage == 10 { let c = &p["performance_check"]; let d = match (c["video"].f("ctr"), c["channel_28d"].f("ctr")) { (Some(a), Some(b)) => format!("{a:.1}% of people click it. Your usual is {b:.1}%."), _ => "Fewer people click it than usual.".into() };
             out.push(Item { kind: "repackage", priority: 1, title: format!("Underperforming: {}", or(title, n)), detail: d, action: open("Change title and thumbnail", page(n, "package")), since: c["checked_at"].clone(), secondary: call("Leave it", "POST", format!("/api/projects/{}/skip-repackage", quote(n, "")), json!({})), ..base() }.json()) }
-        if stage == 11 && !p.b("shorts_planned") { out.push(Item { kind: "shorts_pick", priority: 3, title: format!("Turn into Shorts: {}", or(title, n)), detail: "Claude finds the best moments.".into(), action: p["action"].clone(), ..base() }.json()) }
+        if stage == 11 && !p.b("shorts_planned") && p["leaves_at"].is_null() { out.push(Item { kind: "shorts_pick", priority: 3, title: format!("Turn into Shorts: {}", or(title, n)), detail: "Claude finds the best moments.".into(), action: p["action"].clone(), ..base() }.json()) }
     }
     for (p, r) in e().publisher.due() { out.push(announcement(&p, &r)) }
+}
+/// One item for all folders that are counting down, so a batch of them doesn't bury the rest.
+fn finished(out: &mut Vec<Value>, projects: &[Value]) {
+    let mut going: Vec<(&str, &Value)> = projects.iter().filter_map(|p| Some((p["leaves_at"].as_str()?, p))).collect(); going.sort_by_key(|g| g.0); let Some((at, p)) = going.first() else { return }; let Some(t) = when(at) else { return }; let day = super::finished::day(t); let last = going.last().map_or("", |g| g.0); // a new one is news
+    let clips = match p.i("undecided") { 0 => String::new(), n => format!(" {} still undecided.", count(n as usize, "clip")) };
+    out.push(if going.len() == 1 { let (n, title) = (p.s("id"), p.s("title")); let mut i = Item { kind: "finished", priority: 3, title: format!("Done: {}", or(title, n)), detail: format!("Its Shorts are out. The whole folder is deleted {day}.{clips}"), action: p["action"].clone(), secondary: open("Look at it", page(n, "")), project: Some(n), since: last.into() }.json(); i["id"] = "finished".into(); i }
+        else { Item { kind: "finished", priority: 3, title: format!("{} finished videos get deleted", going.len()), detail: format!("Their Shorts are out. The first folder goes {day}. Keep the ones you still need."), action: open("See which", "/settings"), since: last.into(), ..Default::default() }.json() })
 }
 fn announcement(p: &str, r: &Value) -> Value {
     let path = format!("/api/announcements/{}", quote(p, "")); let of = |s: &str| r["channels"].as_object().into_iter().flatten().filter(|c| c.1["state"] == s).map(|c| c.0.as_str()).collect::<Vec<_>>(); let wait = of("pending");

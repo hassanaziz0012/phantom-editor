@@ -25,6 +25,14 @@ pub fn skip_broll(id: &str, skip: bool) {
     })
 }
 
+/// His finished videos are deleted after a week, except the ones he keeps. The message takes it back.
+pub fn keep(id: &str, on: bool) {
+    let id = id.to_string(); tell("POST", format!("{}/keep", project_path(&id)), json!({ "keep": on }), move |p| {
+        for p in ["/api/state", "/api/projects", "/api/storage"] { store::load(p) } store::load(&project_path(&id)); let name = or(p.s("title"), p.s("name")).to_string();
+        shell::toast(shell::Say { title: if on { "Kept. Its folder stays" } else { "Not kept. Its seven days start over" }.into(), body: name, undo: Some(Box::new(move || keep(&id, !on))), ..Default::default() })
+    })
+}
+
 /// What the list of new recordings says about itself: its title, and why they can't be sorted now.
 fn about_recordings(list: &[Value], candidates: usize, videos: usize, pc_off: Option<&str>) -> (String, String) {
     let n = list.iter().filter(|r| !r.b("writing") && r["moving"].is_null()).count(); let title = if n > 0 { format!("{} to sort", format::plural(n, "recording")) } else if list.is_empty() { pc_off.map_or("No recordings to sort".into(), |pc| format!("New recordings are on {pc}")) } else { "New recordings".to_string() };
@@ -50,7 +58,7 @@ pub fn fill(a: &App, st: &Value) {
     }
     v.set_recordings_error(store::error("/api/recordings").filter(|_| sort && recs.is_none()).map_or(String::new(), |e| e.text).into()); v.set_recordings_on(sort || recs.as_ref().is_some_and(|r| !r.a("recordings").is_empty()));
     if board {
-        let cols = (1..=11).map(|n| { let list: Vec<&&Value> = hits.iter().filter(|p| p.i("stage_num") == n).collect(); BoardColumn { stage: n as i32, name: STAGES.iter().find(|s| s.0 == n).unwrap().1.into(), count: list.len() as i32, cards: rows(&format!("videos/board{n}"), list.iter().take(40).map(|p| { let j = job(p); let r = rendering(p); BoardCard { id: p.s("id").into(), title: or(p.s("title"), p.s("name")).into(), note: stopped(p).unwrap_or_else(|| if n == 9 { "" } else { p.s("next") }.into()).into(), thumb: p.s("thumb").into(), dur: p.f("duration").map_or(String::new(), |d| format::clock(Some(d), false)).into(), working: j.is_some() || r.is_some(), doing: r.as_ref().map_or(String::new(), |r| format!("{}: {}", render_name(p), r.1)).into(), progress: r.map_or_else(|| j.and_then(|j| j.f("progress")).unwrap_or(-1.) as f32, |r| r.0) } }).collect()) } }).collect();
+        let cols = (1..=11).map(|n| { let list: Vec<&&Value> = hits.iter().filter(|p| p.i("stage_num") == n).collect(); BoardColumn { stage: n as i32, name: STAGES.iter().find(|s| s.0 == n).unwrap().1.into(), count: list.len() as i32, cards: rows(&format!("videos/board{n}"), list.iter().take(40).map(|p| { let j = job(p); let r = rendering(p); BoardCard { id: p.s("id").into(), title: or(p.s("title"), p.s("name")).into(), note: stopped(p).unwrap_or_else(|| if n == 9 && p["leaves_at"].is_null() && !p.b("kept") { "" } else { p.s("next") }.into()).into(), thumb: p.s("thumb").into(), dur: p.f("duration").map_or(String::new(), |d| format::clock(Some(d), false)).into(), working: j.is_some() || r.is_some(), doing: r.as_ref().map_or(String::new(), |r| format!("{}: {}", render_name(p), r.1)).into(), progress: r.map_or_else(|| j.and_then(|j| j.f("progress")).unwrap_or(-1.) as f32, |r| r.0) } }).collect()) } }).collect();
         v.set_board(rows("videos/board", cols));
     } else {
         let (mut out, mut y) = (vec![], 0f32);

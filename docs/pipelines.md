@@ -46,14 +46,12 @@ phantom projects process /path/to/raw.mp4 --bgm lofi-chill
 # Let a video go without B-roll, so it doesn't wait at that stage (--undo takes it back)
 phantom projects skip-broll "My New Video Title"
 
-# Archive one video now: shows what happens and asks once (the app does it by itself, see below)
-phantom projects archive "My New Video Title"
+# Archive a finished project to ~/Videos/YT Archive, then delete its folder.
+# Shows the plan and asks once first; "n" touches nothing. --yes skips the question.
+phantom projects cleanup "$HOME/Videos/YT Projects/My New Video Title"
 
-# What the app would archive by itself, and why every other video stays
-phantom projects archive --auto --dry-run
-
-# Bring an archived video back
-phantom projects restore "My New Video Title"
+# What the app will delete by itself, and why every other video stays
+phantom projects delete-finished --dry-run
 ```
 
 ---
@@ -166,41 +164,28 @@ phantom projects newvideo "How to Build AI Agents"
 
 ---
 
-## 🗄️ Archiving finished videos: [`archive.py`](../projects/archive.py)
+## 🗑️ Deleting finished videos: [`delete_finished.py`](../projects/delete_finished.py)
 
-A project takes several GB, and much of it is the same film more than once. The app archives finished videos by itself on
-the PC (**Settings → Storage**): it looks once a day, takes one video at a time at the lowest priority, and goes on within the hour while more are due.
+The app runs this on the PC every six hours (**Settings → Storage** switches it off). It deletes the whole folder of a video, seven days after it
+first sees that the video is finished. Nothing is kept. A video that was finished before the app had this gets the same seven days.
 
-**When.** Everything has to be true:
+**Finished** means all of this:
 
-* YouTube Studio itself lists the video as public for 30 days (`storage.after_days`), and its length matches `final.mp4`. The link in `metadata.json`
-  says which video it is, or a title it has or had when the link was never written down. No answer from Studio: nothing is archived.
-* It has its Shorts and its title and thumbnail need no rework. A video that still waits for one of those gets three times as long.
-* No Short you picked is still to be posted.
-* Nothing in the folder changed in the last two days, and no program uses it. A video you brought back starts counting again.
+* The long video is public in YouTube Studio under the link in `metadata.json`, and as long as `final.mp4`.
+* At least one of its Shorts (a row of the **Short Videos** tab with Status Scheduled or Posted) is public there too. So is every other one with that Status.
+* No Short is picked, rendered or approved and still waiting. Every `shorts/*/short.mp4` has a row in the tab.
+* It isn't at **Needs Repackaging**.
 
-**What goes.** Copies, and what Phantom makes again from what stays, by exact name and only when that source is there:
+Clips nobody decided on don't hold a video. Anything that is missing or can't be read does, and so does a Short added later: the seven days then
+start over once it's out. A video without Shorts never goes.
 
-| File | Why it can go |
-| :--- | :--- |
-| `broll/renders/broll.mp4` | The same file as `final.mp4` (compared byte by byte) |
-| `broll/assets/video/face.mp4`, `pip.mp4` | Made from `final-face.mp4` by the B-roll's `setup.sh` |
-| `broll/renders/packed.mp4`, `win/`, `test.mp4` (also in Shorts) | Drawn from `scripts/scenes.py` |
-| `raw-audio.wav`, `processed-audio.wav` | Made from `raw.mp4` by the edit |
+**When the day comes** it still waits while Phantom works on the video, a program has one of its files open, or something in it changed in the last two days.
 
-**Recordings and finished videos** (`raw.mp4`, `final.mp4`, `final-face.mp4`) go by `storage.recordings`, or `--recordings`:
+**What can be deleted** is one real folder directly in YT Projects, still the one that was checked. Never a link, a folder with another disk in it, or
+anything on a network drive. Links inside it are removed and what they point to stays. It's renamed to `.phantom-deleting-…` first, so a power cut
+leaves no half video behind and the next run removes the rest.
 
-| | |
-| :--- | :--- |
-| `keep` (default) | Stay as they are |
-| `small` | Swapped for HEVC copies with every frame and sound track. A copy only takes the original's place after its frames, sound and picture were checked against it |
-| `delete` | `raw.mp4` and `final-face.mp4` are deleted for good, `final.mp4` becomes a smaller copy |
-
-Every other file stays as it is, also videos and sound Phantom doesn't know. The folder then moves to `~/Videos/YT Archive`, or to a `YT Archive` next to
-the projects when those are on another disk (`PHANTOM_ARCHIVE_DIR` overrides it). `.phantom-archive.json` in it says what was done. The sheet's row becomes `Archived`.
-
-It can be cut off at any point and run again. `phantom projects cleanup` is the same command under its old name. It used to delete every video and
-sound file, the recording too; now that takes `--recordings delete`.
+`.phantom-finished.json` in the folder holds the start of the seven days. `.phantom-keep` is the **Keep** button.
 
 ---
 

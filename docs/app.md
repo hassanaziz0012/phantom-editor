@@ -173,15 +173,16 @@ most. One goes a day after you select or discard its clip. Your videos, `plan.js
 
 ## Storage
 
-Finished videos are put away by themselves, so the disk doesn't fill up: 30 days after they go public, or 90 for one that still waits for
-Shorts or a new thumbnail. They leave Videos and move to `YT Archive`. Copies and files Phantom can make again are deleted on the way. Nothing you
-put in a folder yourself is.
+A video keeps its whole folder until it's on YouTube and its Shorts are too. Seven days after Phantom sees that, **the folder is deleted for good**,
+recording included. Nothing is kept and there is no trash. This happens on the PC.
 
-**Settings → Storage** has the switch, how long to wait, what to do with recordings (keep them, keep smaller copies, or delete them), and the list
-of archived videos. **Bring back** puts one in Videos again with everything that was kept, and it then stays for another 30 days.
+Until then the day shows on the video, on **Today** and in **Settings → Storage**. **Keep** saves the folder for as long as you like. **Don't keep**
+starts the seven days over.
 
-It happens on the PC. The laptop shows and changes the PC's settings, while the PC is on. The details are in
-[Pipelines](pipelines.md#archiving-finished-videos-archivepy).
+A video stays, with no end date, while it has no Shorts on YouTube, while a Short you picked isn't out yet, or while it needs a new title and thumbnail.
+Clips you never decided on don't hold it, but the countdown says how many there are. When YouTube or the sheet can't be reached, nothing is deleted.
+
+The switch for all of it is in **Settings → Storage**. The exact rules are in [Pipelines](pipelines.md#deleting-finished-videos-delete_finishedpy).
 
 ## Memory
 

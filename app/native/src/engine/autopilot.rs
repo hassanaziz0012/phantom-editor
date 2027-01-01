@@ -38,8 +38,8 @@ impl Autopilot {
 
     // ── Keeping things fresh ──────────────────────────────────────────────
     fn files(&self) { let edit = self.on("process"); if edit || e().hub.listening() { e().library.scan() } if edit { self.process() } }
-    /// The archive has more to do: go on at the next look instead of tomorrow.
-    pub fn archive_again(&self) { self.note(|d| if d["last"].is_object() { d["last"]["archive"] = 0.into() }) }
+    /// Videos whose Shorts are out: start their week, and delete the folders whose week is over.
+    pub fn look_at_finished(&self) { self.ran("finished"); super::finished::start() }
     fn sheets(&self) { if self.on("refresh") { e().sheets.refresh() } }
     fn channel(&self) { if self.on("refresh") && self.due("channel", 3 * HOUR) { self.ran("channel"); e().channel.refresh() } }
     /// The 48 hour check of new videos, and the project rows of the sheet. Never on the laptop.
@@ -47,7 +47,7 @@ impl Autopilot {
     pub fn run_status(&self) { if e().jobs.active().iter().any(|j| j["_meta"]["type"] == "status") { return } self.ran("status"); let _ = e().submit(&json!({"type": "command", "argv": ["projects", "status", "--less"], "title": "Check videos"}), super::How { meta: json!({"type": "status"}), hidden: true, ..Default::default() }); }
     fn extras(&self) {
         if self.on("fetch_ideas") && self.due("ideas", 24 * HOUR) { self.ran("ideas"); let _ = e().submit(&json!({"type": "command", "argv": ["ideas", "from-x"], "title": "Look for ideas"}), super::How { quiet: true, ..Default::default() }); }
-        if !e().role_laptop() && e().config.get("storage").b("on") && !battery_low() && !e().jobs.lane_busy("heavy") && !super::archive::running() && self.due("archive", 24 * HOUR) { self.ran("archive"); super::archive::start() }
+        if !e().role_laptop() && self.due("finished", 6 * HOUR) { self.look_at_finished() }
         if self.on("plan_shorts") && !e().jobs.lane_busy("claude") { let had = lock(&self.s).disk.a("planned").to_vec(); if let Some(p) = e().library.projects().into_iter().find(|p| p.stage == 11 && !p.planned && !had.contains(&json!(p.name))) { self.note(|d| { if !d["planned"].is_array() { d["planned"] = json!([]) } d["planned"].as_array_mut().unwrap().push(p.name.clone().into()) }); let _ = e().submit(&json!({"type": "claude", "task": "shorts_plan", "project": p.name}), Default::default()); } } // one at a time
     }
     /// Things become due with time alone (a video goes public, 10:30 passes), so look once a minute.

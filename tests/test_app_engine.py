@@ -567,88 +567,124 @@ def test_edits_new_recordings_once(app):
     wait(lambda: edits(app).count("plain") == 2)
 
 
-# ── Putting finished videos away ─────────────────────────────────────────────
+# ── Deleting finished videos ─────────────────────────────────────────────────
 
-def archives(app):
-    return [line.split("|")[1] for line in app.ran() if "|projects archive" in line]
-
-
-def put_away(app, name, freed=3_600_000_000, at="2026-12-30T10:00:00+05:00", **note):
-    folder = app.projects.parent / "YT Archive" / name
-    write(folder / "metadata.json", json.dumps({"title": f"{name}, the title"}))
-    write(folder / ".phantom-archive.json", json.dumps({"archived_at": at, "size": 700_000_000, "freed": freed, **note}))
-    return folder
+def looks(app):
+    return [line.split("|")[1] for line in app.ran() if "|projects delete-finished" in line]
 
 
-def again(app):
+def finished(app, name="Done", days=3.0, undecided=0):
+    """A video whose Shorts are out, for so many days now."""
+    project(app, name, final=b"f", thumb=b"t", metadata={**METADATA, "url": URL, "uploadedDate": "2026-01-01", "performanceCheckSkipped": {"reason": "old"}})
+    write(app.projects / name / "shorts/01-a/short.mp4", "x")
+    since = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() - days * 86400))
+    write(app.projects / name / ".phantom-finished.json", json.dumps({"since": since, "undecided": undecided}))
+    return app.projects / name
+
+
+def switch(app, on):
+    return ok(app.ask("PATCH", "/api/storage", {"on": on}))
+
+
+def video(app, name="Done"):
+    return next(p for p in app.get("/api/projects")["projects"] if p["id"] == name)
+
+
+def test_looks_for_finished_videos_by_itself(app):
+    script(app, "projects-delete-finished", "sleep 1")
     app.stop()
     app.start()
-
-
-def test_archives_by_itself_once_a_day(app):
-    now = time.strftime("%Y-%m-%dT%H:%M:%S%z")
-    script(app, "projects-archive", "echo 'Archived \"One\", 3.6 GB freed. 1 more to do.'")
-    again(app)
     time.sleep(7)
-    assert not archives(app), "switched off"
-    ok(app.ask("PATCH", "/api/archive", {"on": True}))
-    again(app)
-    wait(lambda: archives(app) == ["projects archive --auto"])
-    wait(lambda: not app.get("/api/archive")["running"])
-    assert not [j for j in app.get("/api/jobs")["jobs"]] and "Archived" not in (app.fake / "ran.txt").read_text(), "more is coming, so no word yet"
-    for name in ("One", "Two"):
-        put_away(app, name, at=now)
-    put_away(app, "Long ago")
-    script(app, "projects-archive", "echo 'Archived \"Two\", 3.6 GB freed.'")
-    again(app)
-    wait(lambda: len(archives(app)) == 2)
-    said = wait(lambda: [line for line in (app.fake / "ran.txt").read_text().splitlines() if "notify-send" in line and "Archived" in line])
-    assert len(said) == 1 and "Archived 2 finished videos" in said[0] and "7.2 GB freed" in (app.fake / "ran.txt").read_text()
-    again(app)
+    assert not looks(app), "switched off"
+    switch(app, True)
+    wait(lambda: looks(app) == ["projects delete-finished"])
+    app.stop()
+    app.start()
     time.sleep(7)
-    assert len(archives(app)) == 2, "once a day"
+    assert len(looks(app)) == 1, "every six hours"
+    assert app.get("/api/jobs")["jobs"] == [], "nothing to worry him with"
 
 
-def test_a_failed_archive_is_told_and_a_cut_off_one_goes_on(app):
-    ok(app.ask("PATCH", "/api/archive", {"on": True}))
-    script(app, "projects-archive", "sleep 60")
-    again(app)
-    wait(lambda: app.get("/api/archive")["running"])
+def test_a_video_that_is_being_worked_on_is_named(app):
+    finished(app, "a 'b' | 100%")
+    script(app, "qc-check", "sleep 20")
+    ok(app.ask("POST", "/api/jobs", {"type": "command", "argv": ["qc", "check", "x.mp4"], "project": "a 'b' | 100%"}))
+    switch(app, True)
+    assert wait(lambda: looks(app)) and "projects delete-finished --skip=a 'b' | 100%" in "\n".join(app.ran())
+
+
+def test_a_look_that_was_cut_off_says_nothing_and_a_failed_one_does(app):
+    script(app, "projects-delete-finished", "sleep 60")
+    switch(app, True)
+    wait(lambda: looks(app))
     app.stop("kill")
     subprocess.run(["pkill", "-9", "-f", str(app.home / "data/jobs")])      # a power cut: no exit code
-    script(app, "projects-archive", "echo '❌ StudioAuthError: signed out' >&2; exit 1")
+    script(app, "projects-delete-finished", "echo 'Nothing was deleted, because: signed out' >&2; exit 1")
     app.start()
-    assert not app.get("/api/jobs")["jobs"], "nothing to worry him with"
+    assert app.get("/api/jobs")["jobs"] == []
+    switch(app, False)
+    switch(app, True)
     failed = wait(lambda: app.get("/api/jobs")["jobs"])
-    assert [(j["title"], j["status"], j["error"]) for j in failed] == [("Archive finished videos", "failed", "StudioAuthError: signed out")]
+    assert [(j["title"], j["status"]) for j in failed] == [("Delete finished videos", "failed")]
 
 
-def test_the_list_of_archived_videos(app):
-    put_away(app, "First")
-    put_away(app, "Later", at="2026-12-31T10:00:00+05:00", deleted=["raw.mp4", "final-face.mp4"])
-    write(app.projects.parent / "YT Archive/By the old command/outline.md", "x")
-    (app.projects.parent / "YT Archive/.half.copying").mkdir()
-    d = app.get("/api/archive")
-    assert (d["on"], d["after_days"], d["recordings"], d["running"]) == (False, 30, "keep", False) and d["free"] > 0
-    assert [(v["name"], v["title"], v["size"], v["without_recording"]) for v in d["videos"]] == [
-        ("Later", "Later, the title", 700_000_000, True), ("First", "First, the title", 700_000_000, False), ("By the old command", "By the old command", None, False)]
-    assert ok(app.ask("PATCH", "/api/archive", {"after_days": 60, "recordings": "small"}))["after_days"] == 60
-    assert json.loads((app.home / "config/app.json").read_text())["storage"] == {"on": False, "after_days": 60, "recordings": "small"}
-    for bad in ({"after_days": 3}, {"recordings": "burn"}, {"on": "yes"}, {"else": 1}):
-        assert app.ask("PATCH", "/api/archive", bad)[0] == 400
+def test_the_day_it_goes_and_keep(app):
+    folder = finished(app, days=3, undecided=2)
+    assert video(app)["leaves_at"] is None and not video(app)["kept"], "switched off: nothing goes"
+    config = json.loads((app.home / "config/app.json").read_text())
+    app.stop()
+    write(app.home / "config/app.json", json.dumps(config | {"storage": {"delete_finished": True}}))
+    app.start()
+    v = video(app)
+    day = time.localtime(time.time() + 4 * 86400)
+    assert v["next"] == f"The whole folder is deleted on {time.strftime('%a', day)} {day.tm_mday} {time.strftime('%b', day)}, 2 clips undecided." and v["action"]["label"] == "Keep"
+    item = next(i for i in app.get("/api/state")["today"] if i["kind"] == "finished")
+    assert item["action"]["label"] == "Keep" and item["project"] == "Done" and "2 clips still undecided" in item["detail"]
+    s = app.get("/api/storage")
+    assert (s["on"], [g["id"] for g in s["going"]], s["kept"], s["deleted"]) == (True, ["Done"], [], 0) and s["free"] > 0
+
+    ok(app.ask(v["action"]["method"], v["action"]["path"], v["action"]["body"]))
+    v = video(app)
+    assert (folder / ".phantom-keep").exists() and v["leaves_at"] is None and v["kept"] and v["action"]["label"] == "Don't keep"
+    assert not [i for i in app.get("/api/state")["today"] if i["kind"] == "finished"] and [k["id"] for k in app.get("/api/storage")["kept"]] == ["Done"]
+
+    ok(app.ask(v["action"]["method"], v["action"]["path"], v["action"]["body"]))
+    assert not (folder / ".phantom-keep").exists() and not (folder / ".phantom-finished.json").exists(), "the days start over"
+    wait(lambda: looks(app))
+    for wrong in ("nope", "..", "..%2FDone", ".hidden"):
+        assert app.ask("POST", f"/api/projects/{wrong}/keep", {"keep": True})[0] == 404
+    assert app.ask("POST", "/api/projects/Done/keep", {})[0] == 400 and app.ask("PATCH", "/api/storage", {})[0] == 400
 
 
-def test_bringing_one_back(app):
-    put_away(app, "-- odd 'name' | 100%")
-    script(app, "projects-restore", f"""mv "{app.projects.parent}/YT Archive/$4" "{app.projects}/" """)
-    job = ok(app.ask("POST", "/api/archive/--%20odd%20'name'%20%7C%20100%25/restore", {}))
-    assert ended(app, job)["status"] == "done" and "|projects restore -- -- odd 'name' | 100%" in app.ran()[-1]
-    wait(lambda: [p["id"] for p in app.get("/api/projects")["projects"]] == ["-- odd 'name' | 100%"])
-    assert app.get("/api/archive")["videos"] == []
-    put_away(app, "-- odd 'name' | 100%")
-    refused(app.ask("POST", "/api/archive/--%20odd%20'name'%20%7C%20100%25/restore", {}), "already a video")
-    for wrong in ("nope", "..", ".hidden", "..%2FYT%20Projects"):
-        assert app.ask("POST", f"/api/archive/{wrong}/restore", {})[0] == 404
+def test_switching_it_on_gives_everything_a_new_week(app):
+    folder = finished(app, days=40)
+    switch(app, True)
+    assert not (folder / ".phantom-finished.json").exists() and (folder / "final.mp4").exists()
+    finished(app, days=40)
+    switch(app, True)
+    assert (folder / ".phantom-finished.json").exists(), "it was on already"
+    assert "at the next look" in video(app)["next"]
+
+
+def test_its_clip_folders_may_be_gone_already(app):
+    """Then it's back at Repurpose, but it has its Shorts: it goes, and isn't asked about again."""
+    folder = finished(app)
+    shutil.rmtree(folder / "shorts")
+    config = json.loads((app.home / "config/app.json").read_text())
+    app.stop()
+    write(app.home / "config/app.json", json.dumps(config | {"storage": {"delete_finished": True}}))
+    app.start()
+    assert video(app)["stage_num"] == 11 and video(app)["action"]["label"] == "Keep"
+    assert [i["kind"] for i in app.get("/api/state")["today"] if i["kind"] in ("finished", "shorts_pick")] == ["finished"]
+
+
+def test_several_at_once_are_one_line_on_today(app):
+    switch(app, True)
+    for n in range(4):
+        finished(app, f"Video {n}", days=n)
+    item = [i for i in app.get("/api/state")["today"] if i["kind"] == "finished"]
+    assert [i["title"] for i in item] == ["4 finished videos get deleted"] and item[0]["action"]["route"] == "/settings"
+    assert [g["id"] for g in app.get("/api/storage")["going"]] == ["Video 3", "Video 2", "Video 1", "Video 0"]
 
 
 # ── New recordings ───────────────────────────────────────────────────────────

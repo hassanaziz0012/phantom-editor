@@ -91,7 +91,7 @@ class Machine:
         for tool in ("xdg-open", "notify-send", "claude"):
             write(self.home / "bin" / tool, f'#!/bin/bash\necho "$PWD|{tool} $*" >> "$FAKE/ran.txt"\n').chmod(0o755)
         write(self.home / "config" / "app.json", json.dumps({
-            "autopilot": {"refresh": False, "process": False, "plan_shorts": False, "fetch_ideas": False}, "storage": {"on": False},
+            "autopilot": {"refresh": False, "process": False, "plan_shorts": False, "fetch_ideas": False}, "storage": {"delete_finished": False},
             "notify": {"daily": False}, "peer": {"role": role, "ssh_host": "arch" if role == "laptop" else ""}, **settings}))
         self.env = {"PATH": f"{self.home / 'bin'}:{os.environ['PATH']}", "HOME": str(self.home), "LANG": "C.UTF-8", "FAKE": str(self.fake),
                     "PHANTOM_REPO": str(repo), "PHANTOM_PYTHON": str(repo / "python"), "PHANTOM_PROJECTS_DIR": str(self.projects),
