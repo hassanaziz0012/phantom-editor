@@ -85,8 +85,8 @@ fn route(method: &str, p: &[&str], mut ask: Ask) -> Res<Option<Value>> {
         ("GET", ["commands"]) => json!({"commands": commands().iter().map(|c| json!({"group": c.group, "name": c.name, "usage": c.usage, "needs_args": c.needs_args, "lane": c.lane, "interactive": c.asks, "publishes": c.publishes})).collect::<Vec<_>>()}),
         ("GET", ["settings"]) => e.config.settings(),
         ("PATCH", ["settings"]) => { let s = e.config.update(&ask.json()?)?; e.publish("change", json!({"what": ["settings", "today"]})); s }
-        ("GET", ["recordings"]) => json!({"recordings": library::recordings(), "candidates": e.library.projects().iter().filter(|p| p.raws.is_empty() && p.last.is_none() && p.yt.is_none()).map(|p| p.name.clone()).collect::<Vec<_>>()}),
-        ("POST", ["recordings", "assign"]) => { let b = ask.json()?; let Some(to) = b["project"].as_str() else { return no("Pick a video for this recording.") }; e.assign_recording(&b["file"], to)?; project(to)? }
+        ("GET", ["recordings"]) => json!({"recordings": library::recordings(), "candidates": e.library.projects().iter().filter(|p| p.raws.is_empty() && p.last.is_none() && p.yt.is_none() && !library::moving_into(&p.path)).map(|p| p.name.clone()).collect::<Vec<_>>()}),
+        ("POST", ["recordings", "assign"]) => { let b = ask.json()?; let Some(to) = b["project"].as_str() else { return no("Pick a video for this recording.") }; e.assign_recording(&b["file"], to)?; let mut d = project(to)?; d["moving"] = library::moving_into(&e.projects.join(to)).into(); d }
         ("POST", ["refresh"]) => done(e.refresh(&ask.json()?["what"]))?,
         ("POST", ["light"]) => previews::want(ask.json()?.s("url"))?,
         (_, ["state" | "projects" | "shorts" | "ideas" | "channel" | "jobs" | "commands" | "settings" | "recordings" | "refresh" | "light" | "update"] | ["projects" | "ideas" | "jobs", _] | ["projects", _, "metadata" | "outline" | "cuts" | "thumbnail" | "skip-repackage" | "skip-broll" | "upload" | "open"] | ["announcements" | "shorts", _, _] | ["jobs", _, "log" | "cancel" | "retry" | "answer"] | ["recordings", "assign"]) => return wrong(),
