@@ -166,15 +166,18 @@ phantom projects newvideo "How to Build AI Agents"
 
 ## 🗑️ Deleting finished videos: [`delete_finished.py`](../projects/delete_finished.py)
 
-The app runs this on the PC every six hours (**Settings → Storage** switches it off). It deletes the whole folder of a video, seven days after it
+The app runs this on the PC every six hours (**Settings → Storage** switches it off, and then the command only reports too, as it does when the
+app's settings can't be read). It deletes the whole folder of a video, seven days after it
 first sees that the video is finished. Nothing is kept. A video that was finished before the app had this gets the same seven days.
 
 **Finished** means all of this:
 
 * The long video is public in YouTube Studio under the link in `metadata.json`, and as long as `final.mp4`.
-* At least one of its Shorts (a row of the **Short Videos** tab with Status Scheduled or Posted) is public there too. So is every other one with that Status.
+* At least one of its Shorts (a row of the **Short Videos** tab with Status Scheduled or Posted) is public there too, with this video as its
+  Long video URL. So is every other one with that Status.
 * No Short is picked, rendered or approved and still waiting. Every `shorts/*/short.mp4` has a row in the tab.
 * It isn't at **Needs Repackaging**.
+* The app has no post or email about it left that is neither sent nor dismissed.
 
 Clips nobody decided on don't hold a video. Anything that is missing or can't be read does, and so does a Short added later: the seven days then
 start over once it's out. A video without Shorts never goes.
@@ -185,7 +188,8 @@ start over once it's out. A video without Shorts never goes.
 anything on a network drive. Links inside it are removed and what they point to stays. It's renamed to `.phantom-deleting-…` first, so a power cut
 leaves no half video behind and the next run removes the rest.
 
-`.phantom-finished.json` in the folder holds the start of the seven days. `.phantom-keep` is the **Keep** button.
+`.phantom-finished.json` in the folder holds the start of the seven days and the last look. When that look is over two days old (the folder was archived
+and brought back, or the PC was off), the seven days start over. `.phantom-keep` is the **Keep** button.
 
 ---
 
@@ -235,6 +239,8 @@ It runs inside the encode step on the Colab T4: the cut timeline is decoded with
 
 Each finished step is recorded in the project's `.pipeline-state.json`, with what it was made from: the raw video's name, size and modified time, the `cuts.txt` ranges, the BGM file and volume, and the encoder options (`--encoder`, `--relight`). A step is skipped only when its outputs are valid and its record matches. When an input changed, that step and the later steps it affects re-run, and the run prints why (e.g. `Running Step 5: BGM volume changed since the last run`). Metadata is regenerated only when the speech cut changes (new raw video or `cuts.txt`), never for a music or encoder change, and it merges into the existing `metadata.json`, keeping an approved title and upload details. A step's record is removed when it starts and written only after it finishes, and outputs are written under a `.part` name and renamed once complete, so an interrupted run never leaves a half-written file that a later run trusts. The speech step also records its speech intervals, so a later encode doesn't re-run the VAD. The video review runs once per `final.mp4` and the audio review once per `processed-audio.wav`; when skipped, `summary.md` repeats its earlier flags with a note. Projects processed before the state file existed keep outputs that are provably complete. Pass `--force` to re-run everything.
 
+A video that has its B-roll (`final-face.mp4`) or is on YouTube isn't encoded again: the run is refused before it changes anything, unless you pass `--force`. A new `final.mp4` has no clip from `phantom edit insert-clip`, so such a run also redoes the audio and the metadata without it. Only one run can work on a project at a time; a second one is refused.
+
 ### Code Layout (`projects/pipeline/`)
 
 | Module | Responsibility |
@@ -270,7 +276,7 @@ phantom projects process <raw_video> [options]
 | `--relight` | | flag | `False` | Relight the face during the encode on the Colab T4 (see below). 1080p only; implies `--encoder colab`. |
 | `--clean-intermediates` | | flag | `False` | Delete the speech step's intermediate (`raw-audio.wav`) once `final.mp4` exists. |
 | `--yes` | `-y` | flag | `False` | Skip interactive confirmation prompts and run automatically. |
-| `--force` | `-f` | flag | `False` | Force re-execution of all pipeline steps regardless of cached files. |
+| `--force` | `-f` | flag | `False` | Force re-execution of all pipeline steps regardless of cached files, also for a video that has its B-roll or is on YouTube (the new `final.mp4` has no B-roll). |
 
 ---
 

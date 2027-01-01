@@ -116,8 +116,9 @@ def build_precut(video: Path, intervals: list[tuple[float, float]], fps: int, ou
 
     concat = out.with_suffix(".txt")
     lines = ["ffconcat version 1.0"]
+    source = video.as_posix().replace("'", r"'\''")
     for a, b in spans:
-        lines += [f"file '{video.as_posix()}'", f"inpoint {a:.6f}"]
+        lines += [f"file '{source}'", f"inpoint {a:.6f}"]
         if b < end_of_file:
             lines.append(f"outpoint {b:.6f}")
     concat.write_text("\n".join(lines) + "\n")

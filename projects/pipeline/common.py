@@ -1,8 +1,11 @@
 """Small helpers shared by the pipeline steps."""
 
+import fcntl
 import json
 import os
 import subprocess
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from shared.media import VIDEO_EXTENSIONS
@@ -14,6 +17,23 @@ class PipelineError(Exception):
     def __init__(self, message: str, exit_code: int = 1) -> None:
         super().__init__(message)
         self.exit_code = exit_code
+
+
+@contextmanager
+def only_edit(video_dir: Path) -> Iterator[None]:
+    """Hold the project for one run: two would write the same .part files. The lock is on the folder itself, so it leaves
+    no file behind, and the system drops it however this process ends."""
+    fd = os.open(video_dir, os.O_RDONLY)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise PipelineError(f"'{video_dir.name}' is already being edited. Wait until that's done.") from None
+        except OSError:   # a disk that has no locks
+            pass
+        yield
+    finally:
+        os.close(fd)
 
 
 def to_float(value: object, default: float = 0.0) -> float:

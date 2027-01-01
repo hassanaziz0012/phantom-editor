@@ -1,5 +1,8 @@
 """The pipeline's step list."""
 
+from video_editing.insert_clip import CLIPS, holds_clips
+
+from projects.pipeline.common import is_valid_file
 from projects.pipeline.context import PipelineContext
 from projects.pipeline.runner import Decision, Step
 from projects.pipeline.steps import raw
@@ -33,22 +36,45 @@ def build_steps(ctx: PipelineContext) -> list[Step]:
     args = ctx.args
     overlap_audio_review = args.encoder != "local"
 
+    def due(key: str) -> bool:
+        """Whether that step runs for a reason of its own."""
+        return not steps[step_index(steps, key) - 1].decide(ctx, None).skip
+
+    def speech_check(ctx: PipelineContext, force_reason: str | None) -> Decision | None:
+        """Only the audio step reads raw-audio.wav, so a finished project can do without (--clean-intermediates)."""
+        record = ctx.state.get("speech")
+        if (force_reason is None and record is not None and record.get("inputs") == raw.speech_inputs(ctx)
+                and not is_valid_file(ctx.outputs.raw_audio) and not due("audio")):
+            return Decision.up_to_date(f"already complete -> {ctx.outputs.processed_audio.name}")
+        return None
+
+    # A new final.mp4 is cut from the recording, so it doesn't have the clips of `phantom edit insert-clip`.
+    def audio_check(ctx: PipelineContext, force_reason: str | None) -> Decision | None:
+        if force_reason is None and holds_clips(ctx.video_dir) and due("encode"):
+            return Decision.run(f"{ctx.outputs.processed_audio.name} has an inserted clip in it")
+        return None
+
+    def metadata_check(ctx: PipelineContext, force_reason: str | None) -> Decision | None:
+        if force_reason is None and (ctx.video_dir / CLIPS).exists() and due("encode"):
+            return Decision.run("the captions and chapters leave room for an inserted clip")
+        return None
+
     speech = dict(
         key="speech", name="Speech Extraction", title="Speech Extraction (Silero VAD + Audio-Only Trim)",
         description="Extract speech (Silero VAD) -> raw-audio.wav",
         run=raw.extract_speech, outputs=lambda o: (o.raw_audio,), inputs=raw.speech_inputs,
-        legacy_complete=raw.speech_legacy_complete, on_skip=raw.speech_skipped,
+        skip_check=speech_check, legacy_complete=raw.speech_legacy_complete, on_skip=raw.speech_skipped,
     )
     audio = dict(
         key="audio", name="Audio Processing", title="Process Audio (DeepFilterNet + Normalize)",
         description="Process audio (DeepFilterNet + normalize) -> processed-audio.wav",
-        run=process_audio, outputs=lambda o: (o.processed_audio,),
+        run=process_audio, outputs=lambda o: (o.processed_audio,), skip_check=audio_check,
         legacy_complete=processed_audio_legacy_complete, on_skip=audio_skipped,
     )
     metadata = dict(
         key="metadata", name="Auto Create Metadata", title="Generate Project Metadata",
         description="Transcribe processed audio + generate project metadata -> metadata.json",
-        run=create_metadata, outputs=lambda o: (o.metadata,), legacy_complete=lambda ctx: True,
+        run=create_metadata, outputs=lambda o: (o.metadata,), skip_check=metadata_check, legacy_complete=lambda ctx: True,
         invalidates_downstream=False, background=True, affected_by=("speech",),
     )
     audio_rev = dict(

@@ -306,14 +306,18 @@ def shift_srt(path: Path, at: float, length: float) -> str:
     return "\n".join(f"{i}\n{format_srt_timestamp(a)} --> {format_srt_timestamp(b)}\n{t}\n" for i, (a, b, t) in enumerate(out, 1))
 
 
+def holds_clips(project: Path) -> bool:
+    """Whether the project's processed-audio.wav has the inserted clips in it: a fresh one from the pipeline has none."""
+    wav, done = project / "processed-audio.wav", read_json(project / CLIPS, default=None) or {}
+    return wav.exists() and done.get("audio_size") == wav.stat().st_size
+
+
 def shift_points(project: Path, points: list[float]) -> list[float]:
     """Times of the film as it was encoded -> times now, with the inserted clips (the pipeline's metadata step). Only for the
-    processed-audio.wav the clips are in: a fresh one from the pipeline has none."""
-    wav = project / "processed-audio.wav"
-    done = read_json(project / CLIPS, default=None) or {}
-    if not points or not wav.exists() or done.get("audio_size") != wav.stat().st_size:
+    processed-audio.wav the clips are in."""
+    if not points or not holds_clips(project):
         return points
-    for c in done["clips"]:
+    for c in read_json(project / CLIPS)["clips"]:
         points = [moved(t, c["at"], c["duration"]) for t in points]
     return points
 
