@@ -77,12 +77,14 @@ class Screens {
     private fun settle(rounds: Int = 14) = repeat(rounds) { Thread.sleep(15); shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(60)); compose.mainClock.advanceTimeBy(60) }
     private fun until(what: String, ok: () -> Boolean) { repeat(400) { if (ok()) return; settle(1) }; error("never $what") }
 
-    private fun tap(label: String) {
+    /** Taps the first thing with these words, or the last one when they end in "$". */
+    private fun tap(words: String) {
+        val label = words.removeSuffix("$")
         if (label == "up") { compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))[0].performTouchInput { swipeUp(bottom * .85f, bottom * .2f, 300) }; return settle() }
         val clickable = SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick); val named = hasText(label) or hasContentDescription(label); val exact = compose.onAllNodes(clickable and named)
         val nodes = if (exact.fetchSemanticsNodes().isNotEmpty()) exact else compose.onAllNodes(clickable and (hasText(label, substring = true) or hasContentDescription(label, substring = true)))
         if (nodes.fetchSemanticsNodes().isEmpty()) error("nothing to tap named \"$label\". On screen: ${labels()}")
-        nodes[0].performSemanticsAction(SemanticsActions.OnClick); settle(20)
+        nodes[if (words.endsWith("$")) nodes.fetchSemanticsNodes().lastIndex else 0].performSemanticsAction(SemanticsActions.OnClick); settle(20)
     }
     private fun labels() = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick) and !isRoot()).fetchSemanticsNodes().mapNotNull { n -> n.config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text ?: n.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull() }
 

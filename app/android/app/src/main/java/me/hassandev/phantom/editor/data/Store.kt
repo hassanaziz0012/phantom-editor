@@ -327,7 +327,7 @@ class Store(private val context: Context, val net: Tailnet, val scope: Coroutine
     // ── Doing things ─────────────────────────────────────────────────────────
     /** Ask the PC to do something, and say so when it fails. */
     suspend fun tell(method: String, path: String, body: JsonElement? = null): JsonElement? = try { link.ask(method, path, body) } catch (e: Fail) {
-        says.trySend(Say(if (e.away && place.value !is Place.On) "${pc.value?.name ?: "The PC"} is off. Try again when it's back." else e.message.orEmpty(), error = true)); if (e.away) poke(); null
+        says.trySend(Say(if (e.away && place.value !is Place.On) "Can't reach ${pc.value?.name ?: "the PC"}. Try again when it's back." else e.message.orEmpty(), error = true)); if (e.away) poke(); null
     }
     fun say(title: String, body: String = "", route: String = "", undo: (() -> Unit)? = null) { says.trySend(Say(title, body, false, route, undo)) }
     fun oops(title: String) { says.trySend(Say(title, error = true)) }

@@ -272,8 +272,8 @@ fun Line() {
             CompositionLocalProvider(LocalContentColor provides if (bad) c.onErrorContainer else c.onSurface) {
                 Ic(if (p is Place.Refused) R.drawable.i_warn else if (bad) R.drawable.i_phone else R.drawable.i_offline)
                 Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
-                    Text(when { p is Place.Refused -> "$name doesn't know this phone"; bad -> "Tailscale isn't connected"; p == Place.Looking -> "Looking for $name"; else -> "$name is off" }, style = MaterialTheme.typography.labelLarge)
-                    val more = when { p is Place.Refused -> p.why; bad -> "Phantom reaches your PC over it."; else -> kept }
+                    Text(when { p is Place.Refused -> "$name doesn't know this phone"; bad -> "Tailscale isn't connected"; p == Place.Looking -> "Looking for $name"; else -> "Can't reach $name" }, style = MaterialTheme.typography.labelLarge)
+                    val more = when { p is Place.Refused -> p.why; bad -> "Phantom reaches your PC over it."; p is Place.Off -> "It's off, or Phantom isn't running there. $kept"; else -> kept }
                     if (more.isNotEmpty()) Text(more, style = MaterialTheme.typography.bodySmall)
                 }
                 when {

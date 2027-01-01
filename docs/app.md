@@ -252,7 +252,7 @@ systemctl --user restart phantom-app     # running jobs keep going
 |---|---|
 | "Phantom is not running" | Restart the service and read the log above |
 | Laptop says the PC is off, but it is on | Run `ssh -o BatchMode=yes arch true`; if it asks or fails, fix ssh first. Then press refresh |
-| The phone says the PC is off, but it is on | Check that `tailscale status` on the PC lists the phone, and that Phantom runs there. A firewall on the PC has to let port 8766 in on `tailscale0` |
+| The phone can't reach the PC, but it is on | Check that `tailscale status` on the PC lists the phone, that Phantom runs there, and that its Settings still list the phone. A firewall on the PC has to let port 8766 in on `tailscale0` |
 | "Update failed" | Press it: Settings says why. The app you had keeps working |
 | Nothing opens from the app (folder, browser) | The service has no desktop session: run `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP`, then restart it |
 | "The app isn't built on this computer yet" | `phantom app install` |
