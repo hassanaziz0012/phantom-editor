@@ -276,7 +276,7 @@ EMPTY_MAX, HOLD_MAX = 0.8, 4.0    # seconds: a bare board, and a picture on whic
 
 def pacing(states, dur):
     """[(code, message, time)] from [(t, [visible items, state hash])], one sample every 0.2 s."""
-    out, run0, still0, last = [], None, None, None
+    out, still0, last = [], None, None
     end = dur - 0.45
     worst = (0, 0)
     first = next((t for t, (n, _) in states if n), end)

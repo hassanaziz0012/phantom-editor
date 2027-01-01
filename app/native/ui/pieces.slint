@@ -299,7 +299,7 @@ export component Thumb inherits Rectangle { // a picture by its address on the e
 }
 export component KindTile inherits Rectangle { // what kind of thing this is, when there's no picture
     in property <string> kind; in property <length> s: 24px; in property <bool> on-hero; in property <length> r: 16px;
-    property <bool> bad: kind == "job_failed" || kind == "sheets_error";
+    property <bool> bad: kind == "job_failed" || kind == "sheets_error" || kind == "settings_broken";
     border-radius: r; background: on-hero ? C.on-hero.with-alpha(0.10) : kind == "recording_unsorted" ? C.tertiary-box : kind == "claude_question" ? C.attention : bad ? C.error-box : C.highest;
     Ic { s: root.s; fill: true; ink: root.on-hero ? C.on-hero : root.kind == "recording_unsorted" ? C.on-tertiary-box : root.kind == "claude_question" ? C.on-attention : root.bad ? C.on-error-box : C.dim;
         n: root.bad ? "warn" : root.kind == "claude_question" ? "ask" : root.kind == "recording_unsorted" ? "recording" : root.kind == "shorts_pick" || root.kind == "shorts_review" || root.kind == "shorts_post" ? "shorts" : root.kind == "ideas_review" ? "ideas" : root.kind == "upload_window" || root.kind == "schedule_gap" ? "channel" : root.kind == "peer_offline" ? "offline" : "today"; }
