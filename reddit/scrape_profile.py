@@ -62,7 +62,7 @@ REDDIT = "https://www.reddit.com"
 SORT_OPTIONS = ["new", "hot", "top", "controversial"]
 TIME_OPTIONS = ["all", "year", "month", "week", "day", "hour"]
 
-# How many insights pages and removal-reason lookups run at once
+# How many insights pages and removal-reason lookups run at once. It's one request each: Reddit has no batch endpoint.
 CONCURRENCY = 4
 
 # Reddit stops showing a comment's insights this many days after it was posted

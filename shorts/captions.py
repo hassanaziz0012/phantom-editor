@@ -197,6 +197,7 @@ def place(piece: Piece, line_h: float) -> tuple[float, float]:
 
 
 # ---------------------------------------------------------------- ASS output
+# The ASS colour and timestamp helpers live here: shared/ has no ASS equivalent.
 
 def _ass_colour(rgb: str, alpha: int = 0) -> str:
     r, g, b = rgb[0:2], rgb[2:4], rgb[4:6]
