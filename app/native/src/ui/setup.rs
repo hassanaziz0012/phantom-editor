@@ -18,6 +18,14 @@ fn storage(v: &Settings) {
     let all: Vec<Going> = going.iter().map(|x| of(x, false)).chain(kept.iter().map(|x| of(x, true))).collect(); let n = if ALL_GOING.get() { all.len() } else { all.len().min(FEW) }; v.set_going_more((all.len() - n) as i32); v.set_going(rows("settings/going", all.into_iter().take(n).collect()));
 }
 
+const PHONE: &str = "/api/phone";
+/// The phones that may come in, and the code for a new one. The door is on the PC, so on the laptop this shows and changes the PC's.
+fn phones(v: &Settings) {
+    let d = store::data(PHONE); let bad = if d.is_none() { store::error(PHONE).map_or(String::new(), |e| e.text) } else { String::new() }; let Some(d) = d else { v.set_phone_ready(false); v.set_phone_code("".into()); v.set_phones(rows("settings/phones", vec![])); return v.set_phone_trouble(bad.into()) };
+    v.set_phone_trouble(d.s("problem").into()); v.set_phone_ready(!d.b("problem")); v.set_phones(rows("settings/phones", d.a("phones").iter().map(|p| Phone { id: p.s("id").into(), name: p.s("name").into(), note: if p.b("seen") { format!("Used {}", format::ago(p.s("seen"))) } else { format!("Paired {}, not used yet", format::ago(p.s("paired"))) }.into() }).collect()));
+    let (code, until) = (d["pairing"].s("code"), d["pairing"].s("until")); let code = if format::future(until) { code } else { "" }; if v.get_phone_code() != code && !code.is_empty() && let Some(t) = format::date(until) { later((t - chrono::Local::now()).num_milliseconds().clamp(0, 600_000) as u64 + 500, || store::load(PHONE)) } v.set_phone_code(code.into());
+}
+
 /// A change log from GitHub in lines. A line that isn't a point, a heading or empty goes on where the one before it stopped.
 fn news(t: &str) -> Vec<News> {
     let mut out: Vec<News> = vec![]; let mut open = false;
@@ -35,7 +43,7 @@ pub fn fill(a: &App, st: &Value) {
     let list = |g: &str, l: &[(&str, &str, &str)]| l.iter().map(|(k, t, n)| Toggle { key: (*k).into(), label: (*t).into(), note: (*n).into(), on: d[g].b(k) }).collect(); v.set_auto(rows("settings/auto", list("autopilot", &AUTO))); v.set_tell(rows("settings/tell", list("notify", &TELL)));
     v.set_daily_at(or(d["notify"].s("daily_at"), "10:30").into()); v.set_daily(d["notify"].b("daily")); v.set_goal(d.i("schedule_goal_per_week") as i32); v.set_model(d["claude"].s("model").into());
     let mode = or(d["claude"].s("permission_mode"), "auto"); let extra = (!MODES.iter().any(|m| m.0 == mode)).then_some((mode, mode)); v.set_modes(options("settings/modes", MODES.iter().copied().chain(extra))); v.set_mode(mode.into()); v.set_mode_name(MODES.iter().find(|m| m.0 == mode).map_or(mode, |m| m.1).into());
-    storage(&v); let (m, p) = (&st["machine"], &st["machine"]["peer"]); v.set_me(m.s("name").into()); v.set_me_note(format!("{}{}", if m.s("role") == "pc" { "The PC. Heavy work runs here." } else { "The laptop, this one." }, if m.b("demo") { " Demo data, nothing here is real." } else { "" }).into());
+    storage(&v); phones(&v); let (m, p) = (&st["machine"], &st["machine"]["peer"]); v.set_me(m.s("name").into()); v.set_me_note(format!("{}{}", if m.s("role") == "pc" { "The PC. Heavy work runs here." } else { "The laptop, this one." }, if m.b("demo") { " Demo data, nothing here is real." } else { "" }).into());
     v.set_has_peer(p.is_object()); v.set_peer(p.s("name").into()); v.set_peer_on(p.b("online")); 
     v.set_peer_note(if p.b("online") { "Connected.".into() } else { format!("Offline, last seen {}.", format::ago(p.s("last_seen"))).into() });
     let u = &m["app"]; let n = &u["next"]; let own = u.s("version"); let (base, extra) = own.split_once('-').unwrap_or((own, "")); // 1.2.3-4-gabc1234: built here from later code
@@ -61,6 +69,8 @@ pub fn hook(a: &App) {
     let v = a.global::<Settings>(); v.on_set_theme(|t| look::set(&t)); v.on_retry(|| store::load(PATH)); v.on_flip(|g, k, on| save(&g, &k, on.into())); v.on_set_daily(|t| save("notify", "daily_at", t.as_str().into())); v.on_set_goal(|n| save("", "schedule_goal_per_week", n.into())); v.on_set_model(|m| save("claude", "model", m.trim().into())); v.on_set_mode(|m| save("claude", "permission_mode", m.as_str().into()));
     v.on_set_delete(|on| { store::patch(STORAGE, move |d| d["on"] = on.into()); api("PATCH", STORAGE, Some(json!({ "on": on })), |r| { if let Err(e) = r { shell::oops(&e) } for p in [STORAGE, "/api/state"] { store::load(p) } }) });
     v.on_keep(|id, on| videos::keep(&id, on)); v.on_see(|id| shell::go(&video_route(&id, ""))); v.on_show_going(|| { ALL_GOING.set(true); refresh() });
+    v.on_pair_phone(|| tell("POST", PHONE, json!({ "do": "pair" }), |_| store::load(PHONE))); v.on_stop_pairing(|| tell("POST", PHONE, json!({ "do": "stop" }), |_| store::load(PHONE)));
+    v.on_remove_phone(|id, name| { let id = id.to_string(); shell::confirm(shell::Ask { title: format!("Remove {name}?"), body: "That phone can't reach Phantom any more, until you pair it again.".into(), yes: "Remove".into(), danger: true, ..Default::default() }, move |y| if y { tell("POST", PHONE, json!({ "do": "remove", "id": id }), |_| store::load(PHONE)) }) });
     v.on_update(update); v.on_stop_waiting(|| tell("POST", "/api/update", json!({ "do": "wait no more" }), |_| store::load("/api/state")));
     v.on_check(|| { if let Some(a) = app() { a.global::<Settings>().set_checking(true) } api("POST", "/api/update", Some(json!({ "do": "check" })), |r| { if let Some(a) = app() { a.global::<Settings>().set_checking(false) } if let Err(e) = r { shell::oops(&e) } store::load("/api/state") }) });
     v.on_check_peer(|| tell("POST", "/api/refresh", json!({ "what": "peer" }), |_| shell::note("Looking for it now", "")));

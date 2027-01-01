@@ -7,7 +7,10 @@ export struct Toggle { key: string, label: string, note: string, on: bool }
 export struct News { kind: int, deep: int, text: string }
 // A finished video: the folder that goes, or that he keeps
 export struct Going { id: string, title: string, note: string, kept: bool }
+// A phone that may come in
+export struct Phone { id: string, name: string, note: string }
 export global Settings {
+    in property <[Phone]> phones; in property <string> phone-code; in property <string> phone-trouble; in property <bool> phone-ready; callback pair-phone; callback stop-pairing; callback remove-phone(string, string);
     in property <bool> storage; in property <string> storage-trouble; in property <bool> delete-finished; callback set-delete(bool); in property <string> storage-sum; in property <[Going]> going; in property <int> going-more; callback show-going; callback keep(string, bool); callback see(string);
     callback set-theme(string); in property <string> trouble; callback retry; in property <bool> ready; in property <[Toggle]> auto; in property <[Toggle]> tell; callback flip(string, string, bool); in property <string> daily-at; in property <bool> daily; callback set-daily(string); in property <int> goal; callback set-goal(int);
     in property <string> model; callback set-model(string); in property <[Opt]> modes; in property <string> mode; in property <string> mode-name; callback set-mode(string);
@@ -51,6 +54,13 @@ export component SettingsPage inherits Rectangle {
             Rectangle { height: 16px; } Strong { text: "What it may do"; color: C.dim; } Rectangle { height: 6px; } HorizontalLayout { alignment: start; Drop { width: 340px; name: "What it may do"; options: Settings.modes; value: Settings.mode; shown: Settings.mode-name; picked(k) => { Settings.set-mode(k); } } } }
         Part { title: "Machines"; text: "The videos are on the PC."; VerticalLayout { spacing: 16px; if Settings.me != "": Machine { name: Settings.me; note: Settings.me-note; on: true; }
             if Settings.has-peer: Machine { name: Settings.peer; note: Settings.peer-note; on: Settings.peer-on; VerticalLayout { alignment: center; Btn { label: "Check now"; clicked => { Settings.check-peer(); } } } } if !Settings.has-peer: Body { text: "No second machine is set up."; color: C.dim; } } }
+        Part { title: "Phone"; text: "Phantom on your Android phone reaches the PC over Tailscale."; VerticalLayout { spacing: 16px;
+            if Settings.phone-trouble != "": Body { text: Settings.phone-trouble; color: C.dim; }
+            for p in Settings.phones: Machine { name: p.name; note: p.note; on: true; VerticalLayout { alignment: center; Btn { kind: "plain"; label: "Remove"; clicked => { Settings.remove-phone(p.id, p.name); } } } }
+            if Settings.phone-code != "": Rectangle { background: C.attention; border-radius: 20px; VerticalLayout { padding: 20px; spacing: 6px;
+                Text { text: Settings.phone-code; color: C.on-attention; font-size: 36px; font-weight: 750; letter-spacing: 1px; accessible-role: text; accessible-label: "Pairing code " + Settings.phone-code; }
+                Para { text: "Type this in Phantom on your phone. It works once, for 5 minutes."; color: C.on-attention; } } }
+            HorizontalLayout { alignment: start; if Settings.phone-code != "": Btn { label: "Cancel"; clicked => { Settings.stop-pairing(); } } if Settings.phone-code == "": Btn { label: Settings.phones.length > 0 ? "Pair another phone" : "Pair a phone"; enabled: Settings.phone-ready; clicked => { Settings.pair-phone(); } } } } }
         Part { title: "About Phantom"; text: Settings.version; VerticalLayout { spacing: 16px;
             HorizontalLayout { alignment: start; spacing: 12px; Btn { label: "Check for updates"; enabled: !Settings.checking && Settings.next-state != "running"; clicked => { Settings.check(); } } VerticalLayout { alignment: center; Label { text: Settings.checked; } } }
             if Settings.news-of != "": VerticalLayout { spacing: 8px; Strong { text: "New in version " + Settings.news-of; } if Settings.news.length > 0: ChangeLog { lines: Settings.news; } if Settings.news-missing != "": Para { text: Settings.news-missing; color: C.dim; } } } } } }

@@ -1,9 +1,10 @@
 //! The HTTP side. Listens on 127.0.0.1. Any web page can send requests to a local port, so it also refuses a Host that isn't
 //! its own (DNS rebinding), a foreign Origin, and writes without the X-Phantom header (which other sites can't add without a
-//! permission this server never gives).
+//! permission this server never gives). His phone comes in through a door of its own, with other rules: see phone.rs.
 use super::{api, e, library, previews, util::*};
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
+use sha2::Sha256;
 use std::{fs::{self, File}, io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write}, net::{TcpListener, TcpStream}, os::unix::fs::MetadataExt, path::{Path, PathBuf}, process::Command, sync::{Mutex, atomic::Ordering::Relaxed}, time::Duration};
 
 const DRAIN: usize = 200 << 20; // a too big body is read (and dropped) up to this size, then the line is cut
@@ -14,22 +15,24 @@ pub enum Body { Bytes(Vec<u8>), File(File, u64, u64), Stream(Box<dyn Read + Send
 pub struct Reply { pub status: u16, pub headers: Vec<(String, String)>, pub body: Body }
 pub fn head(h: &[(String, String)], k: &str) -> Option<String> { h.iter().find(|x| x.0.eq_ignore_ascii_case(k)).map(|x| x.1.clone()) }
 /// The request's body, as far as it goes.
-pub struct Rest<'a> { from: &'a mut BufReader<TcpStream>, pub left: usize }
+pub struct Rest<'a> { from: &'a mut BufReader<TcpStream>, pub left: usize, signed: Option<String> } // signed: what its SHA-256 has to be
 impl Read for Rest<'_> { fn read(&mut self, b: &mut [u8]) -> io::Result<usize> { let n = b.len().min(self.left); if n == 0 { return Ok(0) } let n = self.from.read(&mut b[..n])?; self.left -= n; Ok(n) } }
-impl Rest<'_> { pub fn all(&mut self, limit: usize) -> Res<Vec<u8>> { if self.left > limit { if self.left <= DRAIN { let _ = io::copy(self, &mut io::sink()); } return Err(Fail::Say(413, "That is too big.".into())) } let want = self.left; let mut b = Vec::with_capacity(want); self.read_to_end(&mut b)?; if b.len() < want { return Err(io::Error::from(io::ErrorKind::ConnectionReset).into()) } Ok(b) } }
+impl Rest<'_> { pub fn all(&mut self, limit: usize) -> Res<Vec<u8>> { if self.left > limit { if self.left <= DRAIN { let _ = io::copy(self, &mut io::sink()); } return Err(Fail::Say(413, "That is too big.".into())) } let want = self.left; let mut b = Vec::with_capacity(want); self.read_to_end(&mut b)?; if b.len() < want { return Err(io::Error::from(io::ErrorKind::ConnectionReset).into()) } if self.signed.as_ref().is_some_and(|s| *s != hex(&Sha256::digest(&b))) { return Err(Fail::Say(401, "That didn't arrive as it was sent.".into())) } Ok(b) } }
 
-pub fn run(l: TcpListener) { for s in l.incoming().flatten() { go("web", move || { let _ = serve(s); }) } }
-fn serve(s: TcpStream) -> io::Result<()> {
-    s.set_read_timeout(Some(Duration::from_secs(120)))?; s.set_write_timeout(Some(Duration::from_secs(120)))?; s.set_nodelay(true)?; let mut r = BufReader::with_capacity(16 << 10, s);
+pub fn run(l: TcpListener) { for s in l.incoming().flatten() { go("web", move || { let _ = serve(s, false); }) } }
+/// `phone`: it came through the phone's door.
+pub fn serve(s: TcpStream, phone: bool) -> io::Result<()> {
+    s.set_read_timeout(Some(Duration::from_secs(if phone { 60 } else { 120 })))?; s.set_write_timeout(Some(Duration::from_secs(120)))?; s.set_nodelay(true)?; let mut r = BufReader::with_capacity(16 << 10, s);
     loop {
         let mut line = String::new(); if r.by_ref().take(64 << 10).read_line(&mut line)? == 0 { return Ok(()) } if line.trim().is_empty() { continue } let w: Vec<String> = line.split_whitespace().map(Into::into).collect(); if w.len() != 3 || !w[2].starts_with("HTTP/1.") { return write!(r.get_mut(), "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n") }
         let mut h: Vec<(String, String)> = vec![]; loop { line.clear(); if r.by_ref().take(64 << 10).read_line(&mut line)? == 0 || h.len() > 200 { return Ok(()) } let l = line.trim_end(); if l.is_empty() { break } if let Some((k, v)) = l.split_once(':') { h.push((k.trim().into(), v.trim().into())) } }
         let mut close = w[2] == "HTTP/1.0" || head(&h, "connection").is_some_and(|c| c.eq_ignore_ascii_case("close")); let size = head(&h, "content-length").map_or(Some(0), |v| if v.is_empty() { Some(0) } else { v.parse::<usize>().ok() });
         if head(&h, "expect").is_some_and(|x| x.eq_ignore_ascii_case("100-continue")) { r.get_mut().write_all(b"HTTP/1.1 100 Continue\r\n\r\n")? }
         let (method, path) = (w[0].as_str(), w[1].as_str());
-        let reply = match (size, head(&h, "transfer-encoding")) { (Some(n), None) => if let Some(why) = refusal(method, &h) { close = true; say(403, json!({"error": why})) } else if method == "GET" && path.split('?').next() == Some("/api/events") { return events(r.get_mut()) } else { let mut rest = Rest { from: &mut r, left: n }; let out = dispatch(method, path, &h, &mut rest); close |= rest.left > 0; out }, _ => { close = true; say(400, json!({"error": "The request has no length."})) } }; // an unread body would be taken for the next request
+        let admitted = if phone { e().phones.admit(method, path, &h) } else { Ok(None) };
+        let reply = match (size, head(&h, "transfer-encoding")) { (Some(n), None) => if let Some(no) = if phone { None } else { refusal(method, &h) } { close = true; say(403, json!({"error": no})) } else if let Err(no) = admitted { close = true; no } else if method == "GET" && path.split('?').next() == Some("/api/events") { return events(r.get_mut()) } else { let mut rest = Rest { from: &mut r, left: n, signed: admitted.unwrap_or_default() }; let out = dispatch(method, path, &h, &mut rest); close |= rest.left > 0; out }, _ => { close = true; say(400, json!({"error": "The request has no length."})) } }; // an unread body would be taken for the next request
         let Reply { status, headers, body } = reply; close |= status >= 500; if matches!(body, Body::Stream(_)) && head(&headers, "content-length").is_none() { close = true }
-        let mut o = format!("HTTP/1.1 {status} {}\r\nServer: Phantom\r\n", match status { 200 => "OK", 206 => "Partial Content", 304 => "Not Modified", 400 => "Bad Request", 403 => "Forbidden", 404 => "Not Found", 405 => "Method Not Allowed", 409 => "Conflict", 413 => "Payload Too Large", 416 => "Range Not Satisfiable", 500 => "Internal Server Error", 503 => "Service Unavailable", _ => "-" });
+        let mut o = format!("HTTP/1.1 {status} {}\r\nServer: Phantom\r\n", match status { 200 => "OK", 206 => "Partial Content", 304 => "Not Modified", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found", 405 => "Method Not Allowed", 409 => "Conflict", 413 => "Payload Too Large", 416 => "Range Not Satisfiable", 500 => "Internal Server Error", 503 => "Service Unavailable", _ => "-" });
         for (k, v) in &headers { o += &format!("{k}: {}\r\n", v.replace(['\r', '\n'], " ")) } if close { o += "Connection: close\r\n" } o += "\r\n"; let s = r.get_mut();
         match body { Body::Bytes(b) => { let mut o = o.into_bytes(); if method != "HEAD" { o.extend(b) } s.write_all(&o)? } Body::File(mut f, start, n) => { s.write_all(o.as_bytes())?; if method != "HEAD" { f.seek(SeekFrom::Start(start))?; io::copy(&mut (&f).take(n), s)?; } } Body::Stream(mut b) => { s.write_all(o.as_bytes())?; if method != "HEAD" { let mut buf = vec![0u8; 64 << 10]; loop { let n = b.read(&mut buf)?; if n == 0 { break } s.write_all(&buf[..n])? } } } }
         if close { return Ok(()) }
@@ -45,12 +48,12 @@ fn dispatch(method: &str, full: &str, h: &[(String, String)], body: &mut Rest) -
     if let Some(p) = e().peer.get() && ["/api/", "/media/", "/thumb/", "/light/", "/pick/"].iter().any(|x| path.starts_with(x)) { if path.starts_with("/api/peer/") { return p.api(method, full, h, body) } if let Some(r) = p.gateway(method, full, h, body) { return r } }
     if path.starts_with("/api/") { let (s, v) = api::handle(if method == "HEAD" { "GET" } else { method }, path, api::Ask { query: &q, read: &mut |n| body.all(n) }); return say(s, v) } if !matches!(method, "GET" | "HEAD") { return say(405, json!({"error": "That isn't possible here."})) }
     let mut p = path[1..].splitn(3, '/'); let (kind, id, rel) = (p.next().unwrap_or(""), unquote(p.next().unwrap_or("")), unquote(p.next().unwrap_or("")));
-    let found = match kind { "media" => project_file(&id, &rel), "thumb" => project_file(&id, &rel).and_then(|f| thumbnail(&e().config.cache.join("thumbs"), &f, get(&q, "w").unwrap_or("480"))), "light" => previews::light(&id, &rel), "pick" => previews::pick_file(&id, &rel), "" => { let t = "Phantom's engine is running. Open the app with: phantom app\n"; return Reply { status: 200, headers: vec![("Content-Type".into(), "text/plain; charset=utf-8".into()), ("Content-Length".into(), t.len().to_string())], body: Body::Bytes(t.into()) } } _ => return say(404, json!({"error": "There is nothing at this address."})) };
+    let found = match kind { "media" => project_file(&id, &rel), "thumb" => project_file(&id, &rel).and_then(|f| thumbnail(&e().config.cache.join("thumbs"), &f, get(&q, "w").unwrap_or("480"))), "light" => previews::light(&id, &rel), "small" => previews::small(&id, &rel), "pick" => previews::pick_file(&id, &rel), "" => { let t = "Phantom's engine is running. Open the app with: phantom app\n"; return Reply { status: 200, headers: vec![("Content-Type".into(), "text/plain; charset=utf-8".into()), ("Content-Length".into(), t.len().to_string())], body: Body::Bytes(t.into()) } } _ => return say(404, json!({"error": "There is nothing at this address."})) };
     match found.and_then(|f| Ok(file(&f, h, if get(&q, "v").is_some() { "private, max-age=31536000, immutable" } else { "no-cache" })?)) { Ok(r) => r, Err(Fail::Broke(x)) => { println!("{method} {path}: {x}"); say(500, json!({"error": "Something went wrong in the app. The details are in its log."})) } Err(_) => say(404, json!({"error": "That file isn't there."})) }
 }
 fn project_file(id: &str, rel: &str) -> Res<PathBuf> { if id != "_channel" { return library::file(id, rel) } let f = e().channel.thumbs.join(rel); if rel.contains(['/', '\0']) || !rel.ends_with(".jpg") || !f.is_file() { Err(Fail::Gone) } else { Ok(f) } } // _channel: thumbnails of videos on YouTube, kept by the channel worker
 fn events(s: &mut TcpStream) -> io::Result<()> {
-    let (id, r) = e().hub.open(); let out = (|| { s.write_all(b"HTTP/1.1 200 OK\r\nServer: Phantom\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n: hello\n\n")?; loop { match r.recv_timeout(Duration::from_secs(25)) { Ok(m) => s.write_all(m.as_bytes())?, Err(std::sync::mpsc::RecvTimeoutError::Timeout) => s.write_all(b": still here\n\n")?, Err(_) => return Ok(()) } } })(); // it fell behind: it reconnects
+    let (id, r) = e().hub.open(); let out = (|| { s.write_all(b"HTTP/1.1 200 OK\r\nServer: Phantom\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n: hello\n\n")?; loop { match r.recv_timeout(Duration::from_secs(25)) { Ok(m) if e().phones.stays() => s.write_all(m.as_bytes())?, Ok(_) => return Ok(()), Err(std::sync::mpsc::RecvTimeoutError::Timeout) if !e().phones.stays() => return Ok(()), Err(std::sync::mpsc::RecvTimeoutError::Timeout) => s.write_all(b": still here\n\n")?, Err(_) => return Ok(()) } } })(); // it fell behind: it reconnects
     e().hub.close(id); out
 }
 

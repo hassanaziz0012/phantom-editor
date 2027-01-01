@@ -1,6 +1,6 @@
 //! The engine: one light process that holds everything together and answers the window, the phantom commands and the other
 //! computer. Work that needs Google, YouTube or a browser runs as a separate process, so its memory is given back.
-pub mod util; pub mod project; pub mod library; pub mod claude; pub mod jobs; pub mod sheets; pub mod channel; pub mod notify; pub mod autopilot; pub mod attention; pub mod api; pub mod server; pub mod previews; pub mod peer; pub mod renders; pub mod update; pub mod finished;
+pub mod util; pub mod project; pub mod library; pub mod claude; pub mod jobs; pub mod sheets; pub mod channel; pub mod notify; pub mod autopilot; pub mod attention; pub mod api; pub mod server; pub mod previews; pub mod peer; pub mod renders; pub mod update; pub mod finished; pub mod phone;
 use crate::{json::J, re};
 use serde_json::{Value, json};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}, sync::{Mutex, OnceLock, atomic::{AtomicU16, Ordering::Relaxed}, mpsc}};
@@ -56,16 +56,16 @@ impl Hub {
 
 /// How a job is to be run, besides what.
 #[derive(Default)] pub struct How { pub meta: Value, pub id: Option<String>, pub hidden: bool, pub quiet: bool, pub internal: bool }
-pub struct Engine { pub config: Config, pub port: AtomicU16, pub projects: PathBuf, pub videos: PathBuf, pub demo: Option<PathBuf>, pub hub: Hub, pub notify: notify::Notifier, pub jobs: jobs::Jobs, pub library: library::Library, pub sheets: sheets::Sheets, pub channel: channel::Channel, pub publisher: autopilot::Publisher, pub autopilot: autopilot::Autopilot, pub previews: previews::Previews, pub updates: update::Updates, pub peer: OnceLock<peer::Peer> }
+pub struct Engine { pub config: Config, pub port: AtomicU16, pub projects: PathBuf, pub videos: PathBuf, pub demo: Option<PathBuf>, pub hub: Hub, pub notify: notify::Notifier, pub jobs: jobs::Jobs, pub library: library::Library, pub sheets: sheets::Sheets, pub channel: channel::Channel, pub publisher: autopilot::Publisher, pub autopilot: autopilot::Autopilot, pub previews: previews::Previews, pub updates: update::Updates, pub peer: OnceLock<peer::Peer>, pub phones: phone::Phones }
 impl Engine {
     fn new(demo: Option<PathBuf>) -> Self {
         let config = Config::new(demo.as_deref()); let projects = demo.as_ref().map_or_else(|| home(&std::env::var("PHANTOM_PROJECTS_DIR").ok().filter(|p| !p.is_empty()).unwrap_or("~/Videos/YT Projects".into())), |r| r.join("Videos/YT Projects")); let (data, cache) = (config.data.clone(), config.cache.clone());
         Engine { port: 0.into(), videos: projects.parent().map_or("/".into(), Into::into), projects, demo, hub: Default::default(), notify: notify::Notifier::new(data.join("notified.json")), jobs: jobs::Jobs::new(data.join("jobs")), library: Default::default(), sheets: sheets::Sheets::new(cache.join("sheets.json"), data.join("sheets_queue.json")), channel: channel::Channel::new(cache.join("channel.json"), cache.join("channel-thumbs")),
-            publisher: autopilot::Publisher::new(data.join("announcements.json")), autopilot: autopilot::Autopilot::new(data.join("autopilot.json")), previews: previews::Previews::new(&cache, &data), updates: update::Updates::new(data.join("update.json")), peer: OnceLock::new(), config }
+            publisher: autopilot::Publisher::new(data.join("announcements.json")), autopilot: autopilot::Autopilot::new(data.join("autopilot.json")), previews: previews::Previews::new(&cache, &data), updates: update::Updates::new(data.join("update.json")), peer: OnceLock::new(), phones: phone::Phones::new(data.join("phones.json")), config }
     }
     fn start(&'static self) {
         library::finish_moves(); self.library.scan(); self.jobs.load(); if !finished::on() { finished::call_off(false) } go("tidy", server::tidy); self.sheets.status_jobs_lost(&self.jobs.every().iter().filter(|j| j["_meta"]["type"] == "short_status" && !j.b("_reported")).map(|j| j.s("project").to_string()).collect());
-        self.jobs.start(); self.publisher.recover(); self.sheets.start(); self.autopilot.start(); renders::start(); self.updates.start(); self.previews.cut_picks(); if let Some(p) = self.peer.get() { p.start() }
+        self.jobs.start(); self.publisher.recover(); self.sheets.start(); self.autopilot.start(); renders::start(); self.updates.start(); self.previews.cut_picks(); self.phones.start(); if let Some(p) = self.peer.get() { p.start() }
     }
     fn stop(&self) { if let Some(p) = self.peer.get() { p.stop() } self.previews.stop(); self.autopilot.stop(); self.sheets.stop(); self.jobs.stop() }
 

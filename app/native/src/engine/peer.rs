@@ -37,7 +37,7 @@ impl Answer { pub fn whole(&mut self) -> io::Result<Vec<u8>> { let mut b = vec![
 impl Read for Answer { fn read(&mut self, b: &mut [u8]) -> io::Result<usize> { let n = self.left.map_or(b.len(), |l| b.len().min(l as usize)); if n == 0 { return Ok(0) } let got = self.from.read(&mut b[..n]).map_err(|_| away(true))?; if got == 0 && self.left.is_some() { return Err(away(true)) } if let Some(l) = &mut self.left { *l -= got as u64 } Ok(got) } } // cut off before its end
 
 /// Whether someone is at this machine, or null if the desktop doesn't tell.
-fn in_use() -> Value { let Some(o) = super::jobs::output(Command::new("loginctl").args(["show-user", &unsafe { libc::getuid() }.to_string(), "-p", "IdleHint", "-p", "IdleSinceHint"]), 5) else { return Value::Null }; let o = String::from_utf8_lossy(&o); let v = |k: &str| o.lines().find_map(|l| l.strip_prefix(k)).unwrap_or(""); if matches!(v("IdleSinceHint="), "" | "0") { Value::Null } else { (v("IdleHint=") == "no").into() } } // never set: this desktop doesn't report idleness
+pub fn in_use() -> Value { let Some(o) = super::jobs::output(Command::new("loginctl").args(["show-user", &unsafe { libc::getuid() }.to_string(), "-p", "IdleHint", "-p", "IdleSinceHint"]), 5) else { return Value::Null }; let o = String::from_utf8_lossy(&o); let v = |k: &str| o.lines().find_map(|l| l.strip_prefix(k)).unwrap_or(""); if matches!(v("IdleSinceHint="), "" | "0") { Value::Null } else { (v("IdleHint=") == "no").into() } } // never set: this desktop doesn't report idleness
 /// Changes when the network does.
 fn network() -> String { fs::read_to_string("/proc/net/route").unwrap_or_default() }
 
