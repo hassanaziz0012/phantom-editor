@@ -70,6 +70,31 @@ def test_worker_does_not_claim_a_write_that_missed(sheet):
     assert reply["written"] == [] and reply["missing"] == []
 
 
+def test_worker_answers_every_copy_of_an_idea(sheet):
+    """An idea that's in the tab twice kept coming back: only the first copy got the answer."""
+    sheet.tabs["Ideas"].append(["Two", " s2 "])
+    yes = [edit("ideas", "decision", "Yes", idea="Two", source="s2")]
+    reply = sheets_worker.sync(sheet, "id", yes)
+    assert sheet.writes == [("Ideas", "F3", "Yes"), ("Ideas", "F5", "Yes")] and reply["written"] == ["decision-Yes"]
+    assert [r["decision"] for r in reply["ideas"]] == ["", "Yes", "", "Yes"], "the same words from another source are another idea"
+    sheets_worker.sync(sheet, "id", yes)
+    assert len(sheet.writes) == 2, "nothing left to write"
+
+
+def test_worker_answers_the_copy_left_blank_before(sheet):
+    sheet.tabs["Ideas"] += [["Two", "s2"], ["Two", "s2", "", "", "", "No"]]
+    sheet.tabs["Ideas"][2] = ["Two", "s2", "", "", "", "Yes"]
+    reply = sheets_worker.sync(sheet, "id", [edit("ideas", "decision", "Yes", idea="Two", source="s2")])
+    assert sheet.writes == [("Ideas", "F5", "Yes"), ("Ideas", "F6", "Yes")] and reply["written"] == ["decision-Yes"]
+
+
+def test_worker_waits_for_every_copy(sheet):
+    sheet.tabs["Ideas"].append(["Two", "s2"])
+    sheet.before_write = lambda: sheet.tabs["Ideas"].insert(4, ["New", "phone"])   # the second copy moves at that very moment
+    reply = sheets_worker.sync(sheet, "id", [edit("ideas", "decision", "Yes", idea="Two", source="s2")])
+    assert reply["written"] == [] and reply["missing"] == []
+
+
 def new(idea, source=""):
     return {"id": f"new-{idea}", "tab": "ideas", "key": {"idea": idea, "source": source}, "field": "new row", "value": "My idea"}
 

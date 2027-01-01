@@ -386,6 +386,19 @@ def test_edits_show_at_once_and_survive(sheet):
     assert (tabs(sheet)["shorts"][0]["decision"], tabs(sheet)["shorts"][0]["title"], tabs(sheet)["ideas"][0]["decision"]) == ("Discarded", "Better", "Yes")
 
 
+def test_an_idea_thats_in_the_sheet_twice_is_asked_once(sheet):
+    row = lambda decision: {"idea": "Skills", "source": "s", "decision": decision, "reason": ""}
+    (sheet.fake / "sheet.json").write_text(json.dumps({"shorts": [], "ideas": [row("Yes"), {"idea": "Two", "source": "", "decision": "", "reason": ""}, row("")]}))
+    ok(sheet.ask("POST", "/api/refresh", {"what": "sheets"}))
+    ideas = lambda: [(i["idea"], i["decision"]) for i in sheet.get("/api/ideas")["ideas"]]
+    wait(lambda: ideas() == [("Skills", ""), ("Two", "")])
+    assert sheet.get("/api/state")["counts"]["ideas"] == 2
+    ok(sheet.ask("PATCH", f"/api/ideas/{sheet.get('/api/ideas')['ideas'][0]['id']}", {"decision": "Yes"}))
+    assert ideas() == [("Skills", "Yes"), ("Two", "")]
+    wait(lambda: sheet.get("/api/ideas")["pending_writes"] == 0)
+    assert [r["decision"] for r in tabs(sheet)["ideas"]] == ["Yes", "", "Yes"] and ideas() == [("Skills", "Yes"), ("Two", "")]
+
+
 def test_his_own_idea(sheet):
     ideas = lambda: sheet.get("/api/ideas")["ideas"]
     add = lambda **body: sheet.ask("POST", "/api/ideas", body)
