@@ -54,8 +54,10 @@ fail() {
     note failed "$1" >&2
     exit 1
 }
+# The Python packages the code here needs; quick when they're there already
+packages() { [ ! -d "$REPO/.venv" ] || (cd "$REPO" && env -u VIRTUAL_ENV uv sync -q); }
 put_back() {
-    [ -z "$MERGED" ] || [ "$(git -C "$REPO" rev-parse HEAD)" != "$COMMIT" ] || git -C "$REPO" reset -q --keep "$BEFORE"
+    [ -z "$MERGED" ] || [ "$(git -C "$REPO" rev-parse HEAD)" != "$COMMIT" ] || { git -C "$REPO" reset -q --keep "$BEFORE"; packages >/dev/null 2>&1; }
     if [ -n "$SWAPPED" ] && [ -x "$KEPT" ]; then
         "$SHELL_DIR/install-app.sh" --binary "$KEPT" >/dev/null 2>&1 9>&-   # the lock isn't for the app it starts
         reopen
@@ -129,11 +131,10 @@ if ! git -C "$REPO" merge-base --is-ancestor "$COMMIT" HEAD; then
         fail "Changes made on this computer are in the way${MINE:+: $MINE}. Commit or undo them, then update again."
     fi
     MERGED=1
-    if ! git -C "$REPO" diff --quiet "$BEFORE" "$COMMIT" -- uv.lock pyproject.toml && [ -d "$REPO/.venv" ]; then
-        note running "Updating the Python packages"
-        (cd "$REPO" && env -u VIRTUAL_ENV uv sync -q) >"$NEW/uv.log" 2>&1 || fail "The Python packages couldn't be updated: $(tail -1 "$NEW/uv.log")"
-    fi
 fi
+# Also when the code was here already: the update before this one may have been cut off in between
+[ ! -d "$REPO/.venv" ] || note running "Updating the Python packages"
+packages >"$NEW/uv.log" 2>&1 || fail "The Python packages couldn't be updated: $(tail -1 "$NEW/uv.log")"
 
 # --- swap it ---------------------------------------------------------------------------------------
 note running "Installing version $VERSION"

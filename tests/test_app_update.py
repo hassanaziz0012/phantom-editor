@@ -64,6 +64,7 @@ esac
 BUILD = """#!/bin/bash
 here="$(dirname "$(readlink -f "$0")")"; mkdir -p "$here/bin"
 sed "s/@VERSION@/$PHANTOM_VERSION/" "$here/app.sh" > "$here/bin/phantom-app"; chmod +x "$here/bin/phantom-app"
+echo "$CARGO_TARGET_DIR" >> "$HUB/build.txt"
 """
 
 
@@ -213,6 +214,37 @@ def test_the_python_packages_follow(hub):
     assert set((hub.hub / "uv.txt").read_text().splitlines()) == {f"{hub.code}|sync -q"}
 
 
+def test_the_python_packages_follow_after_an_update_that_was_cut_off(hub):
+    hub.install("1.0.0")
+    (hub.code / ".venv").mkdir()
+    new = hub.merge("Packages", uv__lock="2\n")
+    hub.publish("1.1.0", new)
+    git(hub.code, "pull", "-q", "origin", "master")   # the code moved, and then the power went
+    hub.run("update-app.sh")
+    hub.is_at("1.1.0", new)
+    assert (hub.hub / "uv.txt").read_text().splitlines() == [f"{hub.code}|sync -q"]
+
+
+def test_going_back_takes_the_python_packages_along(hub):
+    hub.install("1.0.0")
+    (hub.code / ".venv").mkdir()
+    old = git(hub.code, "rev-parse", "HEAD")
+    (hub.home / "bin/uv").write_text('#!/bin/bash\ncat uv.lock >> "$HUB/uv.txt"\n')
+    hub.publish("1.1.0", hub.merge("Packages", uv__lock="2\n"))
+    (hub.home / "bin/pacman").write_text("#!/bin/bash\necho newlib\nexit 127\n")   # so it can't be installed
+    hub.run("update-app.sh", code=1)
+    hub.is_at("1.0.0", old)
+    assert (hub.hub / "uv.txt").read_text() == "2\n1\n"
+
+
+def test_the_build_leaves_an_ffmpeg_folder_of_his_own_alone(tmp_path):
+    mine = tmp_path / "ffmpeg"
+    mine.mkdir()
+    (mine / "notes.txt").write_text("mine")
+    done = subprocess.run([REPO / "app/native/build.sh"], env={**os.environ, "FFMPEG_DIR": str(mine), "PHANTOM_BUILD_DIR": str(tmp_path / "build")}, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 1 and str(mine) in done.stderr and (mine / "notes.txt").read_text() == "mine"
+
+
 @pytest.mark.parametrize("wrong, why", [
     ({"sha256": "0" * 64}, "damaged"), ({"size": 5}, "damaged"), ({"arch": "arm"}, "another kind of computer"), ({"file": "gone.gz"}, "couldn't be downloaded"),
     ({"file": "../secret"}, "isn't described"), ({"version": "2.0"}, "isn't described"), ({"commit": "f" * 40}, "wasn't made from master"),
@@ -306,6 +338,7 @@ def test_a_release_from_start_to_the_other_computer(hub, tmp_path):
     hub.run("release-app.sh", "--minor", "--notes", str(notes))
     hub.run("update-app.sh")
     hub.is_at("1.1.0", second)
+    assert set((hub.hub / "build.txt").read_text().splitlines()) == {f"{hub.home}/build/target-release"}, "never the folder that other branches are built in"
 
 
 def test_nothing_broken_is_published(hub, tmp_path):
