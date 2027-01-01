@@ -30,7 +30,7 @@ fn turn(r: Vec<String>) {
     fill(&a); if other { later(900, give_back) }
 }
 /// Free what a screen held once it's gone.
-fn leave(page: &str) { player::close(); jobs::log(None); if matches!(page, "video" | "upload") { video::leave() } drop_rows(&format!("{page}/")) }
+fn leave(page: &str) { player::close(); jobs::log(None); match page { "video" | "upload" => video::leave(), "shorts" => shorts::leave(), _ => {} } drop_rows(&format!("{page}/")) }
 /// The window is gone: nothing of it may be called any more.
 pub fn closed() { S.with_borrow_mut(|s| { s.toasts.clear(); s.answer = None; s.idea = None; s.hits = vec![]; s.g = None }) }
 pub fn enter_now() { enter(page_of(&route())) }
