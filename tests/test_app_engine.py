@@ -218,6 +218,48 @@ def test_killed_between_marking_a_post_and_starting_it(app):
     assert states(app) == {"x": "failed", "substack": "pending", "email": "pending"} and not sent(app)
 
 
+def test_an_upload_from_a_terminal_got_there_first(app):
+    """The command refuses a second upload. The first may have sent the posts, so they aren't sent again unasked."""
+    ready(app)
+    uploads(app, code=1)
+    with open(app.fake / "publish-yt.sh", "r+") as f:
+        text = f.read().replace("echo '🔗 Share URL", f"echo '❌ This video is already on YouTube: {URL}' >&2\n: '")
+        f.seek(0), f.truncate(), f.write(text)
+    ended(app, ok(app.ask("POST", HERE + "/upload", ALL)))
+    wait(lambda: set(states(app).values()) == {"failed"})
+    restart(app)
+    time.sleep(1)
+    assert not sent(app) and app.get(HERE)["yt_url"] == URL
+    [item] = [i for i in app.get("/api/state")["today"] if i["kind"] == "announce"]
+    assert "uploaded outside the app" in item["detail"]
+    refused(act(app, "x", "send"), "may already have gone out")
+    ok(act(app, "x", "send", checked=True))
+    wait(lambda: states(app)["x"] == "sent")
+    assert len(sent(app)) == 1
+
+
+def test_posts_go_out_when_the_folder_is_gone(app):
+    folder = ready(app)
+    uploads(app)
+    ended(app, ok(app.ask("POST", HERE + "/upload", {**ALL, "publish_at": in_two_days()})))
+    shutil.rmtree(folder)
+    restart(app, make_public)
+    ok(act(app, "all", "send"))
+    record = lambda: {c: a["state"] for c, a in json.loads((app.home / "data/announcements.json").read_text())[NAME]["channels"].items()}
+    wait(lambda: set(record().values()) == {"sent"})
+    assert len(sent(app)) == 3 and {line.split("|")[0] for line in app.ran() if "|publish x" in line} == {str(app.home / "repo")}
+
+
+def test_a_post_that_could_not_start_waits_for_him_again(app):
+    ready(app, tweetTemplate="New {url} " + "x" * 100_001)   # longer than a command may be, so there is never a job
+    uploads(app)
+    ended(app, ok(app.ask("POST", HERE + "/upload", {**ALL, "announce": {"x": False, "substack": True, "email": True}})))
+    wait(lambda: states(app) == {"substack": "pending", "email": "sent"})
+    assert [i["kind"] for i in app.get("/api/state")["today"] if i["kind"] == "announce"] == ["announce"]
+    refused(act(app, "substack", "send"), "too long")
+    assert states(app)["substack"] == "pending"
+
+
 def test_what_stops_an_upload(app):
     folder = ready(app)
     problems = lambda: " ".join(app.get(HERE)["upload"]["problems"])
@@ -473,6 +515,26 @@ def test_edits_show_at_once_and_survive(sheet):
     assert (tabs(sheet)["shorts"][0]["decision"], tabs(sheet)["shorts"][0]["title"], tabs(sheet)["ideas"][0]["decision"]) == ("Discarded", "Better", "Yes")
 
 
+def test_a_newer_change_in_the_sheet_stays(sheet):
+    (sheet.fake / "sheet-down").touch()
+    edit = lambda n, body: ok(sheet.ask("PATCH", f"/api/shorts/My%20video/b{n}", body))
+    edit(1, {"decision": "Selected"})
+    edit(1, {"decision": "Discarded", "title": "Better"})
+    edit(2, {"notes": "first"})
+    wait(lambda: sheet.get("/api/shorts")["error"], 30)
+    edit(2, {"notes": "second"})
+    now = tabs(sheet)   # meanwhile, on the phone. The first note did arrive, only the answer got lost
+    now["shorts"][0]["decision"], now["shorts"][1]["notes"] = "Selected later", "first"
+    (sheet.fake / "sheet.json").write_text(json.dumps(now))
+    (sheet.fake / "sheet-down").unlink()
+    ok(sheet.ask("POST", "/api/refresh", {"what": "sheets"}))
+    wait(lambda: sheet.get("/api/shorts")["pending_writes"] == 0)
+    assert (tabs(sheet)["shorts"][0]["decision"], tabs(sheet)["shorts"][0]["title"], tabs(sheet)["shorts"][1]["notes"]) == ("Selected later", "Better", "second")
+    assert short(sheet, 1)["decision"] == "Selected later"
+    told = wait(lambda: [line for line in (sheet.fake / "ran.txt").read_text().splitlines() if "Changed somewhere else too" in line])
+    assert len(told) == 1 and 'stays "Selected later"' in told[0] and 'Yours was "Discarded"' in told[0]
+
+
 def test_an_idea_thats_in_the_sheet_twice_is_asked_once(sheet):
     row = lambda decision: {"idea": "Skills", "source": "s", "decision": decision, "reason": ""}
     (sheet.fake / "sheet.json").write_text(json.dumps({"shorts": [], "ideas": [row("Yes"), {"idea": "Two", "source": "", "decision": "", "reason": ""}, row("")]}))
@@ -534,6 +596,9 @@ echo 'b2 Rendered -> Approved'
     script(sheet, "shorts-status", "echo 'No rows for this video' >&2; exit 1")
     ok(sheet.ask("PATCH", "/api/shorts/My%20video/b3", {"status": "Approved"}))
     wait(lambda: short(sheet, 3)["problem"] == "No rows for this video" and short(sheet, 3)["status"] == "Rendered", 30)
+    script(sheet, "shorts-status", """echo "❌ b2              not rejected: it's already on YouTube:"; echo "     Unschedule it in YouTube Studio first\"""")
+    ok(sheet.ask("PATCH", "/api/shorts/My%20video/b2", {"status": "Rejected"}))
+    wait(lambda: short(sheet, 2)["problem"] == "Unschedule it in YouTube Studio first" and short(sheet, 2)["status"] == "Approved", 30)
 
 
 # ── What it starts by itself ─────────────────────────────────────────────────
@@ -567,18 +632,36 @@ def test_edits_new_recordings_once(app):
     wait(lambda: edits(app).count("plain") == 2)
 
 
+@pytest.mark.parametrize("files, why", [({"face": b"f", "metadata": METADATA}, "already has its B-roll"), ({"metadata": {**METADATA, "url": URL}}, "already on YouTube"), ({"metadata": {**METADATA, "videoId": "abcdefghijk"}}, "already on YouTube")])
+def test_a_finished_video_is_not_edited_again(app, files, why):
+    draft = "# draft: saved in the app, not approved yet\n00:10-00:12\n"
+    folder = project(app, raw=b"r", final=b"f", cuts=draft, **files)
+    os.utime(folder / "final.mp4", (1_600_000_000,) * 2)   # older than the recording
+    edit = {"type": "command", "argv": ["projects", "process", "--raw", "raw.mp4", "-y"], "project": NAME}
+    refused(app.ask("PUT", HERE + "/cuts", {"cuts": [{"start": 1, "end": 2}], "process": True}), f"{why}.*phantom projects process raw.mp4 -f")
+    refused(app.ask("POST", "/api/jobs", edit), why)
+    assert (folder / "cuts.txt").read_text() == draft and not edits(app)
+    ok(app.ask("PUT", HERE + "/cuts", {"cuts": [{"start": 1, "end": 2}]}))   # only saving them is fine
+    project(app, "other", raw=b"r")
+    (folder / "cuts.txt").unlink()
+    ok(app.ask("PATCH", "/api/settings", {"autopilot": {"process": True}}))
+    wait(lambda: edits(app) == ["other"])
+    ok(app.ask("POST", "/api/jobs", {**edit, "argv": [*edit["argv"], "-f"]}))
+    wait(lambda: NAME in edits(app))
+
+
 # ── Deleting finished videos ─────────────────────────────────────────────────
 
 def looks(app):
     return [line.split("|")[1] for line in app.ran() if "|projects delete-finished" in line]
 
 
-def finished(app, name="Done", days=3.0, undecided=0):
+def finished(app, name="Done", days=3.0, undecided=0, seen=0.1):
     """A video whose Shorts are out, for so many days now."""
     project(app, name, final=b"f", thumb=b"t", metadata={**METADATA, "url": URL, "uploadedDate": "2026-01-01", "performanceCheckSkipped": {"reason": "old"}})
     write(app.projects / name / "shorts/01-a/short.mp4", "x")
-    since = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() - days * 86400))
-    write(app.projects / name / ".phantom-finished.json", json.dumps({"since": since, "undecided": undecided}))
+    ago = lambda days: time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() - days * 86400))
+    write(app.projects / name / ".phantom-finished.json", json.dumps({"since": ago(days), "undecided": undecided, **({"seen": ago(seen)} if seen is not None else {})}))
     return app.projects / name
 
 
@@ -656,6 +739,16 @@ def test_the_day_it_goes_and_keep(app):
     assert app.ask("POST", "/api/projects/Done/keep", {})[0] == 400 and app.ask("PATCH", "/api/storage", {})[0] == 400
 
 
+@pytest.mark.parametrize("seen", [None, 2.5])
+def test_a_countdown_that_starts_over_shows_no_day(app, seen):
+    switch(app, True)
+    finished(app, days=20, seen=seen)
+    assert video(app)["leaves_at"] is None and not app.get("/api/storage")["going"]
+    assert not [i for i in app.get("/api/state")["today"] if i["kind"] == "finished"]
+    finished(app, days=6, seen=1.5)
+    assert video(app)["leaves_at"]
+
+
 def test_switching_it_on_gives_everything_a_new_week(app):
     folder = finished(app, days=40)
     switch(app, True)
@@ -664,6 +757,61 @@ def test_switching_it_on_gives_everything_a_new_week(app):
     switch(app, True)
     assert (folder / ".phantom-finished.json").exists(), "it was on already"
     assert "at the next look" in video(app)["next"]
+
+
+def test_switching_it_off_stops_what_was_coming(app):
+    script(app, "projects-delete-finished", "sleep 60")
+    switch(app, True)
+    folder = finished(app, days=40)
+    wait(lambda: looks(app))
+    switch(app, False)
+    assert not (folder / ".phantom-finished.json").exists()
+    job = lambda: [json.loads(f.read_text())["status"] for f in (app.home / "data/jobs").glob("*/job.json")]
+    wait(lambda: job() == ["cancelled"])
+    assert app.get("/api/jobs")["jobs"] == [], "nothing to worry him with"
+
+
+def test_trying_a_deletion_again_looks_anew(app):
+    script(app, "projects-delete-finished", "exit 1")
+    switch(app, True)
+    [job] = wait(lambda: [j for j in app.get("/api/jobs")["jobs"] if j["status"] == "failed"])
+    finished(app)
+    script(app, "qc-check", "sleep 20")
+    ok(app.ask("POST", "/api/jobs", {"type": "command", "argv": ["qc", "check", "x.mp4"], "project": "Done"}))
+    script(app, "projects-delete-finished", "exit 0")
+    ok(app.ask("POST", f"/api/jobs/{job['id']}/retry"))
+    wait(lambda: looks(app)[1:] == ["projects delete-finished --skip=Done"])
+
+    script(app, "projects-delete-finished", "exit 1")
+    switch(app, False)
+    switch(app, True)
+    [job] = wait(lambda: [j for j in app.get("/api/jobs")["jobs"] if j["status"] == "failed"])
+    switch(app, False)
+    before = len(looks(app))
+    refused(app.ask("POST", f"/api/jobs/{job['id']}/retry"), "switched off")
+    time.sleep(1)
+    assert len(looks(app)) == before
+
+
+@pytest.mark.parametrize("damaged", ['{"storage": {"delete_finished": fal', '{"storage": {"delete_finished": "false"}}'])
+def test_damaged_settings_delete_nothing_and_are_left_alone(app, damaged):
+    folder = finished(app, days=40)
+    file = app.home / "config/app.json"
+    good = file.read_text()
+    app.stop()
+    file.write_text(damaged)
+    app.start()
+    time.sleep(7)
+    assert not looks(app) and not app.get("/api/storage")["on"] and not (folder / ".phantom-finished.json").exists()
+    [item] = [i for i in app.get("/api/state")["today"] if i["kind"] == "settings_broken"]
+    assert str(file) in item["detail"]
+    refused(app.ask("PATCH", "/api/storage", {"on": True}), "damaged")
+    refused(app.ask("PATCH", "/api/settings", {"schedule_goal_per_week": 1}), "damaged")
+    assert file.read_text() == damaged
+    file.write_text(good)
+    assert not [i for i in app.get("/api/state")["today"] if i["kind"] == "settings_broken"]
+    ok(app.ask("PATCH", "/api/settings", {"schedule_goal_per_week": 1}))
+    assert json.loads(file.read_text())["schedule_goal_per_week"] == 1
 
 
 def test_its_clip_folders_may_be_gone_already(app):
@@ -991,7 +1139,38 @@ def test_a_replaced_title_is_kept(app):
 def test_a_replaced_thumbnail_is_kept(app):
     folder = project(app, thumb=b"mine")
     ok(app.ask("POST", HERE + "/thumbnail?name=new.png", b"\x89PNG\r\n\x1a\nnew"))
-    assert (folder / "thumbnail-old.png").read_bytes() == b"mine" and (folder / "thumbnail.png").read_bytes().endswith(b"new")
+    assert (folder / "old-thumbnail.png").read_bytes() == b"mine" and (folder / "thumbnail.png").read_bytes().endswith(b"new")
+    write(folder / "thumbnail-old.png", b"older")   # the name an earlier version gave it
+    ok(app.ask("POST", HERE + "/thumbnail?name=new.webp", b"RIFF0000WEBPnew"))
+    assert sorted(f.name for f in folder.glob("*thumbnail*")) == ["old-thumbnail-2.png", "old-thumbnail-3.png", "old-thumbnail.png", "thumbnail.webp"]
+    assert "humbnail" not in " ".join(app.get(HERE)["upload"]["problems"]) and "thumbnail.webp" in app.get(HERE)["upload"]["thumbnail"]
+
+
+def test_a_broken_link_does_not_hide_a_video(app):
+    folder = app.projects / NAME
+    write(folder / "outline.md", "# Hook\n")
+    (folder / "music.mp3").symlink_to("/nowhere/music.mp3")
+    (folder / "thumbnail.png").symlink_to("/nowhere/thumbnail.png")
+    (folder / "shorts").mkdir()
+    (folder / "shorts/a").symlink_to("/nowhere/a")
+    assert [p["id"] for p in app.get("/api/projects")["projects"]] == [NAME]
+    write(folder / "raw.mp4", b"r")
+    assert app.get(HERE)["raw_files"] == ["raw.mp4"], "and it's still kept up to date"
+
+
+@pytest.mark.parametrize("post, length", [("a" * 250 + " {url}", 274), ("🎬 {url}", 26), ("👩‍💻👍🏽🇵🇰1️⃣❤️ {url}", 34), ("日本 https://example.com/" + "x" * 90 + ". {url}", 53)])
+def test_a_post_is_as_long_as_x_says(app, post, length):
+    ready(app, tweetTemplate=post)
+    assert app.get(HERE)["upload"]["post_length"] == length
+
+
+def test_old_small_pictures_go(app):
+    keep = [write(app.home / "cache" / f, b"x", age=days * 86400) for f, days in (("thumbs/new.jpg", 50), ("peer-cache/thumb-new", 50), ("peer-cache/answer.json", 90))]
+    gone = [write(app.home / "cache" / f, b"x", age=90 * 86400) for f in ("thumbs/old.jpg", "peer-cache/thumb-old", "peer-cache/thumb-old.type")]
+    app.stop()
+    app.start()
+    wait(lambda: not any(f.exists() for f in gone))
+    assert all(f.exists() for f in keep)
 
 
 def test_only_the_window_gets_in(app):

@@ -3,6 +3,7 @@
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/imgutils.h>
+#include <libavutil/mem.h>
 #include <libavutil/pixdesc.h>
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
@@ -32,6 +33,8 @@ static void nap(Player *p, double s) {
     pthread_cond_timedwait(&p->c, &p->m, &t);
 }
 static void line_clear(File *x) { for (int i = 0; i < 2; i++) while (x->line[i]) { PacketList *l = x->line[i]; x->line[i] = l->next; av_packet_free(&l->p); free(l); } }
+// Nobody reads this side any more: what's in its line goes, and nothing is added to it
+static void side_off(File *x, int i) { pthread_mutex_lock(&x->m); if (x->stream[i] >= 0) x->f->streams[x->stream[i]]->discard = AVDISCARD_ALL; x->stream[i] = -1; while (x->line[i]) { PacketList *l = x->line[i]; x->line[i] = l->next; av_packet_free(&l->p); free(l); } pthread_mutex_unlock(&x->m); }
 static int given_up(void *p) { return ((Player *)p)->quit; }   // so closing never waits for a slow network
 static File *file_open(Player *p, const char *path) {
     File *x = calloc(1, sizeof *x); pthread_mutex_init(&x->m, NULL); x->f = avformat_alloc_context(); x->f->interrupt_callback = (AVIOInterruptCB){ given_up, p };
@@ -94,7 +97,8 @@ static int next_keyframe(Reader *r, AVFrame *f) {
 }
 static double when(Reader *r, AVFrame *f) { return f->best_effort_timestamp == AV_NOPTS_VALUE ? 0 : f->best_effort_timestamp * r->base - r->start; }
 
-static void draw(Player *p, struct SwsContext **sws, AVFrame *f, int w, int h) {
+typedef struct Scaled { uint8_t *data; unsigned size; } Scaled;
+static void draw(Player *p, struct SwsContext **sws, Scaled *s, AVFrame *f, int w, int h) {
     if (!f->width || w < 16 || h < 16) return;
     double sar = f->sample_aspect_ratio.num ? av_q2d(f->sample_aspect_ratio) : 1, kw = w / (f->width * sar), kh = (double)h / f->height, k = p->cover ? FFMAX(kw, kh) : FFMIN(kw, kh);
     int iw = FFMIN(w, (int)(f->width * sar * k + .5)), ih = FFMIN(h, (int)(f->height * k + .5)), sw = FFMIN(f->width, (int)(iw / k / sar + 1) & ~1), sh = FFMIN(f->height, (int)(ih / k + 1) & ~1), sx = (f->width - sw) / 2 & ~1, sy = (f->height - sh) / 2 & ~1;
@@ -104,13 +108,15 @@ static void draw(Player *p, struct SwsContext **sws, AVFrame *f, int w, int h) {
     if (!*sws) return;
     const int *cs = sws_getCoefficients(f->colorspace == AVCOL_SPC_UNSPECIFIED ? (f->height >= 720 ? SWS_CS_ITU709 : SWS_CS_DEFAULT) : (int)f->colorspace);
     sws_setColorspaceDetails(*sws, cs, f->color_range == AVCOL_RANGE_JPEG, cs, 1, 0, 1 << 16, 1 << 16);
+    // FFmpeg writes in whole blocks, past the end of a row and of the last one, so it gets a roomier picture of its own
+    int line[4] = { FFALIGN(iw * 3 + 64, 64) }; av_fast_malloc(&s->data, &s->size, (size_t)line[0] * (ih + 2) + 64); if (!s->data) return;
+    sws_scale(*sws, src, f->linesize, 0, sh, (uint8_t *[4]){ s->data }, line);
     uint8_t *out = p->give(p->user, w, h); if (!out) return;
-    uint8_t *dst[4] = { out + ((h - ih) / 2) * w * 3 + ((w - iw) / 2) * 3 }; int line[4] = { w * 3 };
-    sws_scale(*sws, src, f->linesize, 0, sh, dst, line);
+    out += (size_t)((h - ih) / 2) * w * 3 + ((w - iw) / 2) * 3; for (int y = 0; y < ih; y++) memcpy(out + (size_t)y * w * 3, s->data + (size_t)y * line[0], iw * 3);
     p->done(p->user);
 }
 static void *video_main(void *arg) {
-    Player *p = arg; Reader r; struct SwsContext *sws = NULL; AVFrame *f = av_frame_alloc(); int gen = -1, have = 0;
+    Player *p = arg; Reader r; struct SwsContext *sws = NULL; Scaled scaled = { 0 }; AVFrame *f = av_frame_alloc(); int gen = -1, have = 0;
     File *x = file_open(p, p->path); if (x) x->f->interrupt_callback = (AVIOInterruptCB){ given_up, p };
     pthread_mutex_lock(&p->m); p->file = x; if (x && x->f->duration > 0) p->length = x->f->duration / 1e6; pthread_mutex_unlock(&p->m);
     int fine = reader_open(&r, x, 0);
@@ -131,7 +137,7 @@ static void *video_main(void *arg) {
             pthread_mutex_lock(&p->m); if (gen != p->gen) continue;
             p->redraw = 1;
         }
-        if (p->redraw && have) { p->redraw = 0; int w = p->w, h = p->h; pthread_mutex_unlock(&p->m); draw(p, &sws, f, w, h); pthread_mutex_lock(&p->m); continue; }
+        if (p->redraw && have) { p->redraw = 0; int w = p->w, h = p->h; pthread_mutex_unlock(&p->m); draw(p, &sws, &scaled, f, w, h); pthread_mutex_lock(&p->m); continue; }
         if (!p->playing || !have) { if (p->playing && !have && (!p->heavy || clock_now(p) >= p->length)) { p->at = p->length; p->playing = 0; } else if (p->playing) { nap(p, 0.2); continue; } pthread_cond_wait(&p->c, &p->m); continue; }
         pthread_mutex_unlock(&p->m); have = p->heavy ? next_keyframe(&r, f) : next_frame(&r, f); pthread_mutex_lock(&p->m);
         if (!have) continue;
@@ -139,7 +145,7 @@ static void *video_main(void *arg) {
         while (!p->quit && gen == p->gen && p->playing && !p->redraw && (wait = (t - clock_now(p)) / p->rate) > 0.001) nap(p, FFMIN(wait, 0.5));
         if (gen == p->gen) { if (clock_now(p) - t < 0.1 * p->rate || p->heavy) p->redraw = 1, p->drawn++; else p->late++; }    // too late: skip drawing it
     }
-    pthread_mutex_unlock(&p->m); av_frame_free(&f); sws_freeContext(sws); reader_close(&r); return NULL;
+    pthread_mutex_unlock(&p->m); av_frame_free(&f); sws_freeContext(sws); av_freep(&scaled.data); reader_close(&r); return NULL;
 }
 // Faster or slower without changing the voice: 30 ms pieces, each laid over the last where the two fit best
 typedef struct Stretch { int16_t *in; int n, room; int16_t tail[2 * 480]; int primed; } Stretch;
@@ -161,7 +167,7 @@ static void *sound_main(void *arg) {
     Player *p = arg; Reader r; int gen = 0; AVFrame *f = av_frame_alloc(); struct SwrContext *swr = NULL; int16_t *buf = NULL; int room = 0;
     pa_sample_spec spec = { .format = PA_SAMPLE_S16LE, .rate = 48000, .channels = 2 }; pa_buffer_attr attr = { -1, 48000 * 4 / 8, 48000 * 4 / 20, -1, -1 }; pa_simple *out = NULL; Stretch fast = { 0 }; int16_t *quick = NULL; int quick_room = 0;
     pthread_mutex_lock(&p->m); while (!p->opened && !p->quit) pthread_cond_wait(&p->c, &p->m); int none = p->quit || !p->file; pthread_mutex_unlock(&p->m);
-    if (none || !reader_open(&r, p->file, 1)) { pthread_mutex_lock(&p->m); p->hold = 0; clock_set(p, p->at); pthread_cond_broadcast(&p->c); pthread_mutex_unlock(&p->m); av_frame_free(&f); return NULL; }
+    if (none || !reader_open(&r, p->file, 1)) { if (!none) side_off(p->file, 1); pthread_mutex_lock(&p->m); p->hold = 0; clock_set(p, p->at); pthread_cond_broadcast(&p->c); pthread_mutex_unlock(&p->m); av_frame_free(&f); return NULL; }
     AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
     pthread_mutex_lock(&p->m); p->has_sound = 1;
     while (!p->quit) {
@@ -178,13 +184,13 @@ static void *sound_main(void *arg) {
         if (n > 0 && t + len > target) {
             int16_t *say = buf; double left = 0; if (rate != 1) { n = stretch(&fast, rate, buf, n, &quick, &quick_room); say = quick; left = fast.n / 48000.0; } else fast.n = fast.primed = 0;
             if (mute) memset(say, 0, n * 4);
-            if (n) pa_simple_write(out, say, n * 4, NULL);
+            if (n && pa_simple_write(out, say, n * 4, NULL) < 0) { pthread_mutex_lock(&p->m); break; }   // the sound went away
             double lag = pa_simple_get_latency(out, NULL) / 1e6 * rate + left;
             pthread_mutex_lock(&p->m); if (gen == p->gen && p->playing) { double heard = t + len - lag; if (heard > target + (p->hold ? 0.01 : 0))   /* not before the sound card has really started */  { int held = p->hold; p->hold = 0; clock_set(p, heard); if (held) pthread_cond_broadcast(&p->c); } }
         } else pthread_mutex_lock(&p->m);
     }
     p->has_sound = 0; if (p->hold) { p->hold = 0; clock_set(p, p->at); pthread_cond_broadcast(&p->c); }
-    pthread_mutex_unlock(&p->m); if (out) pa_simple_free(out); swr_free(&swr); free(buf); free(fast.in); free(quick); av_frame_free(&f); reader_close(&r); return NULL;
+    pthread_mutex_unlock(&p->m); side_off(p->file, 1); if (out) pa_simple_free(out); swr_free(&swr); free(buf); free(fast.in); free(quick); av_frame_free(&f); reader_close(&r); return NULL;
 }
 
 Player *pl_open(const char *path, int w, int h, long budget, Give give, Done done, void *user) {

@@ -70,6 +70,29 @@ def test_worker_does_not_claim_a_write_that_missed(sheet):
     assert reply["written"] == [] and reply["missing"] == []
 
 
+def test_worker_looks_again_right_before_it_writes(sheet):
+    """The phone moved rows while the other tab was being read."""
+    read, moved = sheet.get, []
+    def get(**what):
+        reply = read(**what)
+        if "Short Videos" in what.get("range", "") and not moved:
+            moved.append(sheet.tabs["Ideas"].insert(1, ["New", "phone"]))
+        return reply
+    sheet.get = get
+    reply = sheets_worker.sync(sheet, "id", [edit("ideas", "decision", "Yes", idea="One", source="s1"), edit("shorts", "decision", "Selected", project="P", **{"clip id": "b1"})])
+    assert reply["written"] == ["decision-Yes", "decision-Selected"] and [r["decision"] for r in reply["ideas"]] == ["", "Yes", "", ""]
+
+
+def test_worker_keeps_a_newer_value(sheet):
+    sheet.tabs["Short Videos"][1][2:] = ["Discarded", "x"]
+    b1 = {"project": "P", "clip id": "b1"}
+    reply = sheets_worker.sync(sheet, "id", [{**edit("shorts", "decision", "Selected", **b1), "old": [""]}, {**edit("shorts", "title", "z", **b1), "old": ["w", "x"]}])
+    assert reply["kept"] == [{"id": "decision-Selected", "value": "Discarded"}] and reply["written"] == ["title-z"] and not reply["missing"]
+    assert sheet.writes == [("Short Videos", "D2", "z")]
+    reply = sheets_worker.sync(sheet, "id", [{**edit("shorts", "decision", "Discarded", **b1), "old": [""]}])
+    assert reply["written"] == ["decision-Discarded"] and not reply["kept"], "the same answer given twice is no clash"
+
+
 def test_worker_answers_every_copy_of_an_idea(sheet):
     """An idea that's in the tab twice kept coming back: only the first copy got the answer."""
     sheet.tabs["Ideas"].append(["Two", " s2 "])

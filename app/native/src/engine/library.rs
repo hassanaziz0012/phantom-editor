@@ -85,6 +85,24 @@ fn fill(t: &str, with: &[(&str, &str)]) -> Option<String> {
 }
 pub fn tweet(t: &str, url: &str, title: &str) -> String { fill(t, &[("url", url), ("title", title)]).unwrap_or_else(|| t.replace("{url}", url).replace("{title}", title)) }
 
+/// How long X finds a post: a link is 23 whatever its length, an emoji 2. The same rule as x_length in twitter/length.py.
+pub fn x_length(t: &str) -> usize {
+    let t = icu_normalizer::ComposingNormalizerBorrowed::new_nfc().normalize(t); let (mut n, mut rest, mut plain) = (0, &*t, String::new());
+    while let Some(m) = re!(r"(?i)https?://").find(rest) {
+        plain += &rest[..m.start()]; let more = &rest[m.end()..]; let more = &more[..more.find(char::is_whitespace).unwrap_or(more.len())]; let link = more.trim_end_matches(|c: char| !(c.is_alphanumeric() || "_/#=&%-".contains(c)));
+        if link.is_empty() { plain += m.as_str() } else { n += 23 } rest = &rest[m.end() + link.len()..]
+    }
+    plain += rest;
+    // Flags, keycaps, letters drawn as emoji, and one picture or several joined into one
+    let emoji = re!(&{ let one = r"(?:[\u{2190}-\u{21ff}\u{2300}-\u{23ff}\u{2600}-\u{27bf}\u{2900}-\u{297f}\u{2b00}-\u{2bff}\u{1f000}-\u{1faff}][\u{fe0f}\u{1f3fb}-\u{1f3ff}]*)"; format!(r"[\u{{1f1e6}}-\u{{1f1ff}}]{{2}}|[0-9#*]\u{{fe0f}}?\u{{20e3}}|[\u{{a9}}\u{{ae}}\u{{203c}}\u{{2049}}\u{{2122}}\u{{2139}}]\u{{fe0f}}|{one}[\u{{e0020}}-\u{{e007f}}]*(?:\u{{200d}}{one})*") });
+    n + 2 * emoji.find_iter(&plain).count() + emoji.replace_all(&plain, "").chars().map(|c| if matches!(c as u32, 0..=4351 | 8192..=8205 | 8208..=8223 | 8242..=8247) { 1 } else { 2 }).sum::<usize>()
+}
+
+/// Why another edit would ruin this video: its new final.mp4 has no B-roll. The same as check_not_finished in projects/pipeline/cli.py.
+pub fn finished(dir: &Path) -> Option<&'static str> {
+    if dir.join(project::FACE).exists() { return Some("already has its B-roll") } let m = read_cache(&dir.join("metadata.json")); if ["url", "videoId"].iter().any(|k| project::video_id(m.s(k)).is_some()) { Some("is already on YouTube") } else { None }
+}
+
 /// The thumbnail the upload would use, or what's wrong. The same choice as youtube_api.upload_video.find_thumbnail.
 fn upload_thumb(folder: &Path) -> Result<PathBuf, &'static str> {
     let found: Vec<PathBuf> = listed(folder).into_iter().filter(|f| { let n = name(f); f.is_file() && project::is_thumb(&n) && [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"].contains(&suffix(&n).as_str()) }).collect();
@@ -106,7 +124,7 @@ pub fn upload_info(p: &Project) -> Value {
     for (what, t) in [("title", title), ("description", all.as_str())] { if t.contains(['<', '>']) { wrong.push(format!("Remove < and > from the {what}. YouTube doesn't allow them.")) } }
     if let Some(s) = &m.publish { match project::publish_date(s) { Some(t) => { out["publish_at"] = project::minute(t).into(); if t <= chrono::Local::now() { warn.push("The publish date has passed. Pick a new one, or publish now.".into()) } } None => warn.push("The publish date can't be read. Pick a new one.".into()) } }
     if p.broll_due() { warn.push(if renders::of(p)["state"] == "running" { "The B-roll is still rendering. This would upload the video without it." } else { "This video has no B-roll yet." }.into()) }
-    let long = tweet(&m.tweet, "https://youtu.be/xxxxxxxxxxx", title).chars().count(); if long > 280 { warn.push(format!("The post has {long} characters. X allows 280.")) }
+    let long = tweet(&m.tweet, "https://youtu.be/xxxxxxxxxxx", title); let long = x_length(&long); if long > 280 { warn.push(format!("The post has {long} characters. X allows 280.")) }
     out["description_preview"] = all.into(); out["post_text"] = m.tweet.into(); out["post_length"] = long.into(); out["ready"] = wrong.is_empty().into(); out["problems"] = json!(wrong); out["warnings"] = json!(warn); out
 }
 
@@ -119,8 +137,9 @@ type Looks = Vec<(PathBuf, i64, u64)>;
 pub fn folder(id: &str) -> Res<PathBuf> { if id.is_empty() || id.starts_with('.') || id.contains(['/', '\0']) { return Err(Fail::Gone) } let p = e().projects.join(id); if p.is_dir() { Ok(p) } else { Err(Fail::Gone) } }
 /// An existing file inside the project. Links that lead outside the folder count as missing.
 pub fn file(id: &str, rel: &str) -> Res<PathBuf> { let base = folder(id)?.canonicalize()?; if rel.contains('\0') { return Err(Fail::Gone) } let p = base.join(rel).canonicalize().map_err(|_| Fail::Gone)?; if p.starts_with(&base) && p.is_file() { Ok(p) } else { Err(Fail::Gone) } }
+/// A link to something that isn't there counts as itself, and a file that's gone again not at all: neither hides the video.
 fn looks(dir: &Path) -> std::io::Result<Looks> {
-    let mut out = vec![]; for x in fs::read_dir(dir)? { let x = x?; let n = x.file_name(); if n.as_encoded_bytes().starts_with(b".") { continue } let p = x.path(); let m = fs::metadata(&p)?; out.push((p.clone(), stamp(&m), m.len())); if n == "shorts" && m.is_dir() { out.extend(looks(&p)?) } } out.sort(); Ok(out)
+    let mut out = vec![]; for x in fs::read_dir(dir)? { let x = x?; let n = x.file_name(); if n.as_encoded_bytes().starts_with(b".") { continue } let p = x.path(); let Ok(m) = fs::metadata(&p).or_else(|_| fs::symlink_metadata(&p)) else { continue }; out.push((p.clone(), stamp(&m), m.len())); if n == "shorts" && m.is_dir() { out.extend(looks(&p)?) } } out.sort(); Ok(out)
 }
 
 /// Read one video's folder, if it changed. True: it did.
@@ -194,8 +213,8 @@ impl Library {
     pub fn approve_cuts(&self, id: &str) -> Res<()> { let dir = folder(id)?; if is_draft(&dir) { let p = dir.join("cuts.txt"); let t = read_text(&p); write_atomic(&p, t.split_once('\n').map_or("", |x| x.1).as_bytes(), Some(0o644))?; self.written(id) } Ok(()) }
     pub fn add_thumbnail(&self, id: &str, data: &[u8]) -> Res<String> {
         let dir = folder(id)?; let end = if data.starts_with(b"\x89PNG\r\n\x1a\n") { ".png" } else if data.starts_with(b"\xff\xd8\xff") { ".jpg" } else if data.len() > 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP" { ".webp" } else { return no("Use a PNG, JPG or WebP image.") }; let n = format!("thumbnail{end}");
-        // Any other thumbnail.<ext> would compete with the new one, so all of them step aside
-        { let _one = lock(&self.edit); for old in listed(&dir) { let o = name(&old); if o.starts_with("thumbnail.") && old.is_file() { let mut i = 1; let to = loop { let p = dir.join(format!("thumbnail-old{}{}", if i == 1 { String::new() } else { format!("-{i}") }, split(&o).1)); if !p.exists() { break p } i += 1 }; fs::rename(&old, to)? } }
+        // Any other thumbnail.<ext> would compete with the new one, so all of them step aside, under a name that isn't a thumbnail's
+        { let _one = lock(&self.edit); for old in listed(&dir) { let o = name(&old); if (o.starts_with("thumbnail.") || o.starts_with("thumbnail-old")) && old.is_file() { let mut i = 1; let to = loop { let p = dir.join(format!("old-thumbnail{}{}", if i == 1 { String::new() } else { format!("-{i}") }, split(&o).1)); if !p.exists() { break p } i += 1 }; fs::rename(&old, to)? } }
           let part = dir.join(format!(".{n}.part")); fs::write(&part, data)?; fs::rename(part, dir.join(&n))? }
         self.written(id); Ok(n)
     }
@@ -217,8 +236,8 @@ fn long(s: &mut State, p: Option<&PathBuf>) -> Option<f64> { let p = p?; let m =
 fn describe(s: &mut State, p: &Project) -> Res<Value> {
     let id = &p.name; let mut thumbs = p.thumbs.clone(); thumbs.sort(); let thumb = THUMBS.iter().find_map(|t| thumbs.iter().find(|f| name(f).to_lowercase() == *t)).or(thumbs.first());
     let titles = if p.metadata.is_some() && p.broken.is_none() { metadata(&p.path)?["titles"].as_array().map_or(0, Vec::len) } else { 0 };
-    let mut updated = mtime(&fs::metadata(&p.path)?); for f in listed(&p.path) { updated = updated.max(mtime(&fs::metadata(f)?)) }
-    let (action, step) = next(p); let meanwhile = if p.stage == 2 { work(p).map_or(Value::Null, |w| w.0) } else { Value::Null }; let public = if p.scheduled.is_some() || p.uploaded.is_some() { project::goes_public(p) } else { None }; let thumb = match thumb { Some(t) => Some(format!("/thumb/{}/{}?w=480&v={}", quote(id, ""), quote(&name(t), "/"), fs::metadata(t)?.mtime())), None => None };
+    let mut updated = mtime(&fs::metadata(&p.path)?); for f in listed(&p.path) { if let Ok(m) = fs::metadata(f) { updated = updated.max(mtime(&m)) } }
+    let (action, step) = next(p); let meanwhile = if p.stage == 2 { work(p).map_or(Value::Null, |w| w.0) } else { Value::Null }; let public = if p.scheduled.is_some() || p.uploaded.is_some() { project::goes_public(p) } else { None }; let thumb = thumb.and_then(|t| Some(format!("/thumb/{}/{}?w=480&v={}", quote(id, ""), quote(&name(t), "/"), fs::metadata(t).ok()?.mtime())));
     let mut d = p.json();
     for (k, v) in [("id", json!(id)), ("next", step.into()), ("action", action), ("meanwhile", meanwhile), ("edit_due", p.edit_due().into()), ("broll_due", p.broll_due().into()), ("thumb", json!(thumb)), ("duration", json!(long(s, p.last.as_ref().or(p.raws.first())))), ("has_mistakes", p.path.join("mistakes.txt").is_file().into()), ("has_cuts", p.path.join("cuts.txt").is_file().into()),
         ("titles_count", titles.into()), ("updated", iso(updated).into()), ("job", Value::Null), ("steps", steps(p)), ("todo", if p.yt.is_none() && p.last.is_some() && !(p.has_metadata() && !p.thumbs.is_empty()) { let (a, t) = details(p); json!({"action": a, "text": t}) } else { Value::Null }), ("public_at", json!(public.map(project::minute)))] { d[k] = v }
@@ -338,4 +357,12 @@ fn rename(from: &Path, to: &Path) -> std::io::Result<bool> { match put(from, to)
         assert_eq!(recorded("2026-12-28 12-32-11.mp4").unwrap(), "2026-12-28T12:32:11");
     }
     #[test] fn dates() { for (t, ok) in [("2026-11-12", true), ("2026-11-12T17:00", true), ("2026-11-12 17:00+05:00", true), ("2026-13-12", false), ("soon", false)] { assert_eq!(project::publish_date(t).is_some(), ok, "{t}") } assert_eq!(project::minute(project::publish_date("2026-11-12T17:00Z").unwrap()), "2026-11-12T17:00+00:00") }
+}
+
+#[cfg(test)] mod tests {
+    /// The samples of tests/test_x_length.py, so the app and the commands agree.
+    #[test] fn counts_like_x() {
+        let link = "https://youtu.be/abcdefghijk"; let see = format!("see {link}.");
+        for (t, n) in [("hello", 5), (link, 23), (&see, 28), ("🎬", 2), ("👨‍👩‍👧‍👦", 2), ("👍🏽", 2), ("❤️", 2), ("🇵🇰", 2), ("1️⃣", 2), ("🎬🎬", 4), ("it’s — ok", 9), ("…", 2), ("日本", 4), ("e\u{301}", 1)] { assert_eq!(super::x_length(t), n, "{t}") }
+    }
 }

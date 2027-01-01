@@ -24,16 +24,25 @@ fn check_settings(s: &Value) -> Res<()> {
     if !matches!(s["peer"]["role"].as_str(), None | Some("pc" | "laptop")) { return no("The role must be pc or laptop.") } let host = s["peer"].s("ssh_host"); if !host.is_empty() && !re!(r"^[A-Za-z0-9_][A-Za-z0-9_.@-]*$").is_match(host) { return no("That computer name can't be used.") } // it ends up in an ssh command line
     if !matches!(s["claude"]["permission_mode"].as_str(), None | Some("auto" | "acceptEdits" | "manual" | "dontAsk" | "plan" | "bypassPermissions")) { return no("Unknown permission mode.") } let model = s["claude"].s("model"); if model.starts_with('-') || !re!(r"^[A-Za-z0-9._\[\]-]*$").is_match(model) { return no("That model name can't be used.") } Ok(())
 }
-pub struct Config { file: PathBuf, pub data: PathBuf, pub cache: PathBuf, now: Mutex<Value> }
+/// What app.json says, or the defaults and why it can't be read. Nothing is deleted then: it may have said so.
+fn load_settings(file: &Path) -> (Value, Option<String>) {
+    let text = match fs::read(file) { Err(x) if x.kind() == std::io::ErrorKind::NotFound => Ok(b"{}".to_vec()), t => t.map_err(Fail::from) };
+    let read = text.and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|x| Fail::Broke(format!("It isn't valid JSON: {x}.")))).and_then(|v| { if !v.is_object() { return no("It isn't a JSON object.") } let s = merge(&defaults(), &v); check_settings(&s).map(|_| s) });
+    match read { Ok(s) => (s, None), Err(x) => { let mut s = defaults(); s["storage"]["delete_finished"] = false.into(); (s, Some(x.to_string())) } }
+}
+pub struct Config { file: PathBuf, pub data: PathBuf, pub cache: PathBuf, now: Mutex<(Value, Option<String>)> }
 impl Config {
     fn new(root: Option<&Path>) -> Self {
         let dir = |var: &str, usual: &str, name: &str| { let d = root.map_or_else(|| std::env::var(var).ok().filter(|v| !v.is_empty()).map_or_else(|| home(usual), |v| home(&v)), |r| r.join(name)); let _ = fs::create_dir_all(&d); d };
         let (config, data, cache) = (dir("PHANTOM_APP_CONFIG_DIR", "~/.config/phantom", "config"), dir("PHANTOM_APP_DATA_DIR", "~/.local/share/phantom-app", "data"), dir("PHANTOM_APP_CACHE_DIR", "~/.cache/phantom-app", "cache")); let file = config.join("app.json");
-        let saved = merge(&defaults(), &read_cache(&file)); let now = Mutex::new(if check_settings(&saved).is_ok() { saved } else { defaults() }); Config { file, data, cache, now }
+        let now = Mutex::new(load_settings(&file)); Config { file, data, cache, now }
     }
-    pub fn settings(&self) -> Value { lock(&self.now).clone() }
-    pub fn get(&self, part: &str) -> Value { lock(&self.now)[part].clone() }
-    pub fn update(&self, part: &Value) -> Res<Value> { check_settings(part)?; let mut n = lock(&self.now); let new = merge(&n, part); write_json(&self.file, &new, 2)?; *n = new; Ok(n.clone()) }
+    pub fn settings(&self) -> Value { lock(&self.now).0.clone() }
+    pub fn get(&self, part: &str) -> Value { lock(&self.now).0[part].clone() }
+    /// Why app.json can't be used, and where it is. Looked at again each time, so mending the file is enough.
+    pub fn trouble(&self) -> Option<(String, String)> { let mut n = lock(&self.now); if n.1.is_some() { *n = load_settings(&self.file) } n.1.clone().map(|why| (why, self.file.display().to_string())) }
+    /// A damaged file is never written over: what he had set would be lost.
+    pub fn update(&self, part: &Value) -> Res<Value> { check_settings(part)?; if let Some((_, file)) = self.trouble() { return clash(format!("The settings file is damaged, so nothing was changed. Fix or delete {file} first.")) } let mut n = lock(&self.now); let new = merge(&n.0, part); write_json(&self.file, &new, 2)?; n.0 = new; Ok(n.0.clone()) }
 }
 
 /// Hands every event to every open event stream.
@@ -55,7 +64,7 @@ impl Engine {
             publisher: autopilot::Publisher::new(data.join("announcements.json")), autopilot: autopilot::Autopilot::new(data.join("autopilot.json")), previews: previews::Previews::new(&cache, &data), updates: update::Updates::new(data.join("update.json")), peer: OnceLock::new(), config }
     }
     fn start(&'static self) {
-        library::finish_moves(); self.library.scan(); self.jobs.load(); self.sheets.status_jobs_lost(&self.jobs.every().iter().filter(|j| j["_meta"]["type"] == "short_status" && !j.b("_reported")).map(|j| j.s("project").to_string()).collect());
+        library::finish_moves(); self.library.scan(); self.jobs.load(); if !finished::on() { finished::call_off(false) } go("tidy", server::tidy); self.sheets.status_jobs_lost(&self.jobs.every().iter().filter(|j| j["_meta"]["type"] == "short_status" && !j.b("_reported")).map(|j| j.s("project").to_string()).collect());
         self.jobs.start(); self.publisher.recover(); self.sheets.start(); self.autopilot.start(); renders::start(); self.updates.start(); self.previews.cut_picks(); if let Some(p) = self.peer.get() { p.start() }
     }
     fn stop(&self) { if let Some(p) = self.peer.get() { p.stop() } self.previews.stop(); self.autopilot.stop(); self.sheets.stop(); self.jobs.stop() }
@@ -78,25 +87,27 @@ impl Engine {
     /// Queue the job a POST /api/jobs body describes. `internal`: the app's own upload and posts.
     pub fn submit(&'static self, spec: &Value, how: How) -> Res<Value> {
         let away = self.role_laptop() && !self.projects.is_dir(); // the folder is on the PC, which checks the name when it gets the job
-        let project = match &spec["project"] { v if !full(v) => None, Value::String(p) => { if !away { library::folder(p)?; } Some(p.as_str()) } _ => return no("The video must be a name.") }; let here = match spec.get("where") { None => false, Some(w) if w == "pc" => false, Some(w) if w == "local" => true, _ => return no("A job runs on the PC or here.") };
+        let project = match &spec["project"] { v if !full(v) => None, Value::String(p) => { if !away && how.meta["type"] != "announce" { library::folder(p)?; } Some(p.as_str()) } _ => return no("The video must be a name.") }; let here = match spec.get("where") { None => false, Some(w) if w == "pc" => false, Some(w) if w == "local" => true, _ => return no("A job runs on the PC or here.") };
         let wanted = spec["title"].as_str().filter(|t| !t.is_empty());
         let (kind, title, lane, command, needs_pc) = if spec["type"] == "claude" { let t = api::check_claude(spec)?; ("claude", wanted.unwrap_or(t.title).to_string(), "claude", format!("claude: {}", t.key), true) }
         else if spec["type"] == "command" {
             let c = api::check_command(&spec["argv"], how.internal)?; let (usual, line) = api::describe_command(&c, &spec["argv"]); if c.lane == "publish" && self.role_laptop() && !here { return no("The PC is offline. Publish when it's back.") }
-            if (c.group.as_str(), c.name.as_str()) == ("projects", "process") && let Some(p) = project { self.check_can_process(p)?; if !away { self.library.approve_cuts(p)? } self.autopilot.tried(p) } ("command", wanted.map_or(usual, Into::into), c.lane, line, c.needs_pc())
+            if (c.group.as_str(), c.name.as_str()) == ("projects", "process") && let Some(p) = project { self.check_can_process(p, spec.a("argv").iter().any(|a| a == "-f" || a == "--force"))?; if !away { self.library.approve_cuts(p)? } self.autopilot.tried(p) } ("command", wanted.map_or(usual, Into::into), c.lane, line, c.needs_pc())
         } else { return no("A job is a command or a task for Claude.") };
         Ok(self.jobs.submit(jobs::Submit { kind, title: cut(&title, 200), project: project.map(Into::into), lane: lane.into(), command, spec: spec.clone(), meta: how.meta, id: how.id, hidden: how.hidden, quiet: how.quiet, needs_pc: needs_pc && !here }))
     }
-    pub fn check_can_process(&self, project: &str) -> Res<()> { if self.jobs.active_for(project).iter().any(|j| j["_spec"].a("argv").iter().take(2).map(J::text).eq(["projects", "process"])) { no("This video is already being edited.") } else { Ok(()) } }
+    pub fn check_can_process(&self, project: &str, force: bool) -> Res<()> {
+        if !force && let Some(why) = library::finished(&self.projects.join(project)) { return clash(format!("This video {why}. Editing it again would replace the finished video with one without B-roll, so nothing was changed. To do it anyway, run this in a terminal in the video's folder: phantom projects process raw.mp4 -f")) }
+        if self.jobs.active_for(project).iter().any(|j| j["_spec"].a("argv").iter().take(2).map(J::text).eq(["projects", "process"])) { no("This video is already being edited.") } else { Ok(()) } }
     pub fn retry(&'static self, id: &str) -> Res<Value> {
         let j = self.jobs.get(id).ok_or(Fail::Gone)?; let project = j.s("project");
-        match j["_meta"].s("type") { "announce" => return no("It may already have gone out. Check it on the video's upload page."), "upload" => { if !matches!(j.s("status"), "failed" | "cancelled") { return no("Only a failed or stopped job can be run again.") } let again = self.publisher.upload(project, &j["_meta"]["body"])?; self.jobs.delete(id)?; return Ok(again) } _ => {} } // an upload goes through all checks again
-        if j["lane"] == "publish" && !j["started"].is_null() && j.s("command").starts_with("phantom publish") { return no("It may already have gone out. Check first, then start it again from All commands.") } if !project.is_empty() && j["title"] == "Edit the recording" { self.check_can_process(project)? } self.jobs.retry(id)
+        match j["_meta"].s("type") { "announce" => return no("It may already have gone out. Check it on the video's upload page."), "upload" => { if !matches!(j.s("status"), "failed" | "cancelled") { return no("Only a failed or stopped job can be run again.") } let again = self.publisher.upload(project, &j["_meta"]["body"])?; self.jobs.delete(id)?; return Ok(again) } "finished" => { if !matches!(j.s("status"), "failed" | "cancelled") { return no("Only a failed or stopped job can be run again.") } let again = finished::start()?; self.jobs.delete(id)?; return Ok(again) } _ => {} } // an upload goes through all checks again, and a deletion asks anew what's being worked on
+        if j["lane"] == "publish" && !j["started"].is_null() && j.s("command").starts_with("phantom publish") { return no("It may already have gone out. Check first, then start it again from All commands.") } if !project.is_empty() && j["title"] == "Edit the recording" { self.check_can_process(project, j["_spec"].a("argv").iter().any(|a| a == "-f" || a == "--force"))? } self.jobs.retry(id)
     }
     /// What a job really runs, where, with what environment and prompt.
     pub fn command_for(&self, j: &Value) -> Res<jobs::Run> {
         let spec = &j["_spec"]; let folder = j["project"].as_str().map(|p| self.projects.join(p)); if let Some(root) = &self.demo { return Ok(self.demo_command(root, j, folder)) } let mut env = jobs::environment();
-        if spec["type"] == "command" { return Ok(jobs::Run { argv: jobs::phantom(&spec["argv"]), dir: folder.unwrap_or_else(|| if self.projects.is_dir() { self.projects.clone() } else { repo().into() }), env, prompt: None }) }
+        if spec["type"] == "command" { return Ok(jobs::Run { argv: jobs::phantom(&spec["argv"]), dir: folder.filter(|_| j["_meta"]["type"] != "announce").unwrap_or_else(|| if self.projects.is_dir() && j["_meta"]["type"] != "announce" { self.projects.clone() } else { repo().into() }), env, prompt: None }) }
         let t = claude::task(spec.s("task")).ok_or(Fail::Gone)?; let session = j["_session"].as_str(); let answer = j.s("_answer"); if !answer.is_empty() && session.is_none() { return no("Claude's session is gone. Start the task again.") } for k in ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"] { env.remove(k); }
         // Recordings lie next to the projects, so sorting them needs the folder above too
         Ok(jobs::Run { argv: claude::argv(&self.config.get("claude"), if t.key == "organize" { &self.videos } else { &self.projects }, session.filter(|_| !answer.is_empty())), dir: repo().into(), env, prompt: Some(if answer.is_empty() { claude::prompt(t, folder.as_deref(), &self.projects, spec.s("prompt")) } else { claude::answer(answer) }) })
@@ -150,4 +161,10 @@ pub fn serve(demo: bool, port: Option<u16>) -> i32 {
     e().stop(); if let Some(r) = &e().demo { for j in e().jobs.active() { let _ = e().jobs.cancel(j.s("id")); } let t = std::time::Instant::now(); while t.elapsed().as_secs() < 6 && e().jobs.every().iter().any(|j| j["_pid"].as_i64().is_some_and(jobs::group_alive)) { std::thread::sleep(std::time::Duration::from_millis(100)) } let _ = fs::remove_dir_all(r); } 0
 }
 #[cfg(test)] mod tests { use super::*;
-    #[test] fn settings() { let d = defaults(); assert!(check_settings(&d).is_ok()); for (bad, why) in [(json!({"x": 1}), "Unknown setting: x"), (json!({"notify": {"daily": "yes"}}), "notify.daily has the wrong kind of value."), (json!({"peer": {"ssh_host": "-oProxy"}}), "That computer name can't be used."), (json!({"schedule_goal_per_week": 2.5}), "schedule_goal_per_week has the wrong kind of value.")] { assert_eq!(check_settings(&bad).unwrap_err().to_string(), why) } assert_eq!(merge(&d, &json!({"peer": {"role": "laptop"}, "old": 1}))["peer"], json!({"role": "laptop", "ssh_host": ""})) } }
+    #[test] fn settings() { let d = defaults(); assert!(check_settings(&d).is_ok()); for (bad, why) in [(json!({"x": 1}), "Unknown setting: x"), (json!({"notify": {"daily": "yes"}}), "notify.daily has the wrong kind of value."), (json!({"peer": {"ssh_host": "-oProxy"}}), "That computer name can't be used."), (json!({"schedule_goal_per_week": 2.5}), "schedule_goal_per_week has the wrong kind of value.")] { assert_eq!(check_settings(&bad).unwrap_err().to_string(), why) } assert_eq!(merge(&d, &json!({"peer": {"role": "laptop"}, "old": 1}))["peer"], json!({"role": "laptop", "ssh_host": ""})) }
+    #[test] fn damaged_settings_delete_nothing() {
+        let dir = std::env::temp_dir().join(format!("phantom-settings-{}", random(4))); let file = dir.join("app.json"); assert!(load_settings(&file).1.is_none() && load_settings(&file).0["storage"]["delete_finished"] == true);
+        for bad in ["", "{\"storage\": {\"delete_fin", "[]", "{\"storage\": {\"delete_finished\": \"no\"}}", "{\"storage\": true}", "{\"schedule_goal_per_week\": 99}"] { write_atomic(&file, bad.as_bytes(), None).unwrap(); let (s, why) = load_settings(&file); assert!(why.is_some() && s["storage"]["delete_finished"] == false, "{bad}") }
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

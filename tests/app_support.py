@@ -46,7 +46,7 @@ if module == "app.sheets_worker":
     sheet = os.path.realpath(root + "/sheet.json")   # two machines can share one
     fcntl.flock(turn := open(sheet + ".lock", "w"), fcntl.LOCK_EX)
     tabs = json.load(open(sheet))
-    done = []
+    done, kept = [], []
     for edit in asked["edits"]:
         if edit["field"] == "new row":
             if not any(all(row.get(k) == v for k, v in edit["key"].items()) for row in tabs["ideas"]):
@@ -54,10 +54,12 @@ if module == "app.sheets_worker":
             done.append(edit["id"]); continue
         for row in tabs[edit["tab"]]:
             if all(row.get(k) == v for k, v in edit["key"].items()):
+                there = row.get(edit["field"], "")
+                if there not in (*edit["old"], edit["value"]): kept.append({{"id": edit["id"], "value": there}}); continue
                 row[edit["field"]] = edit["value"]; done.append(edit["id"])
     with open(sheet + ".new", "w") as f: json.dump(tabs, f)
     os.replace(sheet + ".new", sheet)
-    print(json.dumps({{"written": done, "missing": [e["id"] for e in asked["edits"] if e["id"] not in done], **tabs}}))
+    print(json.dumps({{"written": done, "kept": kept, "missing": [e["id"] for e in asked["edits"] if e["id"] not in done and e["id"] not in [k["id"] for k in kept]], **tabs}}))
 else:
     print(open(root + "/channel.json").read())
 """
