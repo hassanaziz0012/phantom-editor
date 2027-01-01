@@ -42,9 +42,6 @@ def generate_video_ai_summary(transcript_text: str) -> str:
     raw_str = str(raw_response).strip()
     print(f"\n[BrowserLLM Response]:\n{raw_str}\n", flush=True)
 
-    if "FATAL ERROR" in raw_str or "hard rate limit reached" in raw_str.lower():
-        raise RuntimeError(f"FATAL ERROR: ChatGPT hard rate limit reached: {raw_str}")
-
     try:
         parsed = parse_json_response(raw_str)
     except Exception as e:
@@ -113,9 +110,6 @@ def categorize_video(title: str, ai_summary: str, existing_categories: Union[Set
 
     raw_str = str(raw_response).strip()
     print(f"\n[BrowserLLM Categorization Response]:\n{raw_str}\n", flush=True)
-
-    if "FATAL ERROR" in raw_str or "hard rate limit reached" in raw_str.lower():
-        raise RuntimeError(f"FATAL ERROR: ChatGPT hard rate limit reached: {raw_str}")
 
     try:
         parsed = parse_json_response(raw_str)
@@ -254,8 +248,8 @@ def summarize_channel(
             except Exception as e:
                 logger.error("Failed to process '%s' (%s): %s", v.title, v.video_id, e)
                 err_msg = str(e).lower()
-                if "fatal error" in err_msg or "rate limit" in err_msg:
-                    logger.critical("Halting channel summarization due to fatal rate limit / error: %s", e)
+                if "rate limit" in err_msg:
+                    logger.critical("Halting channel summarization due to a rate limit: %s", e)
                     raise
                 if existing:
                     results.append(existing)

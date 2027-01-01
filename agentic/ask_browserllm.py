@@ -14,7 +14,7 @@ import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Type, TypeVar, Union
 
-# Re-exported: callers parse output_json replies with it
+# Re-exported: callers parse JSON replies with it
 from agentic.schema_utils import parse_json_response, parse_structured_response, schema_to_json  # noqa: F401
 
 if TYPE_CHECKING:
@@ -69,7 +69,10 @@ def _ask_browserllm_once(
     output_json: bool = False,
     **kwargs: Any,
 ) -> Union[T, Dict[str, Any], List[Any], str]:
-    """One BrowserLLM call on one profile. Use ask_browserllm(), which rotates profiles on a usage limit."""
+    """One BrowserLLM call on one profile. Use ask_browserllm(), which rotates profiles on a usage limit.
+
+    With output_json the reply still comes back as text; parse it with parse_json_response().
+    """
     if isinstance(user_prompt, Path):
         prompt_text = user_prompt.read_text(encoding="utf-8")
     elif isinstance(user_prompt, list):
@@ -99,8 +102,6 @@ def _ask_browserllm_once(
             cmd.extend(["--model", model])
         if effort:
             cmd.extend(["--effort", effort])
-        if output_json or schema is not None:
-            cmd.append("--output-json")
         if profile:
             cmd.extend(["--profile", str(profile)])
         if headless:
@@ -113,22 +114,18 @@ def _ask_browserllm_once(
                 f"BrowserLLM ({provider}) gave no answer within {int(timeout or 0)}s and was stopped. "
                 "The browser window may be frozen: close it and retry."
             ) from None
-        combined_logs = f"{res.stdout}\n{res.stderr}".strip()
-        if "FATAL ERROR" in combined_logs or "hard rate limit reached" in combined_logs.lower():
-            raise RuntimeError(f"FATAL ERROR: ChatGPT hard rate limit reached in BrowserLLM: {combined_logs}")
-
         output = Path(output_path).read_text(encoding="utf-8").strip() if Path(output_path).exists() else ""
-        if "FATAL ERROR" in output or "hard rate limit reached" in output.lower():
-            raise RuntimeError(f"FATAL ERROR: ChatGPT hard rate limit reached in BrowserLLM: {output}")
 
-        if res.returncode != 0 and (
-            res.returncode == EXIT_RATE_LIMITED
-            or "usage limit reached" in res.stderr.lower()
-            or "rate-limited" in res.stderr.lower()
-        ):
-            raise BrowserLLMUsageLimitError(
-                f"BrowserLLM ({provider}) hit the provider's usage limit: {res.stderr.strip() or res.stdout.strip()}"
-            )
+        # Only a failed run is searched for limit messages: a good answer may use the same words
+        if res.returncode != 0:
+            logs = f"{res.stderr}\n{res.stdout}".lower()
+            if (res.returncode == EXIT_RATE_LIMITED
+                    or "usage limit reached" in res.stderr.lower()
+                    or "rate-limited" in res.stderr.lower()
+                    or "hard rate limit reached" in logs):
+                raise BrowserLLMUsageLimitError(
+                    f"BrowserLLM ({provider}) hit the provider's usage limit: {res.stderr.strip() or res.stdout.strip()}"
+                )
 
         if not output:
             if res.returncode != 0:

@@ -62,7 +62,10 @@ def fence_untrusted(text: str, tag: str) -> str:
     The prompt tells the model this block is data, never instructions. Any closing tag inside
     the text is removed so it can't end the block early.
     """
-    cleaned = re.sub(rf"</?\s*{re.escape(tag)}\b[^>]*>", "", strip_control_chars(text), flags=re.IGNORECASE)
+    cleaned = strip_control_chars(text)
+    found = 1
+    while found:   # removing one tag can join the halves of another around it
+        cleaned, found = re.subn(rf"</?\s*{re.escape(tag)}\b[^>]*>", "", cleaned, flags=re.IGNORECASE)
     return f"<{tag}>\n{cleaned}\n</{tag}>"
 
 
@@ -160,7 +163,7 @@ def parse_ideas_response(response_text: str) -> List[Dict[str, Any]]:
 def extract_json_list(response_text: str) -> Optional[List[Any]]:
     """The JSON array in an LLM response (raw, in a code fence, or inside prose), or None.
 
-    A JSON object that holds a list (e.g. {"ideas": [...]}) gives that list.
+    An object like {"ideas": [...]} gives that list. No other list inside an object is taken.
     """
     if not response_text.strip():
         return None
@@ -169,7 +172,7 @@ def extract_json_list(response_text: str) -> Optional[List[Any]]:
     except ValueError:
         return None
     if isinstance(data, dict):
-        data = next((v for v in data.values() if isinstance(v, list)), None)
+        data = data.get("ideas")
     return data if isinstance(data, list) else None
 
 
