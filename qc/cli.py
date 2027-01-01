@@ -60,8 +60,14 @@ def main() -> None:
     args = p.parse_args()
 
     project = resolve(args.project)
+    if not project.is_dir():
+        sys.exit(f"❌ No such project folder: {project}")
     parts = {x for x in PARTS if getattr(args, x)} or set(PARTS)
     only = {x.strip() for x in (args.only or "").split(",") if x.strip()} or None
+    if only and "shorts" in parts:
+        unknown = only - {d.name.split("-", 1)[0] for d in suite.short_dirs(project)}
+        if unknown:
+            sys.exit(f"❌ No such Short in {project.name}: {', '.join(sorted(unknown))}")
     results = suite.run_project(project, parts, full=args.full, only=only, use_cache=not args.no_cache,
                                 video=Path(args.video) if args.video else None)
     print(suite.report(results, verbose=args.verbose))

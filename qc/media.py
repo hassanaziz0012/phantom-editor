@@ -22,7 +22,10 @@ class MediaError(RuntimeError):
 
 
 def _run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
-    return subprocess.run(cmd, capture_output=True, **kw)
+    r = subprocess.run(cmd, capture_output=True, **kw)
+    if r.returncode < 0:   # killed from outside (out of memory, a busy machine): says nothing about the file
+        raise MediaError(f"{cmd[0]} was killed by signal {-r.returncode}")
+    return r
 
 
 # ----- container and streams -----
