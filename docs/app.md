@@ -156,6 +156,15 @@ One click on a title uses it. **Undo** in the message puts the one before back. 
 `metadata.json` (`previousTitles`, the latest last), also after a restart: the list marks the previous one, and your own
 that aren't among the ideas are under "Titles it had before". Click one to use it again.
 
+## Clips to pick
+
+Every clip on the **Pick** side of Shorts gets a small video file of its own, so it plays without stops, also on the laptop.
+Phantom cuts it from `final-face.mp4`, or from `final.mp4` when there is no face-only video, as soon as the clip is in the
+sheet: a few seconds of work each, one at a time. Until it's there, the clip plays straight from the long video.
+
+The files are in `~/.cache/phantom-app/picks/`, not in the video's folder. They are about 10 MB each and there are 40 at
+most. One goes a day after you select or discard its clip. Your videos, `plan.json` and the finished Shorts are never touched.
+
 ## Memory
 
 It stays under 100 MB with everything open. A very heavy file (4K, or some screen recordings) first plays

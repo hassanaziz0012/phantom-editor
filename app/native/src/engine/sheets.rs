@@ -45,8 +45,6 @@ impl Sheets {
     /// (error, since when, waiting edits)
     pub fn trouble(&self) -> (Option<String>, Option<String>, usize) { let s = lock(&self.s); (s.error.clone(), s.failing.clone(), s.queue.len()) }
     pub fn clips(&self) -> Vec<Value> { let problems = lock(&self.s).problems.clone(); let mut v: Vec<Value> = self.rows("shorts").iter().filter(|r| !r.s("project").is_empty() && !r.s("clip id").is_empty()).map(|r| clip(r, &problems)).collect(); v.sort_by(|a, b| { let k = |c: &Value| (c.s("project").to_lowercase(), c["rank"].is_null(), c["rank"].as_f64().unwrap_or(0.)); k(a).partial_cmp(&k(b)).unwrap() }); v }
-    /// Videos with clips still to pick.
-    pub fn picking(&self) -> HashSet<String> { self.rows("shorts").iter().filter(|r| r.s("decision").is_empty() && matches!(r.s("status"), "" | "Candidate")).map(|r| r.s("project").to_string()).collect() }
     pub fn shorts(&self) -> Value { let c = self.clips(); self.envelope("clips", c) }
     /// The same idea can be in the sheet more than once: it's here once, and undecided for as long as one of its rows is. An answer goes to all of them.
     pub fn idea_list(&self) -> Vec<Value> {
@@ -142,14 +140,15 @@ impl Sheets {
 /// Queue one cell. A newer edit of the same cell replaces one that hasn't left yet.
 fn add(s: &mut State, tab: &str, key: Value, field: &str, value: &str, old: &str) { s.queue.retain(|q| q.b("sent") || !(q["tab"] == tab && q["key"] == key && q["field"] == field)); s.queue.push(json!({"id": random(16), "tab": tab, "key": key, "field": field, "value": value, "old": old, "tries": 0})); s.edits += 1 }
 fn media(project: &str, p: &Path) -> Value { let Some(m) = fs::metadata(p).ok().filter(|m| m.is_file()) else { return Value::Null }; let Ok(rel) = p.strip_prefix(e().projects.join(project)) else { return Value::Null }; format!("{}?v={}", library::media_url(project, &rel.to_string_lossy()), m.mtime()).into() }
+/// The video picks are cut from. final.mp4's B-roll is made for a wide picture, so the face-only video comes first: the same cut, on the same clock. Without one, final.mp4 is all face.
+pub fn pick_from(dir: &Path) -> Option<PathBuf> { [FACE, "final.mp4"].iter().map(|f| dir.join(f)).find(|f| f.is_file()) }
 fn clip(r: &Value, problems: &serde_json::Map<String, Value>) -> Value {
     let (p, id) = (r.s("project"), r.s("clip id")); let safe = !p.contains('/') && !p.starts_with('.') && id.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-'); let dir = e().projects.join(p);
     let short = if safe { listed(&dir.join("shorts")).into_iter().find(|f| name(f).starts_with(&format!("{id}-"))).map_or(Value::Null, |f| media(p, &f.join("short.mp4"))) } else { Value::Null };
-    // What a pick plays. final.mp4's B-roll is made for a wide picture, so the face-only video comes first: the same cut, on the same clock. Without one, final.mp4 is all face
-    let source = match media(p, &dir.join(FACE)) { Value::Null => media(p, &dir.join("final.mp4")), v => v };
+    let from = pick_from(&dir); let source = from.as_ref().map_or(Value::Null, |f| media(p, f)); let parts = segments(r.s("source times")); let cut = from.and_then(|f| e().previews.pick(p, id, &f, &parts.iter().map(|s| (s.f("start").unwrap_or(0.), s.f("end").unwrap_or(0.))).collect::<Vec<_>>()));
     json!({"id": id, "project": p, "rank": number(&r["rank"]), "score": number(&r["score"]), "verdict": r.s("verdict"), "duration": number(&r["duration (s)"]), "decision": r.s("decision"), "status": r.s("status"), "title": r.s("title"), "hook_line": r.s("hook line"),
         "scores": {"hook": number(&r["hook"]), "alone": number(&r["alone"]), "payoff": number(&r["payoff"]), "pull": number(&r["pull"])}, "idea": r.s("idea"), "reason": r.s("reason"), "transcript": r.s("transcript"), "source_times": r.s("source times"), "broll": r.s("b-roll"), "long_url": r.s("long video url"),
-        "posted_urls": re!(r"https?://[^\s,]+").find_iter(r.s("posted urls")).map(|m| m.as_str()).collect::<Vec<_>>(), "publish_date": r.s("publish date"), "notes": r.s("notes"), "media": short, "source_media": source, "segments": segments(r.s("source times")), "problem": problems.get(&format!("{p}/{id}"))})
+        "posted_urls": re!(r"https?://[^\s,]+").find_iter(r.s("posted urls")).map(|m| m.as_str()).collect::<Vec<_>>(), "publish_date": r.s("publish date"), "notes": r.s("notes"), "media": short, "preview": cut, "source_media": source, "segments": parts, "problem": problems.get(&format!("{p}/{id}"))})
 }
 /// {clip: why} from the "❌ <clip> not approved: ..." blocks of `phantom shorts status`.
 fn refusals(output: &str) -> HashMap<String, String> {
