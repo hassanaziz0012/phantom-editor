@@ -1,7 +1,7 @@
 //! Smaller copies of videos.
 //! - Previews of finished videos and Shorts, so the laptop can play them while the PC is off. The PC makes them in its cache
 //!   folder, one at a time at idle priority, not while a heavy job runs, and only while a laptop has asked for anything in
-//!   the last few days. The laptop downloads them into its own cache.
+//!   the last few days. The laptop downloads them into its own cache, and a paired phone plays them when it's on mobile data.
 //! - Picks: each clip he can still pick as a Short, cut out of the long video. Played from the long video itself, a clip stops
 //!   for a moment where it jumps from one part to the next, and it's far more to read and decode. Made as soon as a clip is
 //!   there, kept for a day after he decided. The laptop downloads these too.
@@ -45,7 +45,7 @@ impl Previews {
     pub fn new(cache: &Path, data: &Path) -> Self { let mut p = Previews { dir: cache.join("previews"), light: cache.join("light"), picks: cache.join("picks"), data: data.into(), stopping: false.into(), making: Default::default(), cut: Default::default() }; for d in [&p.dir, &p.light, &p.picks] { let _ = fs::create_dir_all(d); }
         for f in listed(&p.picks) { if name(&f).ends_with(".part") { let _ = fs::remove_file(f); } else if name(&f).ends_with(".json") { let n = read_cache(&f); if local(&p.picks, n.s("rel")).is_some() { p.cut.get_mut().unwrap().insert(n.s("rel").into(), n["source"].clone()); } } } p }
     pub fn stop(&self) { self.stopping.store(true, Relaxed) }
-    pub fn wanted(&self) -> bool { unix() - read_cache(&self.data.join("peer-laptop.json")).f("at").unwrap_or(0.) < 3. * 86400. }
+    pub fn wanted(&self) -> bool { unix() - read_cache(&self.data.join("peer-laptop.json")).f("at").unwrap_or(0.) < 3. * 86400. || e().phones.lately() }
     pub fn copy(&self, rel: &str) -> Option<PathBuf> { local(&self.dir, rel).or_else(|| local(&self.picks, rel)) }
     /// (name, path) of every finished video, newest first.
     fn sources(&self) -> Vec<(String, PathBuf)> {
@@ -118,6 +118,8 @@ pub fn want(url: &str) -> Res<Value> {
 }
 /// Copies not opened for a month, or whose video is gone, make room.
 fn tidy(dir: &Path) { for f in listed(dir) { if name(&f).ends_with(".json") { let n = read_cache(&f); let copy = f.with_extension("mp4"); let old = fs::metadata(&copy).is_ok_and(|m| unix() - m.atime().max(m.mtime()) as f64 > 30. * 86400.); if old || !e().projects.join(n.s("rel")).is_file() { let _ = fs::remove_file(copy); let _ = fs::remove_file(f); } } else if name(&f).ends_with(".part") { let _ = fs::remove_file(f); } } }
+/// The preview of a finished video or a Short, for a phone on a slow line.
+pub fn small(id: &str, rel: &str) -> Res<PathBuf> { let f = library::file(id, rel)?; let (v, rel) = (&e().previews, format!("{id}/{rel}")); if note(&v.dir, &rel)["source"] == source(&fs::metadata(f)?, &[]) { local(&v.dir, &rel) } else { None }.ok_or(Fail::Gone) }
 pub fn light(id: &str, rel: &str) -> Res<PathBuf> { let f = library::file(id, rel)?; light_copy(&format!("{id}/{rel}"), &f).ok_or(Fail::Gone) }
 /// The file of a pick, by hash of its name, so nothing from the address is opened.
 pub fn pick_file(project: &str, id: &str) -> Res<PathBuf> { local(&e().previews.picks, &pick_name(project, id)).ok_or(Fail::Gone) }

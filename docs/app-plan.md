@@ -56,9 +56,11 @@ Rules that keep it light:
 | `engine/renders.rs` | How far the B-roll renders are, from the file `broll_kit/progress.py` writes |
 | `engine/update.rs` | The daily look for a release, and starting `app/shell/update-app.sh` |
 | `engine/peer.rs`, `previews.rs` | Laptop <-> PC: tunnel, gateway, small previews, light copies, and the clips to pick Shorts from |
+| `engine/phone.rs` | The door for phones: pairing, signatures, what a phone may not do |
 | `app/demo.py` | Demo mode: fake projects, sheets, numbers and jobs; touches nothing real |
 | `app/shell/` | Icon, launcher entry, systemd unit, `install-app.sh`, `release-app.sh` (makes a release on GitHub), `update-app.sh` (installs one) |
 | `tests/test_app_update.py` | Releases and updates, against a stand-in for GitHub |
+| `tests/test_app_phone.py` | The door for phones, from the phone's side |
 | `tests/test_app_engine.py`, `test_app_link.py` | The engine, and two of them with a line that gets cut. `cargo test` in `app/native` runs the small ones |
 
 ## Commands
@@ -102,6 +104,9 @@ Project `id` = folder name (URL-encoded in paths). Times are ISO 8601 with offse
 `GET /api/recordings` -> `{"recordings": [{"file","recorded_at","size","has_mistakes","duration","writing","moving"}], "candidates": [project ids without raw]}`, `moving` = the video it's being copied into, or null (OBS files in ~/Videos, as in the organize-recordings skill).
 `GET /media/<id>/<path inside project>` file with Range. `GET /thumb/<id>/<path>?w=480` cached resized image.
 `POST /api/light` `{url}` (a `/media/` address) -> `{"ready": true}` or `{"making": true}`; the copy is then at `/light/<id>/<path>`, and `event: light` says when it's done.
+`GET /small/<id>/<path>` the small preview of a video, 404 when there's none. For phones on mobile data.
+`GET /api/phone` -> `{"phones": [{"id","name","paired","seen"}], "address", "open", "pairing": null or {"code","until"}, "problem"}`. Only for the window.
+`GET /api/phone/hello?challenge=` -> `{"name","version","proof"}`, `GET /api/phone/notices?after=<seconds since 1970>` -> `{"now","in_use","notices": [{"at","title","body","route"}]}`. Only for phones.
 `GET /api/events` server-sent events: `event: change`, `data: {"what": ["projects","shorts","ideas","channel","jobs","today","settings","peer"], "id": optional}`; `event: job` with `{"id","progress","progress_text","status"}` (at most 2 per second per job); `event: render` with `{"id", "render"}` when a B-roll render moves (every 2-3 s); `event: toast` with `{"title","body","route","level"}`.
 
 ### Writes
@@ -126,6 +131,8 @@ Project `id` = folder name (URL-encoded in paths). Times are ISO 8601 with offse
 | `POST /api/jobs` | Spec | `{"type":"command","argv":["projects","process","--raw","raw.mp4","-y"],"project":id?,"title"?,"where"?:"pc|local"}` or `{"type":"claude","task":"organize|shorts_plan|shorts_broll|long_broll|thumbnail|studio_analysis|custom","project"?,"prompt"?}` |
 | `POST /api/jobs/<id>/cancel`, `/retry`, `/answer` `{text}` , `DELETE /api/jobs/<id>` | | |
 | `PATCH /api/settings` | partial Settings | |
+| `POST /api/phone` | `{do: "pair|stop|remove", id?}` | Shows a code for a new phone, takes it back, or shuts a phone out |
+| `POST /api/phone/pair` | `{secret, name}` | From a phone with the code: gives it its id and key, once |
 | `POST /api/refresh` | `{what: "sheets|channel|status|sync"}` | |
 
 **Settings** `{"autopilot": {"refresh","process","plan_shorts","fetch_ideas"}, "notify": {"jobs","upload_window","underperforming","daily","daily_at": "10:30"}, "schedule_goal_per_week": 3, "claude": {"model": "", "permission_mode": "auto"}, "peer": {"role","ssh_host"}}`.
@@ -144,6 +151,11 @@ Project `id` = folder name (URL-encoded in paths). Times are ISO 8601 with offse
 
 **Two machines.** The laptop engine opens `ssh -N -L <port>:127.0.0.1:8765 <host>` and keeps it up. While the PC is reachable, the laptop window shows the PC's state and sends its actions there. While it isn't: last known state, Shorts and ideas picks go to the sheet, video files wait, heavy jobs wait as `waiting_pc`. The laptop never runs `projects status` with sheet sync: without the videos its folders look unfinished and would write wrong stages to the sheet.
 
+**Phones.** A second listener on port 8766, bound to the PC's Tailscale address and device, open only while a phone is paired or being paired. It serves the
+same API. Each request carries `X-Phantom-Phone` (its id), `-Time`, `-Once` (random, used once), `-Body` (SHA-256 of the body) and `-Sign`, the HMAC-SHA256 with the phone's key of method, path with query, time, once
+and body hash, each on a line. The code he types is 12 letters: 22 bits of the PC's Tailscale address and a 38-bit secret, good for 5 minutes, 5 tries and one phone. The phone checks the PC the same way (`hello`).
+`PHANTOM_APP_PHONE_AT=127.0.0.1:8766` puts the door somewhere else for tests.
+
 **Files.** No file sync. A recording filed on the laptop is moved into the PC's folder (copied in the background, then removed).
 
 ## Changed while building
@@ -154,4 +166,4 @@ Project `id` = folder name (URL-encoded in paths). Times are ISO 8601 with offse
 
 ## Not in the first draft
 
-Playing with music/volume per project, editing outlines with AI help, A/B thumbnail tests, LinkedIn / dev.to / Reddit research screens (reachable through All commands), TikTok / Reels, phone notifications, more than two machines.
+Playing with music/volume per project, editing outlines with AI help, A/B thumbnail tests, LinkedIn / dev.to / Reddit research screens (reachable through All commands), TikTok / Reels, more than two machines.
