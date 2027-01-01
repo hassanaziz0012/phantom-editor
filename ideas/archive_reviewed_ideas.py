@@ -22,10 +22,8 @@ from datetime import date
 from typing import List
 
 
-from ideas.export_ideas_to_sheet import IDEAS_SHEET_NAME, ensure_ideas_sheet_headers
+from ideas.export_ideas_to_sheet import ARCHIVE_SHEET_NAME, IDEAS_SHEET_NAME, ensure_ideas_sheet_headers
 from projects.google_sheet_utils import column_letter, escape_formula, get_sheets_service, get_spreadsheet_id
-
-ARCHIVE_SHEET_NAME = "Ideas Archive"
 
 
 def ensure_archive_sheet(service, spreadsheet_id: str, headers: List[str]) -> None:

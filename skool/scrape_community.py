@@ -156,7 +156,7 @@ async def scrape_community(
         print(f"[*] Target Community: {base_url} (Slug: {community_slug})")
         print(f"[*] Target Limit: {limit} posts")
 
-    async with scraper_page(headless=headless, port=port, profile_dir=profile_path, reuse_blank=True) as page:
+    async with scraper_page(headless=headless, port=port, profile_dir=profile_path) as page:
         if not quiet:
             print(f"[*] Navigating to: {base_url}")
         await page.goto(base_url, wait_until="domcontentloaded")

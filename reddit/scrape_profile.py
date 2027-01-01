@@ -40,7 +40,6 @@ from pydantic import BaseModel, Field
 
 from reddit.reddit_json import (
     MAX_LISTING_PAGE,
-    decode_response,
     flair_text,
     html_text_blocks,
     iso_timestamp,
@@ -614,12 +613,31 @@ async def fetch_optional(fetcher: RedditFetcher, url: str, what: str, quiet: boo
         return None
 
 
+async def fetch_about(fetcher: RedditFetcher, url: str, username: str, quiet: bool) -> Dict[str, Any]:
+    """The account's about.json data. While Reddit blocks .json it may be unavailable: then {}, with a warning,
+    so the posts and comments are still scraped."""
+    try:
+        data = await fetcher.get_json(url)
+        about = data.get("data") if isinstance(data, dict) else None
+        if about and "name" in about:
+            return about
+        problem = f"Reddit returned no account data for {url}"
+    except RuntimeError as e:
+        if "HTTP 404" in str(e):
+            raise RuntimeError(f"u/{username} not found: the account is deleted, shadowbanned, or never existed") from e
+        problem = str(e)
+    if not fetcher.json_blocked:
+        raise RuntimeError(problem)
+    log(f"[!] Warning: couldn't get the account details: {problem}", quiet)
+    return {}
+
+
 async def fetch_sidebar(fetcher: RedditFetcher, username: str, quiet: bool) -> Dict[str, Any]:
     """Followers, contributions and the other sidebar stats, which only the profile page shows."""
     status, html = await fetcher.get(f"{REDDIT}/user/{username}/")
     if status != 200:
         log(f"[!] Warning: profile page returned HTTP {status}; skipping sidebar stats", quiet)
-        return {"stats": {}, "followers": None, "cake_day": None}
+        return {"stats": {}, "followers": None, "cake_day": None, "total_posts": None, "total_comments": None}
     sidebar = await fetcher.page.evaluate(PROFILE_SIDEBAR_JS, html)
 
     status, html = await fetcher.get(f"{REDDIT}/svc/shreddit/profiles/{username}/profile-contributions-modal")
@@ -701,13 +719,10 @@ async def scrape_profile(
 
             # The account lookup and "who am I" don't depend on each other, so they go out together
             about_url = json_url(f"{REDDIT}/user/{username}/about")
-            (status, text), me = await asyncio.gather(
-                fetcher.get(about_url),
+            about, me = await asyncio.gather(
+                fetch_about(fetcher, about_url, username, quiet),
                 fetch_optional(fetcher, json_url(f"{REDDIT}/api/me"), "the logged-in account", quiet),
             )
-            if status == 404:
-                raise RuntimeError(f"u/{username} not found: the account is deleted, shadowbanned, or never existed")
-            about = decode_response(about_url, status, text)["data"]
             username = about.get("name") or username
 
             me = me or {}
@@ -717,7 +732,7 @@ async def scrape_profile(
                 log("[!] Warning: Chrome isn't logged in to Reddit; some data may be missing", quiet)
 
             account = to_account(username, about, is_self)
-            log(f"[*] Found u/{account.username} ({account.total_karma} karma){' — your own account' if is_self else ''}", quiet)
+            log(f"[*] Found u/{account.username} ({account.total_karma if about else 'unknown'} karma){' — your own account' if is_self else ''}", quiet)
 
             raw_posts: List[Dict[str, Any]] = []
             raw_comments: List[Dict[str, Any]] = []
