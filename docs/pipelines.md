@@ -14,7 +14,7 @@ flowchart LR
     S2 --> S3[3: Needs Recording]
     S3 --> S4[4: Recorded]
     S4 --> S5[5: B-roll]
-    S5 --> S6[6: Reviewed]
+    S5 --> S6[6: Needs Details]
     S6 --> S7[7: Ready to Schedule]
     S7 --> S8[8: Scheduled]
     S8 --> S9[9: Uploaded]
@@ -103,15 +103,15 @@ phantom projects status --json
 | **2** | **Needs Thumbnail** | No `thumbnail*` image, and either recorded (however far it is after that) or scripted: an `outline.md` whose `# Hook` and `# Outline` sections both have text, and which contains a `[LIKE / SUBSCRIBE]` marker where the video asks viewers to engage. An `.excalidraw` presentation is optional, since B-roll is generated from the outline. | Design the thumbnail (e.g. `thumbnail.png`). |
 | **3** | **Needs Recording** | Scripted, with a thumbnail; no recording. | Record the video so it delivers on the thumbnail, and save it as `raw.mp4`. |
 | **4** | **Recorded** | The recording, `raw.mp4`, and a thumbnail are present; no `final.mp4`. Only a video named `raw` counts: reference clips, B-roll and other videos in the folder are ignored. | Run `phantom projects process`. |
-| **5** | **B-roll** | `final.mp4` exists without B-roll: there's no `final-face.mp4` next to it, which is where the render keeps the face-only video when it delivers. Also a video whose B-roll is settled but that has no title yet. | Run the `excalidraw-broll` skill, or skip it with `phantom projects skip-broll <project>`. |
-| **6** | **Reviewed** | B-roll made or skipped, with a title and a thumbnail; `metadata.json` has one of `titles`, `description`, `tweetTemplate`, `recommendations` and `timestamps` absent, blank or a placeholder (the default tweet template), no `resources` list, or a blank resource `url`. | Fill in the missing keys, or fill in the resource URLs. |
+| **5** | **B-roll** | `final.mp4` exists without B-roll: there's no `final-face.mp4` next to it, which is where the render keeps the face-only video when it delivers. | Run the `excalidraw-broll` skill, or skip it with `phantom projects skip-broll <project>`. |
+| **6** | **Needs Details** | B-roll made or skipped, with a thumbnail; `metadata.json` is missing, or has one of `title`, `titles`, `description`, `tweetTemplate`, `recommendations` and `timestamps` absent, blank or a placeholder (the default tweet template), no `resources` list, or a blank resource `url`. | Create `metadata.json`, fill in the missing keys, or fill in the resource URLs. |
 | **7** | **Ready to Schedule** | `final.mp4` + complete `metadata.json` (all required keys) + thumbnail image present. | Ready for YouTube upload (`phantom publish yt`) or set publishDate in `metadata.json`. |
 | **8** | **Scheduled** | Ready to Schedule, with a `publishDate` in `metadata.json`. An unfinished project with a `publishDate` stays at its real stage, with the date added to its next step. | Upload video to YouTube (`phantom publish yt`), which schedules it to go public on that date. |
 | **9** | **Uploaded** | `metadata.json` contains a valid YouTube URL, and Shorts have been built from it. | 🎉 Pipeline complete! |
 | **10** | **Needs Repackaging** | 48h after publish, its first 2 days' CTR was below the channel's 28-day CTR. A post-upload flag, so it isn't counted in "Stage n/8". | Rework the title & thumbnail on YouTube, or skip it with `phantom meta skip-repackage <project>`. |
 | **11** | **Repurpose** | Uploaded, but no Shorts built from it yet: no clip folder under `shorts/` (a `shorts/plan.json` alone doesn't count). A post-upload flag; Needs Repackaging comes first when a video needs both. List them with `phantom projects status --repurpose`. | Run the `repurpose-shorts` skill on it. It moves to **Uploaded** once `phantom shorts make` has rendered at least one clip. |
 
-A stage never claims something that isn't there. A video without a thumbnail stays at **Needs Thumbnail** however far the rest is, and moves straight to where its files are once it has one; without a title it can't be **Reviewed**. It can still be edited and get its B-roll meanwhile: those go by the files, and the next step says what's left.
+A stage never claims something that isn't there. A video without a thumbnail stays at **Needs Thumbnail** however far the rest is, and moves straight to where its files are once it has one; without a title or any other detail it stays at **Needs Details**. It can still be edited and get its B-roll meanwhile: those go by the files, and the next step says what's left.
 
 ### Skipping the B-roll
 
@@ -140,7 +140,7 @@ While a video needs repackaging, every `status` run compares its live YouTube ti
 ------------------------------------------------------------------------------
 📊 PIPELINE OVERVIEW & STATS
  Total Projects: 1
- New: 0 | Needs thumbnail: 1 | Needs recording: 0 | Recorded: 0 | B-roll: 0 | Reviewed: 0 | Ready: 0 | Scheduled: 0 | Uploaded: 0 | Repackage: 0
+ New: 0 | Needs thumbnail: 1 | Needs recording: 0 | Recorded: 0 | B-roll: 0 | Needs details: 0 | Ready: 0 | Scheduled: 0 | Uploaded: 0 | Repackage: 0
  ⚡ Action Required: 1 video(s) in progress / awaiting next steps
 ==============================================================================
 ```

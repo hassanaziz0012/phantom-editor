@@ -107,7 +107,7 @@ pub fn analyze(dir: &Path) -> Project {
     p.broll_started = broll.is_some_and(|b| p.last.as_ref().is_none_or(|l| at(&b) >= at(l))); // older than final.mp4, it belongs to a cut that was replaced
     decide(&mut p); p
 }
-/// A stage never claims something that isn't there: nothing is past Needs Thumbnail without a thumbnail, or Reviewed without a title.
+/// A stage never claims something that isn't there: nothing is past Needs Thumbnail without a thumbnail, or past Needs Details without a title and the rest.
 /// What can be done meanwhile goes by the files: edit_due and broll_due.
 fn decide(p: &mut Project) {
     let ready = p.last.is_some() && p.has_metadata() && !p.thumbs.is_empty(); let c = &p.check;
@@ -125,10 +125,9 @@ fn decide(p: &mut Project) {
         (2, "Needs Thumbnail", title(t.join(" AND ")))
     }
     else if p.broll_due() { (5, "B-roll", broll(p)) }
-    else if p.last.is_some() && !p.has_title() { (5, "B-roll", todo(p)) }
     else if ready && let Some(d) = &p.scheduled { (8, "Scheduled", title(format!("Upload video to YouTube (`phantom publish yt`); it goes public on {d} 🚀"))) }
     else if ready { (7, "Ready to Schedule", title("Upload video to YouTube (`phantom publish yt`) or set publishDate in metadata.json".into())) }
-    else if p.last.is_some() { (6, "Reviewed", todo(p)) }
+    else if p.last.is_some() { (6, "Needs Details", todo(p)) }
     else if !p.raws.is_empty() { (4, "Recorded", PROCESS.into()) }
     else if p.has_outline() { (3, "Needs Recording", "Record the video so it delivers on the thumbnail, and save it here as raw.mp4".into()) }
     else {
