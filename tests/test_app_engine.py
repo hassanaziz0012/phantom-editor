@@ -919,3 +919,11 @@ def test_a_light_copy_of_a_heavy_video(app):
     write(file, b"another recording")
     assert app.ask("GET", "/light/My%20video/raw.mp4")[0] == 404, "a copy of the old one isn't shown for the new one"
     assert app.ask("POST", "/api/light", {"url": "/media/nope/x.mp4"})[0] == 404
+
+
+def test_the_board_has_a_picture_of_every_stage_name():
+    """An empty column shows its name on its side, from a picture: app/native/ui/icons/stages.py makes them again after a rename."""
+    native = REPO / "app/native"
+    names = dict(re.findall(r'\((\d+), "([^"]+)", "', re.search(r"const STAGES.*?;\n", (native / "src/ui/videos.rs").read_text())[0]))
+    assert len(names) == 11
+    assert {n: re.search("<title>(.*?)</title>", (native / f"ui/icons/stage-{n}.svg").read_text())[1] for n in names} == names
