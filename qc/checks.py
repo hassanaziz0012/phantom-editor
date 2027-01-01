@@ -16,7 +16,6 @@ from pathlib import Path
 import numpy as np
 
 from qc import media
-from qc.media import MediaError
 
 PASS, WARN, FAIL, SKIP = "PASS", "WARN", "FAIL", "SKIP"
 

@@ -14,7 +14,6 @@ import time
 import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
-from urllib.parse import quote
 
 import pytest
 

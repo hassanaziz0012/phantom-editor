@@ -9,7 +9,7 @@ import pytest
 
 from qc import checks as C
 from qc import cli, suite
-from qc.checks import FAIL, PASS, SKIP
+from qc.checks import FAIL, PASS
 from tests.conftest import ffmpeg
 
 
