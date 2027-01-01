@@ -366,6 +366,20 @@ def short(app, n):
     return next(c for c in app.get("/api/shorts")["clips"] if c["id"] == f"b{n}")
 
 
+def test_a_pick_plays_the_face_only_video(sheet):
+    """final.mp4's B-roll is made for a wide picture: a clip that's still to pick shows only the face."""
+    folder = sheet.projects / NAME
+    (folder / "final-face.mp4").unlink(missing_ok=True)
+    write(folder / "final.mp4", b"wide")
+    plays = lambda n: (short(sheet, n)["source_media"] or "").split("?")[0]
+    assert plays(1) == "/media/My%20video/final.mp4", "no B-roll yet: final.mp4 is all face"
+    write(folder / "final-face.mp4", b"face")
+    assert plays(1) == "/media/My%20video/final-face.mp4", "also for a clip that was already there"
+    assert sheet.ask("GET", short(sheet, 1)["source_media"], raw=True) == (200, b"face")
+    write(folder / "shorts/b2-clip/short.mp4", b"made")
+    assert short(sheet, 2)["media"].startswith("/media/My%20video/shorts/b2-clip/short.mp4"), "a finished one plays itself"
+
+
 def test_edits_show_at_once_and_survive(sheet):
     (sheet.fake / "sheet-down").touch()
     edit = lambda n, body: sheet.ask("PATCH", f"/api/shorts/My%20video/b{n}", body)

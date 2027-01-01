@@ -218,7 +218,8 @@ impl Peer {
         let rel = p[1..].join("/"); if !matches!(method, "GET" | "HEAD") { return None } let thumb = p[0] == "thumb"; let saved = self.dir().join(format!("thumb-{}", &hex(&Sha256::digest(full))[..24])); let kind = |t: String, b: Vec<u8>| Reply { status: 200, headers: vec![("Content-Type".into(), t), ("Content-Length".into(), b.len().to_string())], body: Body::Bytes(b) };
         if let Some(r) = self.online() { match self.proxy(&r, method, full, h, &[]) { Ok(mut a) => { if thumb && a.status == 200 && let Body::Stream(s) = &mut a.body { let mut b = vec![]; if s.read_to_end(&mut b).is_ok() { let _ = fs::write(&saved, &b); let _ = fs::write(saved.with_extension("type"), head(&a.headers, "content-type").unwrap_or("image/jpeg".into())); a.body = Body::Bytes(b); return Some(a) } } else { return Some(a) } } Err(_) => { self.link.ring(); self.set_online(false) } } }
         if thumb { return Some(match fs::read(&saved) { Ok(b) => kind(fs::read_to_string(saved.with_extension("type")).unwrap_or("image/jpeg".into()), b), Err(_) => say(404, json!({"error": "The PC is off."})) }) }
-        Some(e().previews.copy(&rel).and_then(|f| file(&f, h, "no-cache").ok()).unwrap_or_else(|| say(503, json!({"error": "The PC is off and there is no preview of this video yet."}))))
+        let copy = e().previews.copy(&rel).or_else(|| e().previews.copy(&format!("{}final.mp4", rel.strip_suffix(super::project::FACE)?))); // the face-only video isn't here yet: the finished one is the same cut
+        Some(copy.and_then(|f| file(&f, h, "no-cache").ok()).unwrap_or_else(|| say(503, json!({"error": "The PC is off and there is no preview of this video yet."}))))
     }
 }
 fn pc_off() -> Reply { say(503, json!({"error": "The PC is off. The video files are on its disk, so this waits until it's back."})) }
