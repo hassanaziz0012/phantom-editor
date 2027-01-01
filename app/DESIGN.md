@@ -182,6 +182,8 @@ Keep the existing reduced-motion rule.
   the video to pick and File it. One that's still recording or being copied says so instead. What keeps him from sorting is a line under the title, never an empty screen.
 - **Change log** (Settings, for the new version and for the one he has): points in `--on-surface` with a `--on-surface-variant` bullet, 6 apart, wrapped lines
   under the words and not under the bullet. No badges or logos of what the app is made with.
+- **Storage** (Settings): the switch, and under it, lined up with its words, the two choices as 340 wide lists with one line on what the picked one costs. Then
+  one line with the totals and the 5 newest archived videos, each with a 32 high **Bring back**. The rest shows on a click.
 - **Empty stage** (Videos board): a 40 wide, 188 high strip on `--container`, corner 20, with its 0 and its name on its side in `--on-surface-variant`.
   It keeps its place, and is a full 248 column again as soon as a video is in it. The names are pictures (`ui/icons/stages.py`): the renderer can't turn text.
 - **Empty states:** one icon tile, one sentence, one button.

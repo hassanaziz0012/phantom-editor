@@ -170,6 +170,18 @@ sheet: a few seconds of work each, one at a time. Until it's there, the clip pla
 The files are in `~/.cache/phantom-app/picks/`, not in the video's folder. They are about 10 MB each and there are 40 at
 most. One goes a day after you select or discard its clip. Your videos, `plan.json` and the finished Shorts are never touched.
 
+## Storage
+
+Finished videos are put away by themselves, so the disk doesn't fill up: 30 days after they go public, or 90 for one that still waits for
+Shorts or a new thumbnail. They leave Videos and move to `YT Archive`. Copies and files Phantom can make again are deleted on the way. Nothing you
+put in a folder yourself is.
+
+**Settings → Storage** has the switch, how long to wait, what to do with recordings (keep them, keep smaller copies, or delete them), and the list
+of archived videos. **Bring back** puts one in Videos again with everything that was kept, and it then stays for another 30 days.
+
+It happens on the PC. The laptop shows and changes the PC's settings, while the PC is on. The details are in
+[Pipelines](pipelines.md#archiving-finished-videos-archivepy).
+
 ## Memory
 
 It stays under 100 MB with everything open. A very heavy file (4K, or some screen recordings) first plays

@@ -9,8 +9,8 @@ const MODES: [(&str, &str); 3] = [("auto", "Decide for itself, with safety check
 
 const ARCHIVE: &str = "/api/archive";
 const AGES: [(&str, &str); 4] = [("14", "14 days"), ("30", "30 days"), ("60", "60 days"), ("90", "90 days")];
-const KINDS: [(&str, &str, &str); 3] = [("keep", "Keep them as they are", "Only copies and files Phantom can make again are deleted. Nothing of yours is lost, and it frees about half."),
-    ("small", "Keep smaller copies", "The picture loses a little quality for good. Frees about 90%."), ("delete", "Delete the recording", "The raw recording is gone for good. A smaller copy of the finished video stays.")];
+const KINDS: [(&str, &str, &str); 3] = [("keep", "Keep them as they are", "Only deletes copies, and files Phantom can make again. Often frees close to half."),
+    ("small", "Keep smaller copies", "The originals go, so the picture loses a little quality for good. Frees most of the space."), ("delete", "Delete the recording", "It's gone for good, and the video can't be edited again. A smaller copy of the finished video stays.")];
 thread_local! { static ALL_AWAY: Cell<bool> = const { Cell::new(false) }; }
 const FEW: usize = 5;
 /// Storage is about the PC's disk, so on the laptop this shows and changes the PC's settings.

@@ -37,7 +37,7 @@ pub fn ended(j: &Value, output: &str) -> bool {
     e().publish("change", json!({"what": ["archive"]})); if j["status"] == "cancelled" { return true } let Some(last) = lines(output).into_iter().rev().find(|l| l.starts_with("Archived ")) else { return false }; if last.ends_with(" more to do.") { return true }
     // The last of a row speaks for all of them
     let day = unix() - 86400.; let new: Vec<Value> = videos().into_iter().filter(|v| when(v.s("at")).is_some_and(|t| t.timestamp() as f64 > day)).collect(); if new.is_empty() { return false }
-    let title = if let [v] = &new[..] { format!("Archived: {}", v.s("title")) } else { format!("Archived {} finished videos", new.len()) }; let freed = new.iter().filter_map(|v| v.f("freed")).sum::<f64>(); let body = format!("{} freed. Settings has the list, and brings them back.", size(freed));
+    let title = if let [v] = &new[..] { format!("Archived: {}", v.s("title")) } else { format!("Archived {} finished videos", new.len()) }; let freed = new.iter().filter_map(|v| v.f("freed")).sum::<f64>(); let body = format!("{} freed. You can bring them back in Settings.", size(freed));
     if e().config.get("notify").b("jobs") { e().notify.send(&format!("archive:{}", j.s("id")), &title, &body, Some("/settings"), "success") } else { e().notify.toast(&title, &body, Some("/settings"), "success") } false
 }
 fn size(b: f64) -> String { if b >= 1e9 { format!("{:.1} GB", b / 1e9) } else { format!("{:.0} MB", b / 1e6) } }
