@@ -91,6 +91,7 @@ It asks the desktop through `xdg-desktop-portal`, which GNOME and KDE bring alon
 | Full screen | | | `F11` |
 
 Text stays sharp, and the bar at the bottom shows how far you are and brings you back.
+Without `Ctrl`, one click of the wheel scrolls a page as far as in Chrome, and a touchpad as far as in GNOME's own apps (`CLICK` and `PAD` in `app/native/src/ui/zoom.rs`).
 Pinching on a touchpad does nothing: the window toolkit doesn't pass it on yet on Linux. Use `Ctrl` and two-finger scrolling.
 
 ## Reading while you record
