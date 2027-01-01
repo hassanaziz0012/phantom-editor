@@ -3,7 +3,7 @@
 Cut vertical Shorts out of a finished long-form project.
 
     phantom shorts make [<project>] [--count N] [--replan] [--only 1,b45_48h46] [--selected] [--face-x F]
-                        [--no-short-broll] [--cut-only] [--no-sheet] [--plan-only]
+                        [--no-short-broll] [--cut-only] [--force] [--no-sheet] [--plan-only]
 
 1. Two LLM passes over the project's sentences (from trimmed-1word.srt). Pass 1 finds every
    candidate clip (no fixed count; --count is only a hint). Pass 2 tightens, scores (hook,
@@ -13,13 +13,15 @@ Cut vertical Shorts out of a finished long-form project.
    --replan asks again. Clip numbers are ranks; every clip also has a stable ID (shorts/plan.py).
    Without --only / --selected, the clips ranked keep are rendered; --plan-only prints the ranking
    and every clip without rendering. Every clip is synced to the 'Short Videos' sheet tab
-   (shorts/sheet.py); --selected renders the rows marked Selected there.
+   (shorts/sheet.py); --selected renders the rows marked Selected there. A Short that is already on
+   YouTube is skipped unless --force; its upload record in meta.json is kept either way.
 2. Each clip is cut at word boundaries, each cut snapped to the real pause in final.mp4's audio
    (the transcript's word times can run into the next word), and composed at 1080x1920:
    - talking-head parts: a 9:16 crop of final-face.mp4 (or final.mp4 without B-roll) around the face
    - B-roll parts, from one of two sources:
      * per-Short B-roll (built by the shorts-broll skill, .claude/skills/shorts-broll): if
-       <clip>/broll/renders/broll.mp4 and broll/research/render-plan.json exist and the plan was
+       <clip>/broll/renders/broll.mp4 and the plan it was rendered from exist (render-plan.rendered.json
+       beside it, else broll/research/render-plan.json) and the plan was
        built for this clip's segments, the layout pieces come from the plan's beats (short time):
        "face" = face crop, "stacked" = broll.mp4 (top 1080x960) over the face crop,
        "broll" = full-screen broll.mp4. broll/renders/fx.m4a (SFX + BGM) is mixed under the voice.
@@ -57,6 +59,7 @@ from shorts import plan as plans
 from shorts import qc
 from shared.audio_filters import MONO_TO_STEREO, TRUE_PEAK_LIMITER
 from shared.hwenc import VAAPI_UPLOAD, run_ffmpeg_hw, vaapi_input_args, vaapi_ok, vaapi_video_args
+from shared.jsonio import write_json_atomic
 from shared.media import probe_duration
 from shared.paths import YT_PROJECTS_DIR
 from shared.srt import parse_srt
@@ -573,8 +576,12 @@ class ShortBroll:
 
 def load_short_broll(clip_dir: Path, segments: list[Segment]) -> ShortBroll | None:
     """The clip's own B-roll build, or None (with a warning if it's stale or unreadable)."""
-    plan_path = clip_dir / "broll" / "research" / "render-plan.json"
     video = clip_dir / "broll" / "renders" / "broll.mp4"
+    # The plan the video was rendered from: research/render-plan.json may have been rebuilt since. Renders from
+    # before the copy was kept only have that one.
+    plan_path = video.with_name("render-plan.rendered.json")
+    if not plan_path.is_file():
+        plan_path = clip_dir / "broll" / "research" / "render-plan.json"
     if not (plan_path.is_file() and video.is_file()):
         return None
     stale = "⚠️  shorts B-roll is stale (built for other segments): ignoring it; re-run the shorts-broll build"
@@ -866,13 +873,55 @@ def _render_clip(project: Path, segments: list[Segment], scenes, out: Path, face
 
 # ---------------------------------------------------------------- main
 
-def sync_sheet(project: Path, plan: dict) -> None:
+def sync_sheet(project: Path) -> None:
     """Best effort: a sheet problem never stops a render."""
     from shorts.sheet import print_summary, sync_project
     try:
-        print_summary(project, sync_project(project, plan), dry_run=False)
+        print_summary(project, sync_project(project), dry_run=False)
     except Exception as e:  # noqa: BLE001 - network, credentials, quota
         print(f"⚠️  Sheet not updated ({type(e).__name__}: {e}). Run `phantom shorts sync \"{project}\"` later.")
+
+
+def skip_uploaded(project: Path, chosen: list[tuple[int | None, dict]], force: bool) -> list[tuple[int | None, dict]]:
+    """The clips to render: without those already on YouTube (unless forced), or whose upload record is unreadable."""
+    out = []
+    for n, clip in chosen:
+        folder = plans.find_clip_dir(project, clip)
+        try:
+            video_id = plans.uploaded_id(plans.load_meta(folder))
+        except ValueError as e:
+            print(f"⚠️  {clip['id']}: skipped, {folder / 'meta.json'} is damaged ({e}), so there is no telling "
+                  "whether this Short is on YouTube. Fix or delete that file")
+            continue
+        if video_id and not force:
+            print(f"⚠️  {clip['id']}: skipped, already uploaded to YouTube ({video_id}). --force renders it again")
+            continue
+        out.append((n, clip))
+    return out
+
+
+def save_clip_meta(clip_dir: Path, meta: dict, rendered_over: bool = False) -> None:
+    """Writes a new meta.json, keeping what the old one knows about review and upload.
+
+    Rendering over an earlier short.mp4 (``rendered_over``) leaves a `rerendered` mark: a Short approved before
+    that needs approving again (the sheet sync and shorts/post.py look at it). Not once it's uploaded: the
+    video on YouTube is the one that counts then.
+    """
+    with plans.files_lock():
+        prev = plans.load_meta(clip_dir)   # read only now: a render takes minutes, and the upload may have ended
+        uploaded = plans.uploaded_id(prev)
+        if "youtube" in prev:
+            meta["youtube"] = prev["youtube"]
+        if uploaded or not meta.get("source_video_id"):
+            meta["source_video_id"] = prev.get("source_video_id") or meta.get("source_video_id")
+        meta["status"] = prev.get("status") or meta["status"]
+        if prev.get("rerendered"):
+            meta["rerendered"] = prev["rerendered"]
+        if rendered_over and not uploaded:
+            meta["rerendered"] = meta["render"]["mtime_ns"]
+            if meta["status"] == "approved":
+                meta["status"] = "pending_review"
+        write_json_atomic(clip_dir / "meta.json", meta)
 
 
 def make_project(project: Path, args, only: list[str] | None, titles: dict[str, str] | None = None) -> None:
@@ -894,21 +943,24 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
     planned = plan is None or args.replan
     if planned:
         plan = ask_for_plan(project, sentences, words, args.count, args.profile)
-        if plan_path.is_file():
-            shutil.copy(plan_path, shorts_dir / "plan.prev.json")
     else:
         vprint(f"📄 Reusing {plan_path} (pass --replan to pick clips again)")
-    changed = plans.assign_ids(plan, project)
-    for _, clip in plans.all_clips(plan):
-        if (titles or {}).get(clip["id"]) and titles[clip["id"]] != clip.get("title"):
-            clip["title"] = titles[clip["id"]]
-            changed = True
-    if changed or planned:
-        plans.save_plan(project, plan)
+    with plans.files_lock():
+        if not planned:
+            plan = plans.load_plan(project) or plan
+        elif plan_path.is_file():
+            shutil.copy(plan_path, shorts_dir / "plan.prev.json")
+        changed = plans.assign_ids(plan, project)
+        for _, clip in plans.all_clips(plan):
+            if (titles or {}).get(clip["id"]) and titles[clip["id"]] != clip.get("title"):
+                clip["title"] = titles[clip["id"]]
+                changed = True
+        if changed or planned:
+            plans.save_plan(project, plan)
     if args.plan_only or planned or not only or VERBOSE:   # --only/--selected already know what they render
         print_ranking(plan)
     if (planned or args.plan_only) and not args.no_sheet:
-        sync_sheet(project, plan)
+        sync_sheet(project)
 
     if only and args.selected:   # a Selected row whose clip left the plan (after --replan)
         known = {c.get("id") for _, c in plans.all_clips(plan)}
@@ -929,6 +981,8 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
         chosen = [(n, c) for n, c in plans.all_clips(plan) if n and c.get("verdict", "keep") == "keep"]
         print(f"Rendering the clips ranked keep: {', '.join(str(n) for n, _ in chosen) or 'none'}"
               " (pick others with --only or --selected)")
+    if not args.plan_only:
+        chosen = skip_uploaded(project, chosen, args.force)
     if not chosen:
         return
 
@@ -976,6 +1030,7 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
         if short_broll:
             vprint(f"   🎞  per-Short B-roll: {short_broll.video.relative_to(project)}"
                   f"{' + fx.m4a' if short_broll.fx else ''}")
+        rendered_over = (clip_dir / "short.mp4").is_file()
         # --cut-only: the cuts and meta.json only (what broll_kit/shorts/setup.py reads), no encode, no QC, no
         # face work. The B-roll flow composes the real short.mp4 afterwards (shorts-broll's finish.sh).
         layout = None if cut_only else render_clip(project, segments, scenes, clip_dir / "short.mp4", args.face_x,
@@ -1020,16 +1075,16 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
             if meta["layout"] is None:
                 meta["layout"] = []
                 meta["cut_only"] = True   # no short.mp4 yet: the next full run rewrites this meta.json
-            old.write_text(json.dumps(meta, indent=2, ensure_ascii=False))
-            plans.save_plan(project, plan)
+            save_clip_meta(clip_dir, meta)
+            plans.save_clip_dir(project, clip["id"], clip_dir.name)
             print(f"✂️  {clip['id']}  {clip_dir}  ({length:.0f}s, cuts only: meta.json written, no short.mp4)", flush=True)
             continue
         meta["render"] = render_stamp(clip_dir / "short.mp4")
         # Independent check of the rendered file: a face shot a few frames long (shorts/qc.py).
         flashes = qc.find_flashes(clip_dir / "short.mp4", qc.layout_times(meta))
         meta["qc"] = {"flashes": flashes}
-        (clip_dir / "meta.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False))
-        plans.save_plan(project, plan)
+        save_clip_meta(clip_dir, meta, rendered_over)
+        plans.save_clip_dir(project, clip["id"], clip_dir.name)
         rendered += 1
         if flashes:
             flashed.append(clip["id"])
@@ -1038,7 +1093,7 @@ def make_project(project: Path, args, only: list[str] | None, titles: dict[str, 
         else:
             print(f"✅ {clip['id']}  {clip_dir}  ({length:.0f}s)", flush=True)
     if rendered and not args.no_sheet:
-        sync_sheet(project, plan)
+        sync_sheet(project)
     if flashed:
         print(f"⚠️  {len(flashed)} Short(s) with a flash: {', '.join(flashed)}. Re-check: phantom shorts check")
 
@@ -1064,6 +1119,8 @@ def main() -> None:
                    help="Only cut: write each clip's meta.json (segments, word_starts, title...) and skip the "
                         "encode, the QC and the face work. For Shorts that get B-roll, which recompose short.mp4 "
                         "afterwards (shorts-broll). The sheet is not updated")
+    p.add_argument("-f", "--force", action="store_true",
+                   help="Also render Shorts that are already on YouTube (the uploaded video doesn't change)")
     p.add_argument("--no-sheet", action="store_true", help="Don't read or update the 'Short Videos' sheet tab")
     p.add_argument("--plan-only", action="store_true",
                    help="Plan and rank the clips and sync them to the sheet, without rendering")

@@ -25,7 +25,10 @@ directly, never `phantom publish yt`.
 Re-running is safe: Scheduled/Posted rows are skipped, a Short whose meta.json already has a
 video ID is never uploaded again (only its sheet row and link are fixed), and a missing or
 failed related-video link is retried. The next free slot follows the latest Publish date
-already in the tab, so a resumed batch keeps filling every window.
+already in the tab (or in meta.json, for an upload the sheet doesn't have yet), so a resumed batch
+keeps filling every window. Two runs at once take turns (shorts/sheet.py sheet_lock).
+
+An Approved Short that was rendered again since its approval isn't uploaded: its row goes back to Rendered.
 
 --reschedule moves every Scheduled Short that isn't public yet onto the current windows, in
 publish order, from the first free slot after now (or --start): it changes each video's
@@ -44,16 +47,20 @@ import random
 import re
 import sys
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+from shared.jsonio import write_json_atomic
 from shorts import drive
 from shorts import plan as plans
 from shorts import sheet as sheets
+from shorts.locks import Busy
 
 APPROVED = "Approved"
 SCHEDULED = "Scheduled"
+POSTED = "Posted"
 DEFAULT_TIME = "13:00-13:30,18:00-18:30"   # a random minute in each window every day, so the times look less automated
 LEAD = timedelta(minutes=30)   # a window must open at least this long from now (uploading and linking take minutes)
 DEFAULT_EVERY = 1
@@ -90,8 +97,12 @@ class Short:
     def youtube(self) -> dict:
         return self.meta.get("youtube") or {}
 
-    def save_meta(self) -> None:
-        (self.folder / "meta.json").write_text(json.dumps(self.meta, indent=2, ensure_ascii=False))
+    @property
+    def key(self) -> sheets.Key:
+        return self.project.name, self.clip_id
+
+    def update_meta(self, **fields) -> None:
+        self.meta = plans.update_meta(self.folder, **fields)
 
 
 # ---------------------------------------------------------------- inputs
@@ -125,7 +136,7 @@ def store_long_video_id(project: Path, video_id: str) -> None:
     path = project / "metadata.json"
     data = json.loads(path.read_text()) if path.is_file() else {}
     data["videoId"] = video_id
-    path.write_text(json.dumps(data, indent=4, ensure_ascii=False) + "\n")
+    write_json_atomic(path, data, indent=4)
 
 
 def _rank(text: str) -> int:
@@ -136,31 +147,54 @@ def _rank(text: str) -> int:
 
 
 def load_queue(rows: list[tuple[int, dict]], only: set[str] | None) -> list[Short]:
-    """Approved rows, by project then rank."""
+    """Approved rows, by project then rank. A Short with several rows is queued once."""
     out = []
+    seen: set[sheets.Key] = set()
+    handled = {sheets.row_key(r) for _, r in rows if r.get("status") in (SCHEDULED, POSTED)}
     for n, r in rows:
-        if r.get("status") != APPROVED or (only and r.get("project") not in only):
+        key = sheets.row_key(r)
+        if r.get("status") != APPROVED or (only and r.get("project") not in only) or key in seen:
             continue
+        seen.add(key)
         project = sheets.resolve_project(r["project"])
         folder = plans.find_folder(project, r["clip id"])
         meta = plans.load_meta(folder)
+        if key in handled and not plans.uploaded_id(meta):
+            print(f"⚠️  {r['clip id']}: skipped, another row of this Short is already Scheduled or Posted")
+            continue
         out.append(Short(n, project, r["clip id"], _rank(r.get("rank", "")), folder,
                          (r.get("title") or meta.get("title") or "").strip(), meta))
     return sorted(out, key=lambda s: (s.project.name, s.rank))
 
 
-def publish_time(r: dict) -> datetime | None:
-    """A row's Publish date ('YYYY-MM-DD HH:MM', local) as an aware datetime."""
-    text = (r.get("publish date") or "").strip()
+def _moment(text: str | None) -> datetime | None:
+    text = (text or "").strip()
     try:
         return datetime.fromisoformat(text).astimezone() if text else None
     except ValueError:
         return None
 
 
-def latest_publish_time(rows: list[tuple[int, dict]]) -> datetime | None:
-    times = [t for _, r in rows if r.get("status") in (SCHEDULED, "Posted") and (t := publish_time(r))]
-    return max(times, default=None)
+def publish_time(r: dict) -> datetime | None:
+    """A row's Publish date ('YYYY-MM-DD HH:MM', local) as an aware datetime."""
+    return _moment(r.get("publish date"))
+
+
+def taken_times(rows: list[tuple[int, dict]], exclude: set[sheets.Key] = frozenset()) -> list[datetime]:
+    """When every uploaded Short goes (or went) public, the clips in `exclude` aside. An upload whose row
+    wasn't updated yet still says Approved: its time is only in meta.json."""
+    out = []
+    for _, r in rows:
+        status = r.get("status")
+        if status not in (APPROVED, SCHEDULED, POSTED) or sheets.row_key(r) in exclude:
+            continue
+        t = publish_time(r) if status != APPROVED else None
+        if not t:
+            meta = plans.load_meta(plans.find_folder(sheets.resolve_project(r["project"]), r["clip id"]))
+            t = _moment(meta["youtube"].get("publish_at")) if plans.uploaded_id(meta) else None
+        if t:
+            out.append(t)
+    return out
 
 
 def parse_window(text: str) -> tuple[int, int]:
@@ -188,31 +222,32 @@ def _at(day: date, minute: int) -> datetime:
     return datetime(day.year, day.month, day.day, minute // 60, minute % 60).astimezone()
 
 
-def slot_windows(start: date, windows: list[tuple[int, int]], every: int, after: datetime):
+def slot_windows(start: date, windows: list[tuple[int, int]], every: int, after: datetime,
+                 taken: list[datetime] = ()):
     """(day, window) pairs, one per window on every --every'th day from start, whose window
-    opens after `after` (so a window that already holds a Short, or has begun, is skipped)."""
+    opens after `after` and holds none of the `taken` times."""
     day = start
     while True:
         for w in windows:
-            if _at(day, w[0]) > after:
+            if _at(day, w[0]) > after and not any(_at(day, w[0]) <= t <= _at(day, w[1]) for t in taken):
                 yield day, w
         day += timedelta(days=every)
 
 
-def slots(start: date, windows: list[tuple[int, int]], every: int, after: datetime):
+def slots(start: date, windows: list[tuple[int, int]], every: int, after: datetime,
+          taken: list[datetime] = ()):
     """One publish moment per free window, at a random minute of it."""
-    for day, w in slot_windows(start, windows, every, after):
+    for day, w in slot_windows(start, windows, every, after, taken):
         yield _at(day, random.randint(*w))
 
 
-def first_slot(args, rows: list[tuple[int, dict]], exclude: set[int] = frozenset()) -> tuple[date, datetime]:
-    """(start day, time every slot must open after): --start, else after now and the latest
-    Publish date in the tab (rows in `exclude` aside)."""
+def first_slot(args, taken: list[datetime]) -> tuple[date, datetime]:
+    """(start day, time every slot must open after): --start, else after now and the latest `taken` time."""
     now = datetime.now().astimezone() + LEAD
     if args.start:
         start = date.fromisoformat(args.start)
         return start, max(now, _at(start, 0) - timedelta(minutes=1))
-    latest = latest_publish_time([(n, r) for n, r in rows if n not in exclude])
+    latest = max(taken, default=None)
     after = max(now, latest) if latest else now
     return after.date(), after
 
@@ -389,12 +424,10 @@ def category_of(project: Path) -> str | None:
 
 # ---------------------------------------------------------------- sheet writes
 
-def write_row(service, sheet_id: str, headers: list[str], s: Short, values: dict) -> None:
-    col = {sheets._key(h): i for i, h in enumerate(headers)}
-    data = [{"range": sheets._a1(s.row, col[k]), "values": [[v]]} for k, v in values.items() if k in col]
-    service.spreadsheets().values().batchUpdate(spreadsheetId=sheet_id, body={
-        "valueInputOption": "RAW", "data": data,
-    }).execute()
+def write_row(service, sheet_id: str, s: Short, values: dict) -> None:
+    if sheets.write_values(service, sheet_id, {s.key: values}):
+        print(f"   ⚠️  {s.clip_id}: its row is gone from the sheet, so this wasn't saved there: "
+              + ", ".join(f"{k} = {v}" for k, v in values.items()))
 
 
 def short_url(video_id: str) -> str:
@@ -416,7 +449,7 @@ def print_plan(s: Short, when: datetime | None, related: str | None, issues: lis
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(description="Upload the Approved Shorts in the 'Short Videos' tab to YouTube, one per day.")
+    p = argparse.ArgumentParser(description="Upload the Approved Shorts in the 'Short Videos' tab to YouTube, scheduled.")
     p.add_argument("platform", choices=["yt", "youtube"], help="Only YouTube for now")
     p.add_argument("projects", nargs="*", help="Project folders or names (default: every project with Approved rows)")
     p.add_argument("--start", help="First publish day, YYYY-MM-DD (default: the first free window after now "
@@ -447,6 +480,15 @@ def main() -> None:
     if args.every < 1:
         sys.exit("--every must be at least 1")
 
+    try:
+        # Held from reading the rows to the last link, so a second run sees what this one uploaded
+        with nullcontext() if args.dry_run else sheets.sheet_lock():
+            run(args, windows)
+    except Busy as e:
+        sys.exit(f"❌ {e}")
+
+
+def run(args, windows: list[tuple[int, int]]) -> None:
     from projects.google_sheet_utils import get_sheets_service, get_spreadsheet_id
 
     only = {sheets.resolve_project(x).name for x in args.projects} or None
@@ -455,12 +497,20 @@ def main() -> None:
     headers = sheets._read_headers(service, sheet_id)
     rows = sheets.read_rows(service, sheet_id, headers)
     if args.reschedule:
-        return reschedule(args, service, sheet_id, headers, rows, only, windows)
+        return reschedule(args, service, sheet_id, rows, only, windows)
     queue = load_queue(rows, only)
 
     # Already uploaded but the sheet row wasn't updated (a crash between the two): never upload again
     resumed = [s for s in queue if s.youtube.get("video_id")]
     queue = [s for s in queue if not s.youtube.get("video_id")]
+    # Rendered again after the approval: nobody has seen the new version
+    unseen = [s for s in queue if s.meta.get("rerendered")]
+    queue = [s for s in queue if not s.meta.get("rerendered")]
+    for s in unseen:
+        print(f"⚠️  {s.clip_id}: not uploaded, it was rendered again after you approved it. "
+              "Watch the new version and approve it again")
+    if unseen and not args.dry_run and not args.test:   # the mark stays until the sheet sync or the next approval
+        sheets.write_values(service, sheet_id, {s.key: {"status": "Rendered"} for s in unseen})
     # Scheduled rows whose link didn't take
     unlinked = []
     for n, r in rows:
@@ -497,8 +547,9 @@ def main() -> None:
     if args.limit is not None:
         queue = queue[:args.limit]
 
-    start, after = first_slot(args, rows)
-    when = slots(start, windows, args.every, after)
+    taken = taken_times(rows)
+    start, after = first_slot(args, taken)
+    when = slots(start, windows, args.every, after, taken)
 
     if not queue and not resumed and not unlinked:
         print("Nothing to post: no Approved rows" + (f" for {', '.join(sorted(only))}" if only else "") + ".")
@@ -546,10 +597,10 @@ def main() -> None:
     from youtube_api.upload_video import get_authenticated_service
 
     youtube = get_authenticated_service()
-    run_real(studio, youtube, service, sheet_id, headers, queue, resumed, unlinked, when, long_ids, long_titles)
+    run_real(studio, youtube, service, sheet_id, queue, resumed, unlinked, when, long_ids, long_titles)
 
 
-def run_real(studio, youtube, service, sheet_id, headers, queue, resumed, unlinked, when, long_ids, long_titles) -> None:
+def run_real(studio, youtube, service, sheet_id, queue, resumed, unlinked, when, long_ids, long_titles) -> None:
     """Upload and schedule every queued Short first, then link them all to their long videos in one go.
 
     Phase 1 (uploads) stores each Short's video ID in meta.json with related_linked = false before anything
@@ -558,7 +609,7 @@ def run_real(studio, youtube, service, sheet_id, headers, queue, resumed, unlink
     """
     def finish(s: Short, publish_at: str) -> None:
         vid = s.youtube["video_id"]
-        write_row(service, sheet_id, headers, s, {
+        write_row(service, sheet_id, s, {
             "status": SCHEDULED,
             "publish date": publish_at[:16].replace("T", " "),
             "posted urls": short_url(vid),
@@ -574,21 +625,19 @@ def run_real(studio, youtube, service, sheet_id, headers, queue, resumed, unlink
         publish_at = next(when)
         print(f"\n#{s.rank} {s.clip_id}: {s.title}  →  {publish_at:%Y-%m-%d %H:%M}")
         vid = upload(youtube, s, publish_at, category_of(s.project))
-        s.meta["status"] = "scheduled"
-        s.meta["youtube"] = {
+        # first, so a crash after the upload never leads to a second upload
+        s.update_meta(status="scheduled", source_video_id=long_ids[s.project], rerendered=None, youtube={
             "video_id": vid,
             "url": short_url(vid),
             "publish_at": publish_at.isoformat(timespec="minutes"),
             "related_video_id": long_ids[s.project],
             "related_linked": False,
-        }
-        s.meta["source_video_id"] = long_ids[s.project]
-        s.save_meta()   # first, so a crash after the upload never leads to a second upload
+        })
         finish(s, s.youtube["publish_at"])
         done.append((s, publish_at))
 
     # Scheduled Shorts need no phone review any more
-    drive.cleanup_clips(service, sheet_id, {(s.project.name, s.clip_id) for s in [*resumed, *(d[0] for d in done)]})
+    drive.cleanup_clips(service, sheet_id, {s.key for s in [*resumed, *(d[0] for d in done)]})
 
     # Phase 2: every Short whose link isn't confirmed (just uploaded, resumed, or left over from an earlier run)
     by_video = {s.youtube["video_id"]: s for s in [*resumed, *(d[0] for d in done), *unlinked]
@@ -598,8 +647,8 @@ def run_real(studio, youtube, service, sheet_id, headers, queue, resumed, unlink
         print(f"\n🔗 Linking {len(by_video)} Short(s) to their long videos...")
 
         def saved(vid: str, ok: bool) -> None:
-            by_video[vid].meta["youtube"]["related_linked"] = ok
-            by_video[vid].save_meta()
+            s = by_video[vid]
+            s.update_meta(youtube={**s.youtube, "related_linked": ok})
 
         items = [(vid, long_ids[s.project], long_titles.get(long_ids[s.project])) for vid, s in by_video.items()]
         status = link_many(studio, items, on_done=saved)
@@ -613,13 +662,16 @@ def run_real(studio, youtube, service, sheet_id, headers, queue, resumed, unlink
           + (f". ⚠️ {failed} without a confirmed related video: re-run to retry." if failed else "."))
 
 
-def reschedule(args, service, sheet_id, headers, rows, only, windows) -> None:
+def reschedule(args, service, sheet_id, rows, only, windows) -> None:
     """Move the not-yet-public Scheduled Shorts onto the windows, keeping their order."""
     now = datetime.now().astimezone() + LEAD
     pending = []
+    moving: set[sheets.Key] = set()
     for n, r in rows:
         t = publish_time(r)
-        if r.get("status") == SCHEDULED and t and t > now and (not only or r.get("project") in only):
+        if (r.get("status") == SCHEDULED and t and t > now and (not only or r.get("project") in only)
+                and sheets.row_key(r) not in moving):
+            moving.add(sheets.row_key(r))
             project = sheets.resolve_project(r["project"])
             folder = plans.find_folder(project, r["clip id"])
             meta = plans.load_meta(folder)
@@ -630,7 +682,8 @@ def reschedule(args, service, sheet_id, headers, rows, only, windows) -> None:
         print("Nothing to reschedule: no Scheduled Short publishes after " + f"{now:%Y-%m-%d %H:%M}.")
         return
     pending.sort(key=lambda x: x[0])
-    start, after = first_slot(args, rows, exclude={s.row for _, s, _ in pending})
+    taken = taken_times(rows, exclude=moving)
+    start, after = first_slot(args, taken)
 
     from youtube_api.upload_video import get_authenticated_service
 
@@ -642,7 +695,7 @@ def reschedule(args, service, sheet_id, headers, rows, only, windows) -> None:
             status[item["id"]] = item["status"]
 
     plan = []
-    for (old, s, vid), (day, w) in zip(pending, slot_windows(start, windows, args.every, after)):
+    for (old, s, vid), (day, w) in zip(pending, slot_windows(start, windows, args.every, after, taken)):
         st = status.get(vid)
         if not st:
             sys.exit(f"❌ {s.clip_id}: video {vid} isn't on the channel. Nothing was changed.")
@@ -668,9 +721,8 @@ def reschedule(args, service, sheet_id, headers, rows, only, windows) -> None:
         youtube.videos().update(part="status", body={"id": vid, "status": body}).execute()
         stamp = new.isoformat(timespec="minutes")
         if s.folder and s.meta.get("youtube"):
-            s.meta["youtube"]["publish_at"] = stamp
-            s.save_meta()
-        write_row(service, sheet_id, headers, s, {"publish date": stamp[:16].replace("T", " ")})
+            s.update_meta(youtube={**s.youtube, "publish_at": stamp})
+        write_row(service, sheet_id, s, {"publish date": stamp[:16].replace("T", " ")})
         moved += 1
         print(f"  ✅ {s.clip_id} {vid}  →  {new:%Y-%m-%d %H:%M}")
     print(f"\n✅ {moved} rescheduled, {len(plan) - moved} unchanged.")
