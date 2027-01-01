@@ -15,9 +15,13 @@ Finished means all of this. Anything that's missing, unclear or can't be checked
   - every Short that was picked, rendered or approved in the Short Videos tab is public, rejected or discarded, and
     every rendered Short in the folder has a row there
   - it doesn't wait for a new title and thumbnail
+  - its posts and email went out in the app, or were dismissed there
+
+With "Delete finished videos" off in the app's Settings (or settings that can't be read), this only reports.
 
 The countdown starts when Phantom sees it, not when the last Short went out, so a video that was finished long ago
-gets the same days as a new one. If a video stops being finished (one more Short is picked), it starts over.
+gets the same days as a new one. If a video stops being finished (one more Short is picked), it starts over. So it does when
+the folder wasn't seen for SEEN_GAP: it may have been archived and brought back.
 
 What can be deleted is one folder directly inside YT Projects, see `delete_folder`.
 """
@@ -36,20 +40,22 @@ from pathlib import Path
 from typing import Any, Optional
 
 from projects.current_pipeline import REPACKAGE_STAGE, VideoProject, get_all_projects
-from shared.jsonio import read_cache, write_json_atomic
+from shared.jsonio import read_cache, read_json, write_json_atomic
 from shared.media import probe_duration
 from shared.paths import YT_PROJECTS_DIR
 from youtube_api.video_id import video_id_or_none
 
 DAYS = 7
-# In the project's folder: {"since": when the countdown started, "undecided": clips nobody decided on}. The app shows it
-# (app/native/src/engine/finished.rs).
+# In the project's folder: {"since": when the countdown started, "undecided": clips nobody decided on, "seen": the last
+# look at it}. The app shows it (app/native/src/engine/finished.rs).
 NOTE = ".phantom-finished.json"
 # His Keep: the app makes this file. To let go, it removes NOTE first and then this, so the days start over. Only the app
 # writes this one and only this script writes NOTE, so neither can undo what the other just did.
 KEEP = ".phantom-keep"
 # A folder on its way out has this name: out of sight at once, and finished off by the next run after a power cut
 DELETING = ".phantom-deleting-"
+# Not seen for this long, a countdown starts over
+SEEN_GAP = timedelta(days=2)
 # Someone still works on it
 QUIET = timedelta(days=2)
 LENGTH_TOLERANCE = 2.0   # seconds; YouTube gives whole ones
@@ -75,6 +81,35 @@ def app_dir(variable: str, usual: str) -> Path:
 def record_file() -> Path:
     """{"checked_at": the last check that worked, "deleted": [{name, title, url, at, size}]}, shown in the app's Settings."""
     return app_dir("PHANTOM_APP_DATA_DIR", "~/.local/share/phantom-app") / "finished.json"
+
+
+def app_settings() -> tuple[str, bool]:
+    """(this computer's role, whether finished videos may be deleted), from the app's settings. Without the file they may,
+    like in the app; with one that's damaged or says something unknown they may not."""
+    file = app_dir("PHANTOM_APP_CONFIG_DIR", "~/.config/phantom") / "app.json"
+    try:
+        settings = json.loads(file.read_text(encoding="utf-8"))
+        role = settings.get("peer", {}).get("role", "pc")
+        on = settings.get("storage", {}).get("delete_finished", True)
+    except FileNotFoundError:
+        return "pc", not os.path.lexists(file)
+    except (OSError, ValueError, AttributeError):
+        return "pc", False
+    return role, on is True and role in ("pc", "laptop")
+
+
+def unsent_posts(project: VideoProject, long_id: str) -> bool:
+    """Whether the app still has a post or email about this video that's neither sent nor dismissed, or can't tell.
+    The records are Publisher's (app/native/src/engine/autopilot.rs), by the folder's name at the upload."""
+    try:
+        records = read_json(app_dir("PHANTOM_APP_DATA_DIR", "~/.local/share/phantom-app") / "announcements.json", default={})
+        return any(
+            r["state"] != "up" or any(c["state"] not in ("sent", "dismissed") for c in r["channels"].values())
+            for name, r in records.items()
+            if name == project.name or video_id_or_none(r["url"]) in (long_id, None)
+        )
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return True
 
 
 def mounts() -> list[tuple[str, str]]:
@@ -226,6 +261,8 @@ def unfinished(project: VideoProject, channel: dict[str, dict], rows: list[dict]
             ids = {video_id_or_none(t) for t in re.split(r"[\s,]+", row.get("posted urls", ""))} - {None}
             if not any(is_public(channel.get(i), now) for i in ids):
                 return f"its Short \"{clip}\" isn't public on YouTube yet", 0
+            if video_id_or_none(row.get("long video url")) != long_id:
+                continue   # of an earlier video whose folder had this name
             public += 1
         elif status == "rejected" or decision == "discarded":
             pass
@@ -242,6 +279,8 @@ def unfinished(project: VideoProject, channel: dict[str, dict], rows: list[dict]
             return f"its Short {short.parent.name} isn't in the sheet", 0
     if project.stage_num == REPACKAGE_STAGE:
         return "it waits for a new title and thumbnail", 0
+    if unsent_posts(project, long_id):
+        return "it has posts or an email that aren't sent yet", 0
     return "", undecided
 
 
@@ -262,7 +301,7 @@ def read_shorts() -> list[dict]:
     from shorts.sheet import SHEET_NAME, _key, _read_headers, read_rows
     service, sheet_id = get_sheets_service(), get_spreadsheet_id(None)
     headers = _read_headers(service, sheet_id)
-    missing = [c for c in (*NEEDED_COLUMNS, "posted urls") if c not in {_key(h) for h in headers}]
+    missing = [c for c in (*NEEDED_COLUMNS, "posted urls", "long video url") if c not in {_key(h) for h in headers}]
     if missing:
         raise CantTell(f"the {SHEET_NAME} tab has no column {', '.join(missing)}")
     return [r for _, r in read_rows(service, sheet_id, headers)]
@@ -282,8 +321,8 @@ def _one_at_a_time():
         yield
 
 
-def _set_since(note: Path, since: Optional[str], undecided: int) -> None:
-    want = {"since": since, "undecided": undecided} if since else {}
+def _set_since(note: Path, since: Optional[str], undecided: int, now: datetime) -> None:
+    want = {"since": since, "undecided": undecided, "seen": now.isoformat(timespec="seconds")} if since else {}
     if want == read_cache(note):
         return
     if want:
@@ -294,9 +333,12 @@ def _set_since(note: Path, since: Optional[str], undecided: int) -> None:
 
 def run(now: datetime, skip: set[str] = frozenset(), dry_run: bool = False) -> None:
     root = projects_root()
-    role = read_cache(app_dir("PHANTOM_APP_CONFIG_DIR", "~/.config/phantom") / "app.json").get("peer")
-    if isinstance(role, dict) and role.get("role") == "laptop":
+    role, on = app_settings()
+    if role == "laptop":
         raise Unsafe("the videos are on the PC, which looks after them itself")
+    if not on:
+        print("Deleting finished videos is off in the app's Settings (or they can't be read): this only reports.")
+        dry_run = True
     if not dry_run:
         finish_off(root)
     # Links among them aren't looked at: what they point to isn't Phantom's
@@ -315,22 +357,28 @@ def run(now: datetime, skip: set[str] = frozenset(), dry_run: bool = False) -> N
         kept = os.path.lexists(keep)   # before the note, see KEEP
         said = read_cache(note)
         why, undecided = unfinished(p, channel, rows, now)
-        since = _when(said.get("since"))
+        since, seen = _when(said.get("since")), _when(said.get("seen"))
         if why:
             print(f"Stays     {p.name}: {why}.")
             if not dry_run:
-                _set_since(note, None, 0)
+                _set_since(note, None, 0, now)
             continue
         if kept:
             print(f"Stays     {p.name}: you keep it.")
             continue
-        if since is None or since > now:
+        if not on:
+            print(f"Stays     {p.name}: it's finished, but deleting is off.")
+            continue
+        if since is None or since > now or seen is None or not now - SEEN_GAP <= seen <= now:
             print(f"Countdown {p.name}: starts now, deleted in {DAYS} days.")
             if not dry_run:
-                _set_since(note, now.isoformat(timespec="seconds"), undecided)
+                _set_since(note, now.isoformat(timespec="seconds"), undecided, now)
             continue
         if not dry_run:
-            _set_since(note, said["since"], undecided)
+            try:
+                _set_since(note, said["since"], undecided, now)
+            except OSError as e:   # a full disk mustn't stop what makes room; at worst the days start over
+                print(f"Couldn't note the look at {p.name}: {e}")
         if since + timedelta(days=DAYS) > now:
             print(f"Countdown {p.name}: deleted on {since + timedelta(days=DAYS):%a %b %-d}.")
             continue
@@ -343,6 +391,9 @@ def run(now: datetime, skip: set[str] = frozenset(), dry_run: bool = False) -> N
             continue
         if os.path.lexists(keep):   # pressed a moment ago
             print(f"Stays     {p.name}: you keep it.")
+            continue
+        if not app_settings()[1]:   # the same
+            print(f"Stays     {p.name}: deleting was just switched off.")
             continue
         try:
             size = delete_folder(root, p.name, inodes[p.name])

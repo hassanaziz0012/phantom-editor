@@ -179,8 +179,10 @@ recording included. Nothing is kept and there is no trash. This happens on the P
 Until then the day shows on the video, on **Today** and in **Settings → Storage**. **Keep** saves the folder for as long as you like. **Don't keep**
 starts the seven days over.
 
-A video stays, with no end date, while it has no Shorts on YouTube, while a Short you picked isn't out yet, or while it needs a new title and thumbnail.
+A video stays, with no end date, while it has no Shorts on YouTube, while a Short you picked isn't out yet, while a post or email
+about it is neither sent nor dismissed, or while it needs a new title and thumbnail.
 Clips you never decided on don't hold it, but the countdown says how many there are. When YouTube or the sheet can't be reached, nothing is deleted.
+When Phantom hasn't seen the folder for two days (you archived it and put it back, or the PC was off), the seven days start over.
 
 The switch for all of it is in **Settings → Storage**. The exact rules are in [Pipelines](pipelines.md#deleting-finished-videos-delete_finishedpy).
 
