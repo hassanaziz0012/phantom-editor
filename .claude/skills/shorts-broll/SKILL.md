@@ -31,17 +31,8 @@ write full paths, or set `KIT=...` / `B=...` in the same command that uses them.
 
 ## Finalize the selected Shorts
 
-The user picks Shorts in the content calendar's **Short Videos** tab (Decision = Selected). When asked
-to finalize them:
-
-1. `phantom shorts make --selected --cut-only` (add the project to limit it to one). It cuts every Selected row
-   whose Status is Candidate: writes each clip's `meta.json` but no `short.mp4` (no encode, no QC, no sheet update;
-   the builder's `finish.sh` composes the real one with the B-roll). Note the clip IDs and folders it prints.
-   The sheet's Status becomes Rendered at step 3's `phantom shorts sync`, once `short.mp4` exists.
-2. Start one `shorts-broll-builder` agent per clip, all in one message, with `run_in_background: true`
-   and the prompt `Project: <project path>` / `Clip ID: <id>`. Don't build them here.
-3. When all have finished, `phantom shorts sync "<project>"` and report per Short: path, face / stacked / full
-   split, anything to check.
+The user picks Shorts in the content calendar's **Short Videos** tab (Decision = Selected). When asked to
+finalize them, follow *Stage B* of the `repurpose-shorts` skill.
 
 ## Token budget
 
@@ -76,8 +67,8 @@ to finalize them:
    says, and give the reason in your report.
 6. **Render + compose**: `bash $KIT/shorts/finish.sh "$B"`. It renders (through `heavy.sh`: one heavy job at a time across all Shorts and
    long-form B-roll, core 0 left free, so a queued render can wait a while), recomposes with `phantom shorts make --only <id> --no-sheet` and writes the switch sheet. It
-   returns within ~4 minutes: on `RUNNING` (exit 3) run the same command again; on exit 1 read the log tail
-   it prints; after a failed render, fix the cause and re-run with `--force` to retry even if no input changed.
+   returns within 100 s: on exit 3 (`RUNNING`, or `CHANGED` while it rendered) run the same command again;
+   exit 4 means the board has no B-roll beat, so nothing was composed; on exit 1 read the log tail it prints; after a failed render, fix the cause and re-run with `--force` to retry even if no input changed.
    make.py warns when the B-roll is stale (re-run setup and check).
 7. **Check the cut**: Read `$B/research/switch-sheet.jpg` once (frames of `short.mp4` just before and after
    every layout switch). Fix a broken switch, then re-run `finish.sh`.

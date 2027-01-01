@@ -25,7 +25,7 @@ def tag(n):
     return (n, LIST['items'][n - 1]) if LIST['items'] else None
 
 
-def s_listcard(c, n=1, sub='', sub_at=None, item_at=None, head_at=None, recap=False, check_x=975, **kw):
+def s_listcard(c, n=1, sub='', sub_at=None, item_at=None, head_at=None, recap=False, check_x=None, **kw):
     items = LIST['items']
     k = Sk(c, 'list%d' % (0 if recap else n), kw.get('prev_face', False), kw.get('next_face', False),
            face=kw.get('face', True))
@@ -35,6 +35,8 @@ def s_listcard(c, n=1, sub='', sub_at=None, item_at=None, head_at=None, recap=Fa
     cs = min(70, int(step - 6))
     fz = min(44, int(step * 0.74))
     nz = int(cs * 0.55)
+    if check_x is None:   # with the face square the big number sits further left: the ticks clear it
+        check_x = 860 if k.face and not recap else 975
     title = LIST['recap_title'] if recap else LIST['title']
     k.text('ttl', x0, 140, title, 46, t=head_at, color=INK if recap else GREY)
     k.underline('ttlu', x0, 205, min(620, len(title) * 23), t=head_at and head_at + 0.4,

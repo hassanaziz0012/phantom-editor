@@ -36,7 +36,9 @@ SKILL.md: one place per rule, no dates or stories.
 setup.sh makes `broll/` (HyperFrames project, kit scripts, symlinked node tools, fonts, SFX + peaks),
 `voice.m4a`, `words.txt`, a looped BGM, `face.mp4` (a stream copy of the face video, or a ~4 min
 background re-encode if its keyframes are over 1 s apart) and `pip.mp4` (the face square's 360x360 crop,
-~1 min). Re-running it on an older project only adds what is missing.
+~1 min). Re-running it on an older project only adds what is missing, unless the source video changed
+(`research/source.stamp`: its size and mtime), which remakes voice, BGM, face.mp4 and pip.mp4. Naming a BGM
+track remakes bgm.m4a.
 
 ## The face square in the kit
 

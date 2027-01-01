@@ -8,6 +8,8 @@
 set -euo pipefail
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 P="$(cd "$1" && pwd)"
+# not under heavy.sh yet: start again under it (heavy.sh sets HEAVY_ACTIVE, so this happens once)
+[ -n "${HEAVY_ACTIVE:-}" ] || exec bash "$KIT/heavy.sh" bash "$KIT/setup.sh" "$P" "${@:2}"
 B="$P/broll"
 SRC="$P/final.mp4"; [ -f "$P/final-face.mp4" ] && SRC="$P/final-face.mp4"
 for f in final.mp4 trimmed-1word.srt; do [ -f "$P/$f" ] || { echo "missing $P/$f"; exit 1; }; done
@@ -37,10 +39,19 @@ cp -n "$KIT"/assets/img/* "$B/assets/img/" 2>/dev/null || true   # blank.png: tr
 
 DUR=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$SRC")
 
+# a re-edit since the last setup: the face, voice and music files are the old video's
+if source_changed "$SRC"; then
+  echo "$(basename "$SRC") changed since this build: making face.mp4, pip.mp4, voice.m4a and bgm.m4a again"
+  # (a face encode of the old video still running finishes first, so it can't land afterwards)
+  flock "$B/research/face-encode.lock" rm -f "$B"/assets/video/{face,pip}.mp4 "$B"/assets/audio/{voice,bgm}.m4a
+fi
+stat -c '%s %Y' "$SRC" > "$B/research/source.stamp"
+
 # face footage, seekable: HyperFrames needs keyframes <= ~1 s apart, or face clips show frozen frames.
 # The pipeline now encodes final.mp4 that way, so its video stream is copied as is (seconds, no quality
 # loss). An older final.mp4 with keyframes seconds apart is re-encoded in the background (~4 min).
-if [ ! -f "$B/assets/video/face.mp4" ] && ! pgrep -f "$B/assets/video/face.tmp.mp4" >/dev/null; then
+# (the background encode holds face-encode.lock while it runs)
+if [ ! -f "$B/assets/video/face.mp4" ] && flock -n "$B/research/face-encode.lock" true; then
   MAXGAP=$(ffprobe -v error -select_streams v:0 -show_entries packet=pts_time,flags -of csv=p=0 "$SRC" \
     | awk -F, '$2 ~ /K/ { if (seen && $1 - last > max) max = $1 - last; last = $1; seen = 1 }
                { end = $1 } END { if (end - last > max) max = end - last; printf "%.3f", max }')
@@ -57,7 +68,7 @@ if [ ! -f "$B/assets/video/face.mp4" ] && ! pgrep -f "$B/assets/video/face.tmp.m
     else
       VENC=(-i "$SRC" -an -c:v libx264 -preset veryfast -crf 14 -pix_fmt yuv420p)
     fi
-    nohup bash -c 'ffmpeg -y -v error "${@:3}" -g 30 -keyint_min 30 -movflags +faststart "$2/assets/video/face.tmp.mp4" \
+    nohup flock "$B/research/face-encode.lock" bash -c 'ffmpeg -y -v error "${@:3}" -g 30 -keyint_min 30 -movflags +faststart "$2/assets/video/face.tmp.mp4" \
       && mv "$2/assets/video/face.tmp.mp4" "$2/assets/video/face.mp4"' _ "$SRC" "$B" "${VENC[@]}" \
       > "$B/research/face-encode.log" 2>&1 &
   fi
@@ -83,10 +94,11 @@ fi
 # BGM: this video's track (the one named here, else its saved pick, else a random one that isn't one of the last two
 # videos' tracks; bgm.py saves it in <project>/bgm.json), looped with crossfades to the video length, faded out,
 # -16 LUFS (played at volume 0.048 in build.py)
-if [ ! -f "$B/assets/audio/bgm.m4a" ]; then
+if [ ! -f "$B/assets/audio/bgm.m4a" ] || [ -n "${2:-}" ]; then
   TRACK="$(python3 "$B/scripts/plumbing/bgm.py" pick "$P" "${2:-}")"
   echo "BGM: $(basename "$TRACK")"
-  python3 "$B/scripts/plumbing/bgm.py" "$TRACK" "$DUR" "$B/assets/audio/bgm.m4a"
+  python3 "$B/scripts/plumbing/bgm.py" "$TRACK" "$DUR" "$B/assets/audio/bgm.tmp.m4a"
+  mv "$B/assets/audio/bgm.tmp.m4a" "$B/assets/audio/bgm.m4a"
 fi
 
 # SFX peaks: the kit ships them measured; only a sound added to this project's assets/sfx is measured here

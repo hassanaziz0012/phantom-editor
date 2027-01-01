@@ -14,7 +14,7 @@ it hosts, every asset those reference (files up to 8 MB by content, bigger video
 output). The render lands in renders/win/<sha1>.mp4. Every piece is rendered with the same settings and starts on its
 own keyframe, so split and concat are plain stream copies and the frame count is the sum of the pieces'.
 """
-import hashlib, json, os, re, subprocess, sys, time
+import hashlib, json, os, re, shutil, subprocess, sys, time
 
 ROOT = os.getcwd()
 BIG = 8 << 20
@@ -119,9 +119,16 @@ def prune():
     keep = {w[2] for w in windows()}
     d = os.path.join(ROOT, 'renders/win')
     for n in os.listdir(d) if os.path.isdir(d) else []:
-        rel = 'renders/win/' + n
-        if rel not in keep and time.time() - os.path.getmtime(os.path.join(d, n)) > 14 * 86400:
-            os.remove(os.path.join(d, n))
+        path = os.path.join(d, n)
+        try:   # tidying up: never stops a render
+            if 'renders/win/' + n in keep or time.time() - os.path.getmtime(path) <= 14 * 86400:
+                continue
+            if os.path.isdir(path) and not os.path.islink(path):   # a crashed render's work folder
+                shutil.rmtree(path)
+            else:
+                os.remove(path)
+        except OSError as e:
+            print('wincache: could not delete %s: %s' % (path, e), file=sys.stderr)
 
 
 if __name__ == '__main__':

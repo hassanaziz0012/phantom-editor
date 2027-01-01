@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Render + compose + switch sheet for one Short, in one foreground command that never blocks past --wait.
-#   bash finish.sh "<project>/shorts/<id>-<slug>/broll" [--wait SECS] [--force]      (default 240; --force retries a failed render)
-# Exit 0 = done (summary printed), 3 = render still running (re-run the same command), 1 = failed.
+#   bash finish.sh "<project>/shorts/<id>-<slug>/broll" [--wait SECS] [--force]      (default 100; --force retries a failed render)
+# Exit 0 = done (summary printed), 3 = render still running or inputs changed under it (re-run the same command),
+# 4 = the plan has no B-roll beats, 1 = failed.
 # Safe to re-run: starts render.sh detached only if none is running and the output is missing or older than its
 # inputs; composes only when short.mp4 is older than the render. Renders go through heavy.sh: one heavy job at a
 # time across all Shorts and long-form B-roll, core 0 left to the desktop (3 renders at once on 4 cores once got
@@ -9,7 +10,7 @@
 set -uo pipefail
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 B="$(cd "$1" && pwd)"; shift
-WAIT=240; FORCE=0
+WAIT=100; FORCE=0   # under the 120 s an agent's command gets by default
 while [ $# -gt 0 ]; do
   case "$1" in
     --wait) [ $# -ge 2 ] || { echo "--wait needs a number of seconds"; exit 2; }; WAIT="$2"; shift 2 ;;
@@ -61,6 +62,14 @@ T0=$(stat -c %Y "$PIDF" 2>/dev/null || date +%s)
 for ((i = 0; i < WAIT; i += 2)); do running || break; sleep 2; done
 if running; then
   echo "RUNNING render ($(( $(date +%s) - T0 ))s elapsed). Re-run the same command to keep waiting."
+  exit 3
+fi
+if [ "$(cat "$STAT" 2>/dev/null)" = 4 ]; then
+  echo "NO B-ROLL: research/render-plan.json has only face beats, so nothing was rendered or composed"
+  exit 4
+fi
+if [ "$(cat "$STAT" 2>/dev/null)" = 0 ] && [ -f renders/fx.m4a ] && stale renders/broll.mp4; then
+  echo "CHANGED while it rendered. Re-run the same command to render again."
   exit 3
 fi
 if [ -f "$STAT" ] && [ "$(cat "$STAT")" != 0 ] || stale renders/fx.m4a; then

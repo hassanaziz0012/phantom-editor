@@ -31,7 +31,9 @@ EASE = """async ([to, ms]) => { const y0 = scrollY, d = to - y0, t0 = performanc
 
 
 async def main(out, url, steps, vw, vh, fps):
-    tmp = tempfile.mkdtemp(prefix='rec-')
+    folder = os.path.dirname(os.path.abspath(out))   # the frames go beside the output: /tmp is RAM
+    os.makedirs(folder, exist_ok=True)
+    tmp = tempfile.mkdtemp(prefix='.rec-', dir=folder)
     try:
         await record(tmp, out, url, steps, vw, vh, fps)
     finally:
@@ -105,11 +107,12 @@ async def record(tmp, out, url, steps, vw, vh, fps):
             t = t0 + i / fps
             while j + 1 < len(frames) and frames[j + 1][0] <= t:
                 j += 1
-            f.write("file '%s'\nduration %.6f\n" % (frames[j][1], 1 / fps))
-    os.makedirs(os.path.dirname(out) or '.', exist_ok=True)
+            f.write("file '%s'\nduration %.6f\n" % (os.path.basename(frames[j][1]), 1 / fps))   # beside the list
+    new = os.path.join(tmp, 'out.mp4')
     subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', lst, '-r', str(fps),
                     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '14', '-pix_fmt', 'yuv420p', '-g', str(fps),
-                    '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-an', out], check=True)
+                    '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-an', new], check=True)
+    os.replace(new, out)   # never written into the old file: a Short's assets are hard links to the long-form's
     print('%s  %.2f s, %d captured frames' % (out, total, len(frames)))
     for t, st in log:
         print('  %6.2f  %s' % (t, json.dumps(st)))
