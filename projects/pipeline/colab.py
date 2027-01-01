@@ -157,6 +157,8 @@ class ColabEncoder:
         self._error: str | None = None
         self._started = False
         self._stopped = False
+        # Set once `colab new` has ended, whichever way
+        self._created = threading.Event()
         self._proc: subprocess.Popen | None = None
         self._lock = threading.Lock()
 
@@ -219,6 +221,10 @@ class ColabEncoder:
             proc.terminate()
         if not self._started:
             return
+        if not self._created.is_set():
+            # Stopping a VM that isn't there yet does nothing, and it would then run on by itself
+            print_info("Colab: waiting for the VM to start, to stop it (up to a few minutes)...")
+            self._created.wait(NEW_SESSION_TIMEOUT + 5)
         try:
             self._colab("stop", "-s", self.session, timeout=COMMAND_TIMEOUT)
             print_info("Colab: VM stopped.")
@@ -239,7 +245,12 @@ class ColabEncoder:
                 if self._stopped:
                     raise ColabUnavailable("cancelled")
                 self._started = True
-            self._colab("new", "-s", self.session, "--gpu", GPU, timeout=NEW_SESSION_TIMEOUT)
+            try:
+                self._colab("new", "-s", self.session, "--gpu", GPU, timeout=NEW_SESSION_TIMEOUT)
+            finally:
+                self._created.set()
+            if self._stopped:
+                raise ColabUnavailable("cancelled")
             if self.relight:
                 # Over the notebook kernel, so it runs alongside the ssh upload below.
                 self._relight_thread = threading.Thread(name="colab-relight-setup", target=self._setup_relight,

@@ -8,14 +8,16 @@ from pathlib import Path
 from video_editing.utils import VideoInfo, get_video_info, print_error, print_info, print_success, print_warning
 
 from projects.pipeline.colab import ColabEncoder
-from projects.pipeline.common import PipelineError
+from projects.pipeline.common import PipelineError, only_edit
 from projects.pipeline.context import Outputs, PipelineContext, Scripts
 from projects.pipeline.cuts import CUTS_FILENAME, load_cuts
-from projects.pipeline.runner import PipelineRunner, plan_steps
+from projects.pipeline.runner import Decision, PipelineRunner, plan_steps
 from projects.pipeline.state import PipelineState
 from projects.pipeline.status import RULE, confirm_execution, print_overview
 from projects.pipeline.steps import build_steps, step_index
 from projects.pipeline.summary import RunSummary, format_duration, write_summary
+from shared.jsonio import read_cache
+from youtube_api.video_id import video_id_or_none
 
 # Widescreen only: anything else would need cropping or padding, which the pipeline
 # won't guess. The tolerance allows rounding such as 1920x1088 or 1366x768.
@@ -150,6 +152,21 @@ def build_context(args: argparse.Namespace) -> PipelineContext:
     )
 
 
+def check_not_finished(ctx: PipelineContext, encode: Decision) -> None:
+    """Refuse to encode over a video that's done, unless -f asks for it: the new final.mp4 has no B-roll."""
+    if encode.skip or ctx.args.force:
+        return
+    meta = read_cache(ctx.outputs.metadata)
+    if (ctx.video_dir / "final-face.mp4").exists():
+        done = "already has its B-roll"
+    elif video_id_or_none(meta.get("url")) or video_id_or_none(meta.get("videoId")):
+        done = "is already on YouTube"
+    else:
+        return
+    raise PipelineError(f"this video {done}, and this run would make a new final.mp4 without B-roll "
+                        f"({encode.reason}). Nothing was changed. To edit it again anyway, add -f.")
+
+
 def existing_output_names(ctx: PipelineContext) -> list[str]:
     o = ctx.outputs
     candidates = [
@@ -208,12 +225,18 @@ def finish_summary(ctx: PipelineContext, total: float, ok: bool = False) -> None
 def main() -> None:
     args = parse_cli_args()
     try:
-        ctx = build_context(args)
-        steps = build_steps(ctx)
-        plan = plan_steps(steps, ctx)
+        with only_edit(resolve_input(args).parent):
+            process(args)
     except PipelineError as e:
         print_error(f"Error: {e}")
         sys.exit(e.exit_code)
+
+
+def process(args: argparse.Namespace) -> None:
+    ctx = build_context(args)
+    steps = build_steps(ctx)
+    plan = plan_steps(steps, ctx)
+    check_not_finished(ctx, plan[step_index(steps, "encode")])
 
     print_overview(ctx, steps, plan)
     confirm_execution(args.yes)

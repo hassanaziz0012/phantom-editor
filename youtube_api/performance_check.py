@@ -58,20 +58,23 @@ ANALYTICS_TZ = ZoneInfo("America/Los_Angeles")
 def window_stats(published_at: datetime, daily: list[dict]) -> Optional[dict]:
     """
     Impressions, views, and CTR over a video's first WINDOW_DAYS days, or None when
-    Studio doesn't have that many finished days yet. CTR is a percentage, weighted by
-    each day's impressions.
+    Studio doesn't have that many finished days yet or holds back a day's impressions or
+    CTR. CTR is a percentage, weighted by each day's impressions (None without any).
     """
     publish_day = published_at.astimezone(ANALYTICS_TZ).date().isoformat()
     rows = [d for d in daily if d["day"] >= publish_day][:WINDOW_DAYS]
     if len(rows) < WINDOW_DAYS:
         return None
+    # A day without impressions has no CTR; any other missing number is held back, not zero
+    if any(r.get("impressions") is None or (r["impressions"] and r.get("ctr") is None) for r in rows):
+        return None
 
-    impressions = sum(r.get("impressions") or 0 for r in rows)
-    clicks = sum((r.get("impressions") or 0) * (r.get("ctr") or 0) / 100 for r in rows)
+    impressions = sum(r["impressions"] for r in rows)
+    clicks = sum(r["impressions"] * r["ctr"] / 100 for r in rows if r["impressions"])
     return {
         "impressions": impressions,
         "views": sum(r.get("views") or 0 for r in rows),
-        "ctr": round(clicks / impressions * 100, 2) if impressions else 0.0,
+        "ctr": round(clicks / impressions * 100, 2) if impressions else None,
         "days": [r["day"] for r in rows],
     }
 

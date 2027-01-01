@@ -9,7 +9,7 @@ export struct Live { id: string, title: string, percent: string, note: string, p
 export global Today {
     in property <bool> ready; in property <string> date; in property <bool> has-hero; in property <Need> hero; in property <[Need]> needs; in property <string> clear-text;
     callback act(int, bool);        // -1 is the hero; true for the second button
-    in property <bool> has-numbers; in property <string> views; in property <string> views-note; in property <string> subs; in property <string> subs-note; in property <bool> subs-fell; in property <string> rate; in property <string> rate-note; in property <bool> rate-fell; in property <bool> views-short;
+    in property <bool> has-numbers; in property <string> views; in property <string> views-note; in property <string> subs; in property <string> subs-note; in property <bool> subs-fell; in property <string> rate; in property <string> rate-note; in property <bool> rate-fell;
     in property <[Live]> live;
     in property <bool> has-last; in property <string> last-title; in property <string> last-ago; in property <string> last-thumb; in property <string> last-views; in property <string> last-rate; in property <string> last-watched; in property <string> last-route;
     in property <string> verdict; in property <string> verdict-more;

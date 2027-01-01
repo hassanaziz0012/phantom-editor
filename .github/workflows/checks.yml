@@ -1,0 +1,70 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ruff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv run --locked --only-group dev ruff check .
+
+  # Arch, like the computers this runs on, so ffmpeg and the libraries are the same. There's no GPU, screen,
+  # microphone or login here: the tests that need one of those skip themselves.
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container:
+      image: archlinux:base-devel
+      options: --shm-size=2g   # /dev/shm stands in for another disk, and takes a recording of 400 MB
+    env:
+      PHANTOM_BUILD_DIR: /opt/phantom-build
+      CARGO_HOME: /opt/cargo
+      CARGO_TARGET_DIR: /opt/phantom-build/target
+    steps:
+      - name: Packages
+        run: >
+          pacman -Syu --noconfirm --needed git rust nasm pkgconf curl uv ffmpeg nodejs ripgrep ttf-dejavu
+          fontconfig libpulse libxkbcommon libxkbcommon-x11 wayland
+      - uses: actions/checkout@v7
+      - name: The checkout belongs to another user
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      # What build.sh makes once: the player's FFmpeg and the patched winit
+      - uses: actions/cache@v6
+        with:
+          path: |
+            /opt/phantom-build/ffmpeg-*
+            /opt/phantom-build/winit-*.crate
+            app/native/winit/patched
+          key: native-deps-${{ hashFiles('app/native/build.sh', 'app/native/player/build-ffmpeg.sh', 'app/native/winit/touch-on-frame.patch') }}
+      - uses: actions/cache@v6
+        with:
+          path: |
+            /opt/cargo/registry
+            /opt/phantom-build/target
+          key: cargo-${{ hashFiles('app/native/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: cargo-${{ hashFiles('app/native/Cargo.lock') }}-
+
+      - name: Build the app
+        run: |
+          app/native/build.sh
+          echo "FFMPEG_DIR=$(echo "$PHANTOM_BUILD_DIR"/ffmpeg-*/)" >> "$GITHUB_ENV"
+      - run: cargo clippy --locked --all-targets --manifest-path app/native/Cargo.toml
+      - run: cargo test --locked --manifest-path app/native/Cargo.toml
+
+      - run: uv sync --locked
+      - run: uv run pytest -rs
+        env:
+          PHANTOM_X264: "1"

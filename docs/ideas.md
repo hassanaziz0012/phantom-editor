@@ -4,7 +4,7 @@ The `phantom ideas` commands turn comments, outlier videos and your X feed into 
 
 Your own ideas go in with **Add idea** in the [Phantom app](app.md#your-own-ideas), with "My idea" as their source type.
 
-All generators export to the sheet by default, skipping any idea whose text (ignoring case and punctuation) is already in the Ideas tab, from any source; pass `--no-export` to only print the ideas. `--profile` (alias `--browserllm-profile`) picks the BrowserLLM browser profile.
+All generators export to the sheet by default, skipping any idea whose text (ignoring case and punctuation) is already in the Ideas or Ideas Archive tab, from any source; pass `--no-export` to only print the ideas. `--profile` (alias `--browserllm-profile`) picks the BrowserLLM browser profile.
 
 ## Commands
 

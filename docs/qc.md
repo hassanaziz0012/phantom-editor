@@ -12,7 +12,9 @@ phantom qc check "<project>" --final --full   # adds a whole-file decode of fina
 
 Each check reports PASS, WARN (worth a look, never blocks), FAIL (blocks publishing) or SKIP (the render is
 older than the file the check needs). Results are cached per file (size + mtime) in `<project>/.qc-cache.json`,
-so a re-run on unchanged files is instant.
+so a re-run on unchanged files is instant. A result caused by an error (ffmpeg killed, a file that can't be read) isn't
+cached, and `--no-cache` measures again and replaces what was saved. A project folder that doesn't exist, or an
+`--only` ID with no such Short, is an error.
 
 ## Where it runs
 
@@ -88,7 +90,7 @@ be re-rendered before it can be approved or posted.
 
 ## Regression tests
 
-`uv run pytest tests/` (about 2 minutes) runs the real code on generated media:
+`uv run pytest tests/` (about 10 minutes) runs the real code on generated media:
 
 - `qc/markers.py` makes a clip with a white flash and a 1 kHz beep at the same instant, many times over.
   trim-silences' cut and the pipeline's `encode_final` (x264 and the iGPU, with and without BGM) must keep

@@ -11,7 +11,6 @@ from pathlib import Path
 
 import pytest
 
-from tests.conftest import ffmpeg
 
 KIT = Path(__file__).resolve().parent.parent / "broll_kit"
 FRAMES = [40, 7, 65]

@@ -4,9 +4,12 @@
 #   --no-build (anywhere): skip build.py, for a caller that has just built (tools.py check).
 # Prints the contact sheet paths: Read those (4-5 images), not the single frames.
 set -euo pipefail
+KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# not under heavy.sh yet: start again under it (heavy.sh sets HEAVY_ACTIVE, so this happens once)
+[ -n "${HEAVY_ACTIVE:-}" ] || exec bash "$KIT/heavy.sh" bash "$KIT/snap.sh" "$@"
 BUILD=1; ARGS=(); for a in "$@"; do [ "$a" = --no-build ] && BUILD=0 || ARGS+=("$a"); done
 set -- "${ARGS[@]}"
-KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; source "$KIT/lib.sh"
+source "$KIT/lib.sh"
 B="$(cd "$1" && pwd)"; OUT="$B/research/${2:-snap}"
 cd "$B"
 [ "$BUILD" = 1 ] && python3 scripts/build.py >/dev/null

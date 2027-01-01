@@ -12,7 +12,7 @@ import httplib2
 import pytest
 from googleapiclient.errors import HttpError
 
-from shorts import drive, post, sheet, status
+from shorts import drive, plan, post, sheet, status
 
 SHEET_ID = "sheet-1"
 OK_ROW = {"Project": "proj", "Clip ID": "b1_2", "Status": "Rendered", "Decision": "Selected", "Title": "A title"}
@@ -163,12 +163,15 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(drive, "YT_PROJECTS_DIR", root)
     monkeypatch.setattr(sheet, "YT_PROJECTS_DIR", root)
     monkeypatch.setattr(drive, "LOCK_FILE", tmp_path / "drive.lock")
+    monkeypatch.setattr(sheet, "LOCK_FILE", tmp_path / "sheet.lock")
+    monkeypatch.setattr(plan, "LOCK_FILE", tmp_path / "files.lock")
     monkeypatch.setattr(drive, "TOKEN_FILE", tmp_path / "token.json")
     monkeypatch.setattr(drive, "CLIENT_SECRETS_FILE", tmp_path / "secret.json")
     clip = root / "proj" / "shorts" / "b1_2-a-title"
     clip.mkdir(parents=True)
     (clip / "short.mp4").write_bytes(b"video one")
     (clip / "meta.json").write_text("{}")
+    (clip.parent / "plan.json").write_text('{"clips": []}')
     return clip
 
 
@@ -405,7 +408,7 @@ def test_sheet_sync_adds_the_column_and_uploads(env, monkeypatch, signed_in):
     fake_plan(monkeypatch)
     old_headers = [h for h in sheet.HEADERS if h != "Drive file ID"]
     tab = FakeSheets([{**OK_ROW, "Status": "Candidate"}], old_headers)
-    sheet.sync_project(env.parents[1], {"clips": []}, tab, SHEET_ID)
+    sheet.sync_project(env.parents[1], tab, SHEET_ID)
     assert tab.grid[0] == sheet.HEADERS
     assert tab.cell("Status") == "Rendered" and tab.cell("Drive file ID") == videos(signed_in)[0]
 
@@ -414,7 +417,7 @@ def test_sync_into_an_empty_tab_does_not_sweep(env, monkeypatch, signed_in):
     fake_plan(monkeypatch)
     other = signed_in.short(signed_in.folder(), ("other project", "b5_6"))
     tab = FakeSheets([])
-    sheet.sync_project(env.parents[1], {"clips": []}, tab, SHEET_ID)
+    sheet.sync_project(env.parents[1], tab, SHEET_ID)
     assert other in signed_in.store and len(videos(signed_in)) == 2
 
 
@@ -422,7 +425,7 @@ def test_sheet_sync_survives_a_drive_failure(env, monkeypatch, signed_in):
     fake_plan(monkeypatch)
     signed_in.fail_upload = OSError("offline")
     tab = FakeSheets([{**OK_ROW, "Status": "Candidate"}])
-    assert sheet.sync_project(env.parents[1], {"clips": []}, tab, SHEET_ID)["updated"] == 1
+    assert sheet.sync_project(env.parents[1], tab, SHEET_ID)["updated"] == 1
     assert tab.cell("Status") == "Rendered"
 
 
@@ -445,6 +448,6 @@ def test_posting_deletes_the_copy(env, monkeypatch, signed_in):
     monkeypatch.setattr(post, "upload", lambda *a, **k: "vid12345678")
     monkeypatch.setattr(post, "link_many", lambda studio, items, on_done: {items[0][0]: True})
     s = post.Short(2, project, "b1_2", 1, env, "A title", {})
-    post.run_real(None, None, tab, SHEET_ID, tab.grid[0], [s], [], [], iter([datetime.now().astimezone()]),
+    post.run_real(None, None, tab, SHEET_ID, [s], [], [], iter([datetime.now().astimezone()]),
                   {project: "longvideoid"}, {})
     assert tab.cell("Status") == "Scheduled" and tab.cell("Drive file ID") == "" and videos(signed_in) == []

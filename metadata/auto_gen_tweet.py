@@ -14,9 +14,7 @@ from pathlib import Path
 
 import metadata.utils as utils
 from metadata.read_metadata import write_metadata_json
-
-# X counts every URL as this many characters
-X_LINK_LENGTH = 23
+from twitter.length import X_LIMIT, X_LINK_LENGTH, x_length
 
 
 def format_tweet_template(raw_tweet: str) -> str:
@@ -26,14 +24,14 @@ def format_tweet_template(raw_tweet: str) -> str:
     # Strip any {url} the LLM may have included; we re-append it cleanly below
     cleaned = cleaned.replace("{url}", "").strip()
 
-    # X counts every link as 23 characters, whatever its length.
     # Template format: "<text>\n\n{url}", so overhead = 2 newlines + the link
-    max_base_len = 280 - X_LINK_LENGTH - 2  # 2 for the "\n\n" separator
+    max_base_len = X_LIMIT - X_LINK_LENGTH - 2  # 2 for the "\n\n" separator
 
-    if len(cleaned) > max_base_len:
+    if x_length(cleaned) > max_base_len:
+        while x_length(cleaned + "…") > max_base_len:
+            cleaned = cleaned[:-1]
         # Truncate at the last word boundary to avoid cutting mid-word/mid-sentence
-        truncated = cleaned[:max_base_len].rsplit(" ", 1)[0].rstrip()
-        cleaned = truncated + "…"
+        cleaned = cleaned.rsplit(" ", 1)[0].rstrip() + "…"
 
     return f"{cleaned}\n\n{{url}}"
 

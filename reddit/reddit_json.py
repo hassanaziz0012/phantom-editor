@@ -37,9 +37,15 @@ BLOCK_TAGS = {"p", "li", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote"
 GONE_COMMENT_BODIES = {"[removed]", "[deleted]"}
 
 
+def with_scheme(url: str) -> str:
+    """A reddit.com or redd.it link pasted without "https://", with it added."""
+    url = url.strip()
+    return f"https://{url}" if re.match(r"(?:[\w-]+\.)*(?:reddit\.com|redd\.it)(?:[/?]|$)", url, re.I) else url
+
+
 def json_url(url: str, **params: Any) -> str:
     """The .json version of a reddit.com post or feed URL, keeping its query (e.g. ?t=week) and adding params."""
-    parts = urlsplit(url)
+    parts = urlsplit(with_scheme(url))
     query = "&".join(q for q in (parts.query, urlencode({**params, "raw_json": 1})) if q)
     return f"https://www.reddit.com{parts.path.rstrip('/')}/.json?{query}"
 

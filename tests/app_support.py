@@ -1,5 +1,6 @@
 """What the app's tests share: real engines (the built phantom-app) on this computer, each with its own folders."""
 
+import functools
 import json
 import os
 import re
@@ -20,6 +21,20 @@ BINARY = Path(os.environ.get("PHANTOM_APP_BINARY") or REPO / "app/native/bin/pha
 needs_engine = pytest.mark.skipif(not BINARY.exists(), reason="phantom-app isn't built (phantom app install)")
 OLD = 3600  # seconds: well past the time a file has to be still
 
+
+@functools.cache
+def stale_build() -> str | None:
+    """Why the built app can't stand for this code, or None. One named by PHANTOM_APP_BINARY is taken as it is."""
+    if os.environ.get("PHANTOM_APP_BINARY"):
+        return None
+    native = REPO / "app/native"
+    sources = [native / name for name in ("Cargo.toml", "Cargo.lock", "build.rs")]
+    sources += [f for folder in ("src", "ui", "player") for f in (native / folder).rglob("*") if f.is_file() and "__pycache__" not in f.parts]
+    newest = max((f for f in sources if f.exists()), key=lambda f: f.stat().st_mtime)
+    if newest.stat().st_mtime <= BINARY.stat().st_mtime:
+        return None
+    return f"{BINARY} is older than {newest.relative_to(REPO)}, so it isn't this code. Build it again: app/native/build.sh"
+
 # Stands in for Python in the engine's repo: the sheet and the channel come from files in $FAKE
 FAKE_PYTHON = """#!{python}
 import fcntl, json, os, sys
@@ -31,7 +46,7 @@ if module == "app.sheets_worker":
     sheet = os.path.realpath(root + "/sheet.json")   # two machines can share one
     fcntl.flock(turn := open(sheet + ".lock", "w"), fcntl.LOCK_EX)
     tabs = json.load(open(sheet))
-    done = []
+    done, kept = [], []
     for edit in asked["edits"]:
         if edit["field"] == "new row":
             if not any(all(row.get(k) == v for k, v in edit["key"].items()) for row in tabs["ideas"]):
@@ -39,10 +54,12 @@ if module == "app.sheets_worker":
             done.append(edit["id"]); continue
         for row in tabs[edit["tab"]]:
             if all(row.get(k) == v for k, v in edit["key"].items()):
+                there = row.get(edit["field"], "")
+                if there not in (*edit["old"], edit["value"]): kept.append({{"id": edit["id"], "value": there}}); continue
                 row[edit["field"]] = edit["value"]; done.append(edit["id"])
     with open(sheet + ".new", "w") as f: json.dump(tabs, f)
     os.replace(sheet + ".new", sheet)
-    print(json.dumps({{"written": done, "missing": [e["id"] for e in asked["edits"] if e["id"] not in done], **tabs}}))
+    print(json.dumps({{"written": done, "kept": kept, "missing": [e["id"] for e in asked["edits"] if e["id"] not in done and e["id"] not in [k["id"] for k in kept]], **tabs}}))
 else:
     print(open(root + "/channel.json").read())
 """
@@ -103,6 +120,8 @@ class Machine:
         self.start()
 
     def start(self):
+        if why := stale_build():
+            pytest.fail(why, pytrace=False)
         with open(self.home / "engine.log", "a") as log:
             self.process = subprocess.Popen([BINARY, "serve", "--port", str(self.port)], env=self.env, stdout=log, stderr=log)
         note = self.home / "data" / "port"

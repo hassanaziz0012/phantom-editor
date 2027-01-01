@@ -16,6 +16,7 @@ import shutil
 import sys
 from pathlib import Path
 
+from projects.delete_finished import NOTE
 from shared.media import AUDIO_EXTENSIONS, VIDEO_EXTENSIONS
 from shared.paths import YT_PROJECTS_DIR
 
@@ -78,6 +79,8 @@ def files_to_archive(project_path: Path, full_backup: bool) -> list[Path]:
             dirs[:] = [d for d in dirs if d not in SKIPPED_DIRS]
         for name in sorted(files):
             rel = (Path(root) / name).relative_to(project_path)
+            if rel == Path(NOTE):   # its countdown must not go on when the folder is brought back
+                continue
             if is_archived(rel, full_backup):
                 found.append(rel)
     return found
@@ -105,7 +108,7 @@ def archive_files(project_path: Path, archive_path: Path, files: list[Path]) -> 
 
 def remaining_files(project_path: Path, archived: list[Path]) -> list[Path]:
     """Every file in the project that won't be archived, so is deleted with the folder."""
-    moving = {project_path / rel for rel in archived}
+    moving = {project_path / rel for rel in archived} | {project_path / NOTE}
     return sorted(p for p in project_path.rglob("*") if (p.is_file() or p.is_symlink()) and p not in moving)
 
 

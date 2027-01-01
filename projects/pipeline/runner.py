@@ -203,6 +203,10 @@ class PipelineRunner:
         self.ctx.state.forget(step.key)
         if step.invalidates_downstream:
             self.reruns.append((step.index, f"Step {step.index} ({step.name}) re-ran"))
+            # On disk too: if this run stops halfway, the next one must still redo them.
+            for later in self.steps:
+                if later.index > step.index and (later.affected_by is None or step.index in later.affected_by):
+                    self.ctx.state.forget(later.key)
 
         if step.background:
             task = BackgroundTask(step, self.ctx)

@@ -137,17 +137,16 @@ def kit(tmp_path, broll) -> Path:
     hyperframes.chmod(0o755)
     (broll / "research/render-plan.json").write_text(json.dumps({"packed_total": 2.0, "span": [0.0, 2.0], "window_html": []}))
     shutil.copy(broll / "research/render-plan.json", broll / "research/render-plan.test.json")
-    for file in ("face.mp4", "pip.mp4"):
-        shutil.copy(tmp_path / "clip.mp4", broll / "assets/video")
-        shutil.copy(tmp_path / "clip.mp4", broll / "assets/video" / file)
     (broll.parent / "final.mp4").write_bytes((tmp_path / "clip.mp4").read_bytes())
+    for file in ("face.mp4", "pip.mp4"):
+        shutil.copy(tmp_path / "clip.mp4", broll / "assets/video" / file)
     (broll / "index.html").touch()
     os.utime(broll / "index.html", (1, 1))
     return kit
 
 
 def render(kit: Path, broll: Path, *args: str, **env: str) -> subprocess.Popen:
-    return subprocess.Popen(["bash", kit / "render.sh", broll, *args], env={**os.environ, "PHANTOM_X264": "1", **env}, stdout=subprocess.PIPE,
+    return subprocess.Popen(["bash", kit / "render.sh", broll, *args], env={**os.environ, "PHANTOM_X264": "1", "HEAVY_ACTIVE": "test", **env}, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True)
 
 
@@ -188,3 +187,36 @@ def test_a_test_render(kit, broll):
     out = p.communicate(timeout=60)[0]
     assert p.returncode == 0, out
     assert last(broll)["state"] == "done" and last(broll)["test"] and not (broll.parent / "final-face.mp4").exists()
+
+
+def test_a_killed_render_is_not_done(kit, broll):
+    p = render(kit, broll, SLOW="3")
+    for _ in range(200):
+        if (broll / "research/progress.json").exists() and last(broll)["stage"] == "chrome":
+            break
+        time.sleep(0.05)
+    p.terminate()   # render.sh itself; bash acts on it once the command in front returns
+    p.communicate(timeout=60)
+    assert p.returncode == 143 and last(broll)["state"] == "failed" and not watchers(broll)
+    assert not (broll.parent / "final-face.mp4").exists()
+
+
+def test_a_copy_that_fails_is_not_delivered(kit, broll, tmp_path):
+    cp = tmp_path / "bin/cp"   # stands in for a full disk at the last step
+    cp.parent.mkdir()
+    cp.write_text(f'#!/bin/bash\n[[ "${{@: -1}}" != */final.tmp.mp4 ]] || exit 1\nexec {shutil.which("cp")} "$@"\n')
+    cp.chmod(0o755)
+    before = (broll.parent / "final.mp4").read_bytes()
+    p = render(kit, broll, PATH=f"{cp.parent}:{os.environ['PATH']}")
+    out = p.communicate(timeout=60)[0]
+    assert p.returncode == 1 and "delivered:" not in out, out
+    assert (broll.parent / "final.mp4").read_bytes() == before and not (broll.parent / "final-face.mp4").exists()
+    assert last(broll)["state"] == "failed"
+
+
+def test_a_render_refuses_face_files_of_another_edit(kit, broll):
+    (broll / "research/source.stamp").write_text("1 1\n")
+    p = render(kit, broll)
+    out = p.communicate(timeout=60)[0]
+    assert p.returncode == 1 and "re-run setup.sh" in out, out
+    assert not (broll.parent / "final-face.mp4").exists()

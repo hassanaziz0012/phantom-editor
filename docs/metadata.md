@@ -128,7 +128,7 @@ Recommends 2-3 videos from your channel (topically related, prerequisites or fol
 ---
 
 ### [prepare_yt_recommendations.py](../metadata/recommendations/prepare_yt_recommendations.py)
-Orchestrates YouTube channel video summarization and vector embedding generation with Google Gemini. Embeddings are cached per video by a hash of its title and summary, so only new or edited videos are sent to Gemini. Supports `--json` mode, which keeps stdout for the JSON report alone (`success`, `summary`, `stats`, `issues`).
+Orchestrates YouTube channel video summarization and vector embedding generation with Google Gemini. Embeddings are cached per video by a hash of its title and summary, so only new or edited videos are sent to Gemini. Videos deleted from your channel (or made private) are removed from the saved list. Supports `--json` mode, which keeps stdout for the JSON report alone (`success`, `summary`, `stats`, `issues`).
 
 * **CLI Command**: `phantom meta prepare-recommendations [<channel>] [--limit <int>] [--force] [--fresh] [--json]`
 
@@ -136,7 +136,7 @@ Orchestrates YouTube channel video summarization and vector embedding generation
 
 ### [utils.py](../metadata/utils.py)
 Shared helper module containing:
-- `ask_browserllm(prompt_text, provider="claude")`: re-exported from `agentic/ask_browserllm.py`, the one BrowserLLM client. It invokes `browserllm -p <file> --provider claude -o <file>` (add `--output-json` via `output_json=True` for JSON prompts), gives up after 15 minutes with a clear error, and moves on to the next profile (p9222, p9223, p9224, p9225) when one hits its usage limit.
+- `ask_browserllm(prompt_text, provider="claude")`: re-exported from `agentic/ask_browserllm.py`, the one BrowserLLM client. It invokes `browserllm -p <file> --provider claude -o <file>` (the reply is text; parse JSON replies with `parse_json_response`), gives up after 15 minutes with a clear error, and moves on to the next profile (p9222, p9223, p9224, p9225) when one hits its usage limit.
 - `ask_claude_json(prompt_name, profile, **fields)` and `load_project_inputs(target)`: the shared setup of the `meta create` generators (resolve the project, read the captions once, fill the prompt, parse the JSON reply). Each generator still makes its own AI call.
 - `parse_json_response(response_text)`: Parses JSON arrays or objects from the response (handles code fences and plain text).
 - `load_prompt(prompt_name, **kwargs)`: Loads prompts from `agentic/prompts/` and auto-injects deslopifier guidelines. All `{placeholders}` are filled in one pass, so a transcript containing `{title}` is left alone.

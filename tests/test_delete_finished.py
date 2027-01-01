@@ -9,12 +9,18 @@ from pathlib import Path
 
 import pytest
 
-from projects import delete_finished as d
+from projects import cleanup, delete_finished as d
 from projects.current_pipeline import analyze_project
 
 NOW = datetime.now().astimezone()
 LONG, SHORT, OTHER = "abcdefghij1", "shortshort1", "shortshort2"
 LATER = NOW + timedelta(days=d.DAYS, minutes=1)
+
+
+def wait(since: datetime = NOW) -> None:
+    """A look a day until the day before the week is over. The app looks more often."""
+    for day in range(d.DAYS):
+        d.run(since + timedelta(days=day))
 
 
 def put(path: Path, text: str = "x") -> Path:
@@ -60,7 +66,7 @@ class World:
         return p
 
     def row(self, project: str = "One", clip: str = "c1", status: str = "Posted", decision: str = "Selected", urls: str = f"https://youtube.com/shorts/{SHORT}", **more) -> None:
-        self.rows.append({"project": project, "clip id": clip, "title": f"Clip {clip}", "status": status, "decision": decision, "posted urls": urls} | more)
+        self.rows.append({"long video url": f"https://youtu.be/{LONG}", "project": project, "clip id": clip, "title": f"Clip {clip}", "status": status, "decision": decision, "posted urls": urls} | more)
 
     def ask(self, what):
         self.asked += 1
@@ -71,6 +77,12 @@ class World:
     def note(self, name: str = "One") -> dict:
         f = self.root / name / d.NOTE
         return json.loads(f.read_text()) if f.exists() else {}
+
+    def posts(self, name: str = "One", video: str = LONG, state: str = "up", **channels) -> None:
+        put(self.home / "data/announcements.json", json.dumps({name: {"state": state, "url": video and f"https://youtu.be/{video}", "channels": {c: {"state": s} for c, s in channels.items()}}}))
+
+    def settings(self, text: str) -> None:
+        put(self.home / "config/app.json", text)
 
     def record(self) -> dict:
         return json.loads((self.home / "data" / "finished.json").read_text())
@@ -103,7 +115,8 @@ def test_the_whole_folder_goes_seven_days_after_phantom_sees_it(w, capsys):
     w.project("Two", OTHER)
     w.row()
     d.run(NOW)
-    assert p.is_dir() and w.note() == {"since": NOW.isoformat(timespec="seconds"), "undecided": 0} and not w.note("Two")
+    assert p.is_dir() and w.note() == {"since": NOW.isoformat(timespec="seconds"), "undecided": 0, "seen": NOW.isoformat(timespec="seconds")} and not w.note("Two")
+    wait()
     d.run(NOW + timedelta(days=6, hours=23))
     assert p.is_dir() and w.note()["since"] == NOW.isoformat(timespec="seconds")
     d.run(LATER)
@@ -124,15 +137,14 @@ def test_a_video_finished_long_ago_gets_the_same_week(w):
 def test_keep(w):
     p = w.project()
     w.row()
-    d.run(NOW)
+    wait()
     put(p / d.KEEP, "")
     d.run(LATER)
     d.run(LATER + timedelta(days=100))
     assert p.is_dir()
     (p / d.NOTE).unlink()       # not kept after all: a whole new week
     (p / d.KEEP).unlink()
-    d.run(LATER)
-    d.run(LATER + timedelta(days=6))
+    wait(LATER)
     assert p.is_dir()
     d.run(LATER + timedelta(days=d.DAYS, minutes=1))
     assert not p.exists()
@@ -141,16 +153,16 @@ def test_keep(w):
 def test_keep_pressed_while_it_runs(w, monkeypatch):
     p = w.project()
     w.row()
-    d.run(NOW)
+    wait()
     monkeypatch.setattr(d, "in_use", lambda folder: put(folder / d.KEEP, "") and False)
     d.run(LATER)
-    assert p.is_dir()
+    assert p.is_dir() and (p / d.KEEP).exists()
 
 
 def test_one_more_short_starts_the_week_again(w):
     p = w.project()
     w.row()
-    d.run(NOW)
+    wait()
     w.row(clip="c2", status="", urls="")
     d.run(LATER)
     assert p.is_dir() and w.note() == {}
@@ -168,6 +180,80 @@ def test_a_clock_that_was_wrong(w):
     put(p / d.NOTE, json.dumps({"since": "nonsense"}))
     d.run(NOW)
     assert p.is_dir() and w.note()["since"] == NOW.isoformat(timespec="seconds")
+
+
+# ── A folder that was away ───────────────────────────────────────────────────
+
+def test_brought_back_after_a_while(w):
+    p = w.project()
+    w.row()
+    wait()
+    p.rename(w.home / "away")
+    d.run(LATER)
+    (w.home / "away").rename(p)
+    back = LATER + timedelta(days=20)
+    d.run(back)
+    assert p.is_dir() and w.note()["since"] == back.isoformat(timespec="seconds"), "a whole new week"
+    wait(back)
+    assert p.is_dir()
+    d.run(back + timedelta(days=d.DAYS, minutes=1))
+    assert not p.exists()
+
+
+@pytest.mark.parametrize("seen", [{}, {"seen": "nonsense"}, {"seen": (LATER + timedelta(days=1)).isoformat()}, {"seen": (LATER - timedelta(days=3)).isoformat()}])
+def test_a_note_that_doesnt_say_the_folder_was_there(w, seen):
+    p = w.project()
+    w.row()
+    put(p / d.NOTE, json.dumps({"since": NOW.isoformat(), "undecided": 0} | seen))
+    d.run(LATER)
+    assert p.is_dir() and w.note()["since"] == LATER.isoformat(timespec="seconds")
+
+
+@pytest.mark.parametrize("full", [[], ["--full"]])
+def test_the_archive_gets_no_countdown(w, monkeypatch, full):
+    p = w.project()
+    due(w)
+    put(p / d.KEEP, "")
+    monkeypatch.setattr(cleanup, "YT_PROJECTS_DIR", w.root)
+    monkeypatch.setattr(cleanup, "YT_ARCHIVE_DIR", w.home / "Archive")
+    monkeypatch.setattr("sys.argv", ["cleanup", str(p), "-y", *full])
+    cleanup.main()
+    away = w.home / "Archive/One"
+    assert not p.exists() and (away / "metadata.json").exists() and (away / d.KEEP).exists() and not (away / d.NOTE).exists()
+
+
+# ── Switched off ─────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("settings", [
+    '{"storage": {"delete_finished": false}}', '{"storage": {"delete_finished": "yes"}}', '{"storage": {"delete_finished": null}}', '{"storage": true}',
+    "[]", "null", "", '{"storage": {"delete_fin', '{"peer": {"role": "something"}}', '{"peer": "pc"}'])
+def test_off_means_off(w, capsys, settings):
+    p = w.project()
+    due(w)
+    half = put(w.root / f"{d.DELETING}0a1b2c3d/x")
+    w.settings(settings)
+    before, note = w.files(), w.note()
+    d.run(LATER)
+    assert p.is_dir() and half.exists() and w.files() == before and w.note() == note
+    assert "deleting is off" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("settings", [None, "{}", '{"storage": {"delete_finished": true}, "peer": {"role": "pc"}}', '{"peer": {"ssh_host": "x"}}'])
+def test_on(w, settings):
+    p = w.project()
+    if settings:
+        w.settings(settings)
+    due(w)
+    d.run(LATER)
+    assert not p.exists()
+
+
+def test_switched_off_while_it_runs(w, monkeypatch):
+    p = w.project()
+    due(w)
+    monkeypatch.setattr(d, "in_use", lambda _: w.settings('{"storage": {"delete_finished": false}}'))
+    d.run(LATER)
+    assert p.is_dir()
 
 
 # ── What counts as finished ──────────────────────────────────────────────────
@@ -259,6 +345,49 @@ def test_a_rendered_short_nobody_wrote_down(w):
     assert "02-b isn't in the sheet" in why(w)[0]
 
 
+def test_shorts_of_an_earlier_video_with_this_name(w):
+    w.project()
+    w.row(**{"long video url": f"https://youtu.be/{OTHER}"})
+    assert "no Shorts on YouTube" in why(w)[0]
+    w.rows[0]["long video url"] = ""
+    assert "no Shorts on YouTube" in why(w)[0]
+    w.row(clip="c2", **{"long video url": f"https://www.youtube.com/watch?v={LONG}"})
+    assert not why(w)[0]
+    w.row(clip="c3", status="Approved", urls="", **{"long video url": f"https://youtu.be/{OTHER}"})
+    assert "isn't posted yet" in why(w)[0], "one that waits holds it, whoever's it is"
+
+
+@pytest.mark.parametrize("state", ["waiting", "pending", "sending", "failed", "something new", None])
+def test_posts_that_arent_sent_keep_it(w, state):
+    w.project()
+    w.row()
+    w.posts(x="sent", email=state)
+    assert "posts or an email" in why(w)[0]
+    w.posts("Its old name", x="sent", email=state)
+    assert "posts or an email" in why(w)[0], "the video is the same"
+    w.posts("Another", OTHER, x=state)
+    assert not why(w)[0]
+
+
+def test_posts_that_are_done(w):
+    w.project()
+    w.row()
+    w.posts(x="sent", email="dismissed")
+    assert not why(w)[0]
+    w.posts()
+    assert not why(w)[0]
+    w.posts(state="uploading", video=None)
+    assert "posts or an email" in why(w)[0]
+
+
+@pytest.mark.parametrize("text", ["", "[]", "null", '{"One": {"sta', '{"One": {}}', '{"One": null}', '{"One": {"state": "up", "url": null, "channels": null}}', '{"Two": {"state": "up"}}'])
+def test_posts_that_cant_be_read_keep_it(w, text):
+    w.project()
+    w.row()
+    put(w.home / "data/announcements.json", text)
+    assert "posts or an email" in why(w)[0]
+
+
 def test_waiting_for_a_new_thumbnail(w):
     check = {"checked_at": "2026-12-04T10:00:00", "needs_repackaging": True, "title": "One, the title"}
     w.project(performanceCheck=check)
@@ -273,7 +402,7 @@ def test_waiting_for_a_new_thumbnail(w):
 def test_no_answer_deletes_nothing_and_keeps_the_week(w, capsys, monkeypatch):
     p = w.project()
     w.row()
-    d.run(NOW)
+    wait()
     w.down = RuntimeError("signed out")
     with pytest.raises(d.CantTell):
         d.run(LATER)
@@ -304,7 +433,7 @@ def test_nothing_to_ask_about(w):
 
 def due(w, name="One"):
     w.row(name)
-    d.run(NOW)
+    wait()
 
 
 def test_odd_names(w):
@@ -314,7 +443,7 @@ def test_odd_names(w):
             w.project(n)
             w.row(n)
     w.project("Stays", OTHER)
-    d.run(NOW)
+    wait()
     d.run(LATER)
     assert [p.name for p in w.root.iterdir()] == ["Stays"]
     assert sorted(p.name for p in w.root.parent.iterdir()) == ["YT Projects"]
@@ -418,7 +547,8 @@ def test_work_in_progress_waits(w, capsys):
     assert p.is_dir()
     said = capsys.readouterr().out
     assert all(s in said for s in ("Phantom is working on it", "a program is using", "changed in the last two days"))
-    d.run(LATER + timedelta(days=3))
+    d.run(LATER + timedelta(days=1))
+    d.run(LATER + timedelta(days=2, hours=1))
     assert not p.exists()
 
 
@@ -444,7 +574,7 @@ def test_dry_run_changes_nothing(w, capsys):
     before = w.files()
     d.run(NOW, dry_run=True)
     assert w.files() == before and "starts now" in capsys.readouterr().out
-    d.run(NOW)
+    wait()
     before = w.files()
     d.run(LATER, dry_run=True)
     assert w.files() == before and "Deletes   One" in capsys.readouterr().out

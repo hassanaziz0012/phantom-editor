@@ -12,8 +12,9 @@ renders the Selected rows.
 Sync rules:
   - Decision, Notes, Posted URLs and Publish date are never written.
   - Title is only written while empty, so a title edited in the sheet sticks.
-  - Status goes Candidate -> Rendered when the clip's short.mp4 exists. Any other Status
-    (Approved, Rejected, Scheduled, Posted) is left alone.
+  - Status goes Candidate -> Rendered when the clip's short.mp4 exists, and Approved -> Rendered when it was
+    rendered again since (meta.json `rerendered`, cleared here). Any other Status (Rejected, Scheduled, Posted)
+    is left alone.
   - Every other column follows plan.json and the clip's folder.
   - A row whose clip is no longer in plan.json (after --replan) is kept, with Rank cleared
     and Verdict 'replaced'.
@@ -27,12 +28,15 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections import Counter
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from projects.google_sheet_utils import column_letter, get_sheets_service, get_spreadsheet_id
 from shared.paths import YT_PROJECTS_DIR
 from shared.timecodes import format_timestamp
 from shorts import plan as plans
+from shorts.locks import Busy, file_lock
 
 SHEET_NAME = "Short Videos"
 HEADERS = [
@@ -48,8 +52,17 @@ SELECTED = "Selected"
 NOT_SYNCED = {"decision", "notes", "posted urls", "publish date", "drive file id"}
 FILL_ONCE = {"title"}
 REPLACED = "replaced"
+LOCK_FILE = Path.home() / ".cache" / "phantom-editor" / "shorts_sheet.lock"
+
+Key = tuple[str, str]   # (project, clip ID)
 
 
+@contextmanager
+def sheet_lock(wait: float = 600):
+    """One post, sync or status change at a time, each from reading the rows to writing them."""
+    with file_lock(LOCK_FILE, wait, Busy("another Shorts command is still running: try again when it's done"),
+                   "⏳ Waiting for another Shorts command to finish..."):
+        yield
 
 
 def _key(header: str) -> str:
@@ -141,6 +154,26 @@ def read_rows(service, sheet_id: str, headers: list[str]) -> list[tuple[int, dic
     return out
 
 
+def row_key(row: dict) -> Key:
+    return row.get("project", ""), row.get("clip id", "")
+
+
+def write_values(service, sheet_id: str, values: dict[Key, dict[str, object]]) -> set[Key]:
+    """Writes {(project, clip ID): {header key: value}}, finding each row again first: rows may have moved since
+    they were read. Returns the clips that have no row any more."""
+    if not values:
+        return set()
+    headers = _read_headers(service, sheet_id)
+    col = {_key(h): i for i, h in enumerate(headers)}
+    rows = [(n, r) for n, r in read_rows(service, sheet_id, headers) if row_key(r) in values]
+    data = [{"range": _a1(n, col[k]), "values": [[v]]}
+            for n, r in rows for k, v in values[row_key(r)].items() if k in col and _cell(v) != r[k]]
+    if data:
+        service.spreadsheets().values().batchUpdate(
+            spreadsheetId=sheet_id, body={"valueInputOption": "RAW", "data": data}).execute()
+    return set(values) - {row_key(r) for _, r in rows}
+
+
 # ---------------------------------------------------------------- rows from plan.json
 
 def _fmt_time(t: float) -> str:
@@ -207,11 +240,15 @@ def plan_rows(project: Path, plan: dict) -> list[dict]:
             "short path": _short_path(short) if rendered else "",
             "long video url": long_url,
             "_rendered": rendered,
+            # (folder, mark) of a Short rendered again since its last review
+            "_rerendered": (folder, meta["rerendered"]) if rendered and meta.get("rerendered") else None,
         })
     return rows
 
 
-def _status(current: str, rendered: bool) -> str:
+def _status(current: str, rendered: bool, rerendered: bool = False) -> str:
+    if current == "Approved" and rerendered:
+        return "Rendered"
     if current in ("", "Candidate"):
         return "Rendered" if rendered else "Candidate"
     return current
@@ -233,51 +270,58 @@ def read_sheet_state(service, sheet_id: str, dry_run: bool = False) -> tuple[lis
     return headers, existing
 
 
-def plan_sync(project: Path, plan: dict | None, headers: list[str], existing: list[tuple[int, dict]],
+def plan_sync(project: Path, headers: list[str], existing: list[tuple[int, dict]],
               dry_run: bool = False) -> dict:
     """What syncing the project would change, without writing to the sheet.
 
     Returns the counts plus "cells" ([(row, col, value)] edits) and "new_rows" (rows to add, in header order).
     """
     project = Path(project).expanduser().resolve()
-    if plan is None:
+    with plans.files_lock():
         plan = plans.load_plan(project)
         if plan is None:
             raise FileNotFoundError(f"{plans.plan_path(project)} not found: run `phantom shorts make --plan-only` first")
-    if plans.assign_ids(plan, project, write_meta=not dry_run) and not dry_run:
-        plans.save_plan(project, plan)
+        if plans.assign_ids(plan, project, write_meta=not dry_run) and not dry_run:
+            plans.save_plan(project, plan)
 
     col = {_key(h): i for i, h in enumerate(headers)}
-    mine = {r["clip id"]: (n, r) for n, r in existing if r.get("project") == project.name}
+    mine: dict[str, list[tuple[int, dict]]] = {}   # normally one row per clip
+    for n, r in existing:
+        if r.get("project") == project.name:
+            mine.setdefault(r["clip id"], []).append((n, r))
     cells: list[tuple[int, int, object]] = []   # (row, col, value)
     new_rows: list[list] = []
     summary = {"added": 0, "updated": 0, "replaced": 0, "unchanged": 0}
+    reviewed: list[tuple[Path, object]] = []
 
     for want in plan_rows(project, plan):
-        rendered = want.pop("_rendered")
+        rendered, rerendered = want.pop("_rendered"), want.pop("_rerendered", None)
+        if rerendered:
+            reviewed.append(rerendered)
         if want["clip id"] not in mine:
             want["status"] = "Rendered" if rendered else "Candidate"
             new_rows.append([want.get(_key(h), "") for h in headers])
             summary["added"] += 1
             continue
-        n, have = mine.pop(want["clip id"])
-        want["status"] = _status(have.get("status", ""), rendered)
         before = len(cells)
-        for k, v in want.items():
-            if k in NOT_SYNCED or k not in col:
-                continue
-            if k in FILL_ONCE and have.get(k):
-                continue
-            if _cell(v) != have.get(k, ""):
-                cells.append((n, col[k], v))
+        for n, have in mine.pop(want["clip id"]):
+            want["status"] = _status(have.get("status", ""), rendered, bool(rerendered))
+            for k, v in want.items():
+                if k in NOT_SYNCED or k not in col:
+                    continue
+                if k in FILL_ONCE and have.get(k):
+                    continue
+                if _cell(v) != have.get(k, ""):
+                    cells.append((n, col[k], v))
         summary["updated" if len(cells) > before else "unchanged"] += 1
 
-    for n, have in mine.values():   # rows whose clip left the plan
+    for n, have in (row for same in mine.values() for row in same):   # rows whose clip left the plan
         if have.get("verdict") != REPLACED or have.get("rank"):
             cells += [(n, col["rank"], ""), (n, col["verdict"], REPLACED)]
             summary["replaced"] += 1
 
     summary["_cells"] = cells
+    summary["_reviewed"] = reviewed
     summary["new_rows"] = new_rows
     if dry_run:
         summary["cells"] = [(f"{column_letter(c)}{r}", v) for r, c, v in cells]
@@ -286,8 +330,27 @@ def plan_sync(project: Path, plan: dict | None, headers: list[str], existing: li
 
 def write_sync(service, sheet_id: str, headers: list[str], existing: list[tuple[int, dict]],
                cells: list[tuple[int, int, object]], new_rows: list[list]) -> None:
-    """Writes the edits of one or more projects: one values.batchUpdate for the cells, one update for the new rows."""
-    last_row = max((n for n, _ in existing), default=1)
+    """Writes the edits of one or more projects: one values.batchUpdate for the cells, one update for the new rows.
+
+    The rows are read again first, so edits follow a row that moved since ``existing`` was read."""
+    if not cells and not new_rows:
+        return
+    now = read_rows(service, sheet_id, headers)
+    places: dict[tuple, int] = {}   # (clip, which of its rows) -> row number now
+    seen: Counter = Counter()
+    for n, r in now:
+        places[row_key(r), seen[row_key(r)]] = n
+        seen[row_key(r)] += 1
+    moved: dict[int, int | None] = {}
+    before: Counter = Counter()
+    for n, r in existing:
+        moved[n] = places.get((row_key(r), before[row_key(r)]))
+        before[row_key(r)] += 1
+    cells = [(moved[r], c, v) for r, c, v in cells if moved.get(r)]
+    where = [_key(h) for h in headers]
+    added = {row_key(dict(zip(where, row))): row for row in new_rows}
+    new_rows = [row for key, row in added.items() if key not in seen]
+    last_row = max((n for n, _ in now), default=1)
     if cells:
         service.spreadsheets().values().batchUpdate(spreadsheetId=sheet_id, body={
             "valueInputOption": "RAW",
@@ -302,7 +365,7 @@ def write_sync(service, sheet_id: str, headers: list[str], existing: list[tuple[
 
 
 def sync_projects(projects: list[Path], service=None, spreadsheet_id: str | None = None,
-                  dry_run: bool = False, plans_by_project: dict | None = None) -> list[tuple[Path, dict]]:
+                  dry_run: bool = False) -> list[tuple[Path, dict]]:
     """Syncs several projects with one read of the sheet and one write. Returns [(project, summary)].
 
     A project that fails to plan (no plan.json, say) doesn't stop the ones before it from being written;
@@ -310,35 +373,48 @@ def sync_projects(projects: list[Path], service=None, spreadsheet_id: str | None
     """
     sheet_id = get_spreadsheet_id(spreadsheet_id)
     service = service or get_sheets_service()
-    headers, existing = read_sheet_state(service, sheet_id, dry_run)
-    results: list[tuple[Path, dict]] = []
-    cells: list = []
-    new_rows: list = []
-    error = None
-    for project in projects:
-        try:
-            summary = plan_sync(project, (plans_by_project or {}).get(project), headers, existing, dry_run)
-        except Exception as e:
-            error = e
-            break
-        cells += summary.pop("_cells")
-        new_rows += summary["new_rows"]
-        results.append((Path(project).expanduser().resolve(), summary))
-    if not dry_run:
-        write_sync(service, sheet_id, headers, existing, cells, new_rows)
+    with nullcontext() if dry_run else sheet_lock():
+        results, error, had_rows = _sync_rows(projects, service, sheet_id, dry_run)
+    if not dry_run:   # outside the lock: uploading the copies can take minutes
         from shorts import drive
         # A tab that came back empty now holds only this sync's projects: too little to clean up by
-        drive.sync_quietly(service, sheet_id, cleanup=bool(existing))
+        drive.sync_quietly(service, sheet_id, cleanup=had_rows)
     if error:
         raise error
     return results
 
 
-def sync_project(project: Path, plan: dict | None = None, service=None, spreadsheet_id: str | None = None,
+def _sync_rows(projects: list[Path], service, sheet_id: str, dry_run: bool,
+               ) -> tuple[list[tuple[Path, dict]], Exception | None, bool]:
+    """The sheet part of a sync: ([(project, summary)], the error that stopped it, whether the tab had rows)."""
+    headers, existing = read_sheet_state(service, sheet_id, dry_run)
+    results: list[tuple[Path, dict]] = []
+    reviewed: list = []
+    cells: list = []
+    new_rows: list = []
+    error = None
+    for project in projects:
+        try:
+            summary = plan_sync(project, headers, existing, dry_run)
+        except Exception as e:
+            error = e
+            break
+        cells += summary.pop("_cells")
+        reviewed += summary.pop("_reviewed")
+        new_rows += summary["new_rows"]
+        results.append((Path(project).expanduser().resolve(), summary))
+    if not dry_run:
+        write_sync(service, sheet_id, headers, existing, cells, new_rows)
+        for folder, mark in reviewed:   # the sheet says Rendered now: the next approval is for the new version
+            plans.clear_rerendered(folder, mark)
+    return results, error, bool(existing)
+
+
+def sync_project(project: Path, service=None, spreadsheet_id: str | None = None,
                  dry_run: bool = False) -> dict:
     """Upserts the project's clips into the tab by Project + Clip ID. Returns counts of what changed."""
     project = Path(project).expanduser().resolve()
-    [(_, summary)] = sync_projects([project], service, spreadsheet_id, dry_run, {project: plan} if plan else None)
+    [(_, summary)] = sync_projects([project], service, spreadsheet_id, dry_run)
     return summary
 
 
@@ -392,7 +468,11 @@ def main() -> None:
     )
     if not projects:
         sys.exit("No project with a shorts/plan.json found.")
-    for project, s in sync_projects(projects, spreadsheet_id=args.sheet_id, dry_run=args.dry_run):
+    try:
+        results = sync_projects(projects, spreadsheet_id=args.sheet_id, dry_run=args.dry_run)
+    except Busy as e:
+        sys.exit(f"❌ {e}")
+    for project, s in results:
         print_summary(project, s, args.dry_run)
 
 

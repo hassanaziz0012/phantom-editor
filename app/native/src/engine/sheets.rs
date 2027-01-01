@@ -65,7 +65,8 @@ impl Sheets {
     pub fn edit_idea(&self, id: &str, c: &Value) -> Res<()> {
         let Some(o) = c.as_object().filter(|o| !o.is_empty() && o.keys().all(|k| k == "decision" || k == "reason")) else { return no("Only the decision and the reason can be changed.") };
         if o.values().any(|v| !v.is_null() && !v.is_string()) { return no("The decision and the reason must be text.") } if !["", "Yes", "No", "Maybe"].contains(&c.s("decision")) { return no("Choose Yes, No or Maybe.") }
-        let row = self.rows("ideas").into_iter().find(|r| idea_id(r.s("idea"), r.s("source")) == id).ok_or(Fail::Gone)?; { let mut s = lock(&self.s); for (k, v) in o { add(&mut s, "ideas", json!({"idea": row.s("idea").trim(), "source": row.s("source").trim()}), k, v.text().trim(), row.s(k)) } } self.edited("ideas"); Ok(())
+        let row = self.rows("ideas").into_iter().filter(|r| idea_id(r.s("idea"), r.s("source")) == id).min_by_key(|r| !r.s("decision").is_empty()).ok_or(Fail::Gone)?; // the one idea_list shows
+         { let mut s = lock(&self.s); for (k, v) in o { add(&mut s, "ideas", json!({"idea": row.s("idea").trim(), "source": row.s("source").trim()}), k, v.text().trim(), row.s(k)) } } self.edited("ideas"); Ok(())
     }
     /// An idea of his own: a new row in the sheet, so it's on every machine and goes the same way as the others. The note is its source.
     pub fn add_idea(&self, c: &Value) -> Res<Value> {
@@ -97,17 +98,19 @@ impl Sheets {
     /// Write the waiting edits and read both tabs again, in one trip.
     fn sync(&self) {
         let trip = lock(&self.trip); self.send_statuses();
-        let (edits, seen, verdicts) = { let mut s = lock(&self.s); for q in s.queue.iter_mut().filter(|q| q["field"] != "status") { q["sent"] = true.into() } (s.queue.iter().filter(|q| q["field"] != "status").cloned().collect::<Vec<_>>(), s.edits, s.verdicts) };
-        let ask = json!({"edits": edits.iter().map(|q| json!({"id": q["id"], "tab": q["tab"], "key": q["key"], "field": q["field"], "value": q["value"]})).collect::<Vec<_>>()});
+        let (edits, seen, verdicts) = { let mut s = lock(&self.s); squash(&mut s.queue); for q in s.queue.iter_mut().filter(|q| q["field"] != "status") { q["sent"] = true.into(); q["asked"] = true.into() } (s.queue.iter().filter(|q| q["field"] != "status").cloned().collect::<Vec<_>>(), s.edits, s.verdicts) };
+        let ask = json!({"edits": edits.iter().map(|q| json!({"id": q["id"], "tab": q["tab"], "key": q["key"], "field": q["field"], "value": q["value"], "old": olds(q)})).collect::<Vec<_>>()});
         let reply = match e().ask_sheet(&ask) { Ok(r) if r.s("error").is_empty() && r["shorts"].is_array() && r["ideas"].is_array() => r, Ok(r) => return self.failed(crate::json::or(r.s("error"), "The sheet worker gave no answer.")), Err(x) => return self.failed(if x.is_empty() { "The sheet worker gave no answer." } else { &x }) };
-        let ids = |k: &str| reply.a(k).iter().map(|v| v.text().to_string()).collect::<HashSet<_>>(); let (written, missing) = (ids("written"), ids("missing")); let mine: HashSet<&str> = edits.iter().map(|q| q.s("id")).collect(); let mut lost: Vec<Value> = edits.iter().filter(|q| missing.contains(q.s("id"))).cloned().collect();
+        let ids = |k: &str| reply.a(k).iter().map(|v| v.text().to_string()).collect::<HashSet<_>>(); let (written, missing) = (ids("written"), ids("missing")); let kept: HashMap<&str, &str> = reply.a("kept").iter().map(|k| (k.s("id"), k.s("value"))).collect(); let mine: HashSet<&str> = edits.iter().map(|q| q.s("id")).collect(); let mut lost: Vec<Value> = edits.iter().filter(|q| missing.contains(q.s("id"))).cloned().collect();
         let (changed, waiting) = { let mut s = lock(&self.s);
-            for q in s.queue.iter_mut().filter(|q| mine.contains(q.s("id"))) { q.as_object_mut().unwrap().shift_remove("sent"); q["tries"] = (q.i("tries") + 1).into(); if !written.contains(q.s("id")) && !missing.contains(q.s("id")) && q.i("tries") >= MAX_TRIES { lost.push(q.clone()) } }
-            s.queue.retain(|q| !written.contains(q.s("id")) && !lost.iter().any(|l| l["id"] == q["id"])); let mut differs = !edits.is_empty() || s.error.is_some();
+            for q in s.queue.iter_mut().filter(|q| mine.contains(q.s("id"))) { q.as_object_mut().unwrap().shift_remove("sent"); q["tries"] = (q.i("tries") + 1).into(); if !written.contains(q.s("id")) && !missing.contains(q.s("id")) && !kept.contains_key(q.s("id")) && q.i("tries") >= MAX_TRIES { lost.push(q.clone()) } }
+            s.queue.retain(|q| !written.contains(q.s("id")) && !kept.contains_key(q.s("id")) && !lost.iter().any(|l| l["id"] == q["id"])); let mut differs = !edits.is_empty() || s.error.is_some();
             if verdicts == s.verdicts { differs |= s.shorts != reply.a("shorts"); s.shorts = reply.a("shorts").to_vec() } // an approval that landed during this trip may be missing from what it read
             differs |= s.ideas != reply.a("ideas"); s.ideas = reply.a("ideas").to_vec(); s.synced = Some(now()); s.error = None; s.failing = None; s.failures = 0; (differs, s.queue.iter().any(|q| q["field"] != "status") || s.edits != seen) };
         self.save_queue(); self.save_cache(); drop(trip);
         for q in lost { let idea = q["tab"] == "ideas"; if q["field"] == NEW { e().notify.toast("Idea not saved", &format!("The sheet didn't take it: {}", cut(q["key"].s("idea"), 200)), Some("/ideas"), "error"); continue } let what = q["key"].as_object().and_then(|k| k.values().next()).map_or(String::new(), |v| cut(v.text(), 80)); e().notify.toast("Change not saved", &format!("That {} is no longer in the sheet: {what}", if idea { "idea" } else { "Short" }), Some(if idea { "/ideas" } else { "/shorts/pick" }), "warning") }
+        for q in edits.iter().filter(|q| kept.contains_key(q.s("id"))) { let idea = q["tab"] == "ideas"; let what = if idea { q["key"].s("idea").to_string() } else { reply.a("shorts").iter().find(|r| matches(q, r)).map_or(String::new(), |r| r.s("title").into()) }; let said = |t: &str| if t.is_empty() { "empty".to_string() } else { format!("\"{}\"", cut(t, 80)) };
+            e().notify.send(&format!("kept:{}", q.s("id")), "Changed somewhere else too", &format!("The {} of \"{}\" stays {}, as it's in the sheet now. Yours was {}.", q.s("field"), cut(&what, 80), said(kept[q.s("id")]), said(q.s("value"))), Some(if idea { "/ideas" } else { "/shorts/pick" }), "warning") }
         if changed { e().publish("change", json!({"what": ["shorts", "ideas", "today"]})) } if waiting { self.flush_soon(2) }
     }
     fn failed(&self, error: &str) {
@@ -138,7 +141,13 @@ impl Sheets {
     pub fn status_jobs_lost(&self, alive: &HashSet<String>) { for q in lock(&self.s).queue.iter_mut().filter(|q| q["field"] == "status" && q.b("sent")) { if !alive.contains(q["key"].s("project")) { q.as_object_mut().unwrap().shift_remove("sent"); } } }
 }
 /// Queue one cell. A newer edit of the same cell replaces one that hasn't left yet.
-fn add(s: &mut State, tab: &str, key: Value, field: &str, value: &str, old: &str) { s.queue.retain(|q| q.b("sent") || !(q["tab"] == tab && q["key"] == key && q["field"] == field)); s.queue.push(json!({"id": random(16), "tab": tab, "key": key, "field": field, "value": value, "old": old, "tries": 0})); s.edits += 1 }
+fn add(s: &mut State, tab: &str, key: Value, field: &str, value: &str, old: &str) { s.queue.push(json!({"id": random(16), "tab": tab, "key": key, "field": field, "value": value, "old": [old], "tries": 0})); squash(&mut s.queue); s.edits += 1 }
+/// What the sheet may hold for an edit to still go in: what he saw when he made it, and what an earlier edit may have written there already.
+fn olds(q: &Value) -> Vec<Value> { match &q["old"] { Value::Array(a) => a.clone(), Value::Null => vec![], v => vec![v.clone()] } }
+/// Of several edits of one cell only the last goes out. It takes over what the sheet held before the first.
+fn squash(queue: &mut Vec<Value>) {
+    let mut out: Vec<Value> = vec![]; for mut q in std::mem::take(queue) { if let Some(i) = out.iter().position(|o| !o.b("sent") && ["tab", "key", "field"].iter().all(|k| o[*k] == q[*k])) { let was = out.remove(i); let mut old = olds(&was); if was.b("asked") { old.push(was["value"].clone()) } q["old"] = old.into() } out.push(q) } *queue = out
+}
 fn media(project: &str, p: &Path) -> Value { let Some(m) = fs::metadata(p).ok().filter(|m| m.is_file()) else { return Value::Null }; let Ok(rel) = p.strip_prefix(e().projects.join(project)) else { return Value::Null }; format!("{}?v={}", library::media_url(project, &rel.to_string_lossy()), m.mtime()).into() }
 /// The video picks are cut from. final.mp4's B-roll is made for a wide picture, so the face-only video comes first: the same cut, on the same clock. Without one, final.mp4 is all face.
 pub fn pick_from(dir: &Path) -> Option<PathBuf> { [FACE, "final.mp4"].iter().map(|f| dir.join(f)).find(|f| f.is_file()) }
@@ -150,10 +159,10 @@ fn clip(r: &Value, problems: &serde_json::Map<String, Value>) -> Value {
         "scores": {"hook": number(&r["hook"]), "alone": number(&r["alone"]), "payoff": number(&r["payoff"]), "pull": number(&r["pull"])}, "idea": r.s("idea"), "reason": r.s("reason"), "transcript": r.s("transcript"), "source_times": r.s("source times"), "broll": r.s("b-roll"), "long_url": r.s("long video url"),
         "posted_urls": re!(r"https?://[^\s,]+").find_iter(r.s("posted urls")).map(|m| m.as_str()).collect::<Vec<_>>(), "publish_date": r.s("publish date"), "notes": r.s("notes"), "media": short, "preview": cut, "source_media": source, "segments": parts, "problem": problems.get(&format!("{p}/{id}"))})
 }
-/// {clip: why} from the "❌ <clip> not approved: ..." blocks of `phantom shorts status`.
+/// {clip: why} from the "❌ <clip> not approved: ..." and "not rejected: ..." blocks of `phantom shorts status`.
 fn refusals(output: &str) -> HashMap<String, String> {
     let mut out: HashMap<String, String> = HashMap::new(); let mut at: Option<String> = None; let text = jobs::plain(output);
-    for l in lines(&text) { if let Some(m) = re!(r"^❌ (\S+)\s+not approved").captures(l) { out.insert(m[1].into(), String::new()); at = Some(m[1].into()) } else if let Some(c) = at.as_ref().filter(|_| l.starts_with("     ") && !l.trim().is_empty()) { let why = re!(r"\s*\[[^\]]*\]$").replace(l.trim(), "").into_owned(); let o = out.get_mut(c).unwrap(); *o = if o.is_empty() { why } else { format!("{o}; {why}") } } else { at = None } }
+    for l in lines(&text) { if let Some(m) = re!(r"^❌ (\S+)\s+not (?:approved|rejected)").captures(l) { out.insert(m[1].into(), String::new()); at = Some(m[1].into()) } else if let Some(c) = at.as_ref().filter(|_| l.starts_with("     ") && !l.trim().is_empty()) { let why = re!(r"\s*\[[^\]]*\]$").replace(l.trim(), "").into_owned(); let o = out.get_mut(c).unwrap(); *o = if o.is_empty() { why } else { format!("{o}; {why}") } } else { at = None } }
     for v in out.values_mut() { if v.is_empty() { *v = "The video check found a problem.".into() } } out
 }
 fn plain_error(t: &str) -> String {
@@ -162,6 +171,8 @@ fn plain_error(t: &str) -> String {
 }
 #[cfg(test)] mod tests { use super::*;
     #[test] fn small() { assert_eq!(number(&json!("9")), json!(9)); assert_eq!(number(&json!("41.5")), json!(41.5)); assert_eq!(number(&json!("")), Value::Null); assert_eq!(segments("00:05.0-00:12.5, x"), vec![json!({"start": 5., "end": 12.5})]);
-        assert_eq!(refusals("❌ b1   not approved: x\n     black: 1.2 s [B3]\n     loud\nb2 ok")["b1"], "black: 1.2 s; loud"); assert_eq!(plain_error("HttpError 403"), "Google Sheets refused access."); assert_eq!(idea_id(" a ", "b"), idea_id("a", "b "));
+        assert_eq!(refusals("❌ b1   not approved: x\n     black: 1.2 s [B3]\n     loud\nb2 ok")["b1"], "black: 1.2 s; loud"); assert_eq!(refusals("❌ b3   not rejected: it's already on YouTube:\n     Unschedule it first\n")["b3"], "Unschedule it first"); assert_eq!(plain_error("HttpError 403"), "Google Sheets refused access."); assert_eq!(idea_id(" a ", "b"), idea_id("a", "b "));
+        let mut q = vec![json!({"tab": "ideas", "key": 1, "field": "f", "value": "b", "old": ["a"]}), json!({"tab": "ideas", "key": 1, "field": "f", "value": "c", "old": ["b"]})]; squash(&mut q); assert_eq!((q.len(), &q[0]["value"], &q[0]["old"]), (1, &json!("c"), &json!(["a"])));
+        q[0]["asked"] = true.into(); q.push(json!({"tab": "ideas", "key": 1, "field": "f", "value": "d", "old": ["c"]})); squash(&mut q); assert_eq!((q.len(), &q[0]["old"]), (1, &json!(["a", "c"])));
         assert_eq!(bare(" What's  THIS? "), bare("what s this")); assert_eq!(bare("?! …"), ""); assert_eq!(typed(&json!(" a\r\nb\u{7} "), "It", 3).unwrap(), "a\nb"); assert!(typed(&json!("abcd"), "It", 3).is_err() && typed(&json!(5), "It", 3).is_err()) }
 }

@@ -3119,6 +3119,7 @@ dependencies = [
  "cc",
  "chrono",
  "i-slint-core",
+ "icu_normalizer",
  "image",
  "libc",
  "regex-lite",

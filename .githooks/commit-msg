@@ -1,0 +1,20 @@
+#!/bin/bash
+# Keeps Claude attribution lines and claude.ai links out of commit messages: this repo is public.
+# install.sh turns it on (git config core.hooksPath .githooks).
+set -euo pipefail
+
+# What git will keep: not the comments, nor the diff that `commit -v` puts under the scissors line
+message="$(sed '/^# -* >8 -*$/,$d' "$1" | git stripspace --strip-comments)"
+
+bad="$(grep -inE \
+    -e '^co-authored-by:.*(claude|@anthropic\.com)' \
+    -e '^claude-session:' \
+    -e 'generated (with|by) \[?claude' \
+    -e 'claude\.ai/' \
+    -e 'claude\.com/claude-code' \
+    <<<"$message" || true)"
+[ -z "$bad" ] && exit 0
+
+echo "Commit refused: take the Claude attribution lines and claude.ai links out of the message." >&2
+echo "$bad" >&2
+exit 1

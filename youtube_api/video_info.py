@@ -323,12 +323,12 @@ def get_owner_analytics(video: Video) -> dict:
         return {"status": "not_owner"}
 
     try:
-        data = video_analytics.fetch_video_analytics(video.video_id, video.channel_id)
+        data = video_analytics.fetch_studio(video.channel_id, [video.video_id])
     except Exception as e:
         return {"status": "error", "reason": f"Failed to read YouTube Studio: {e}"}
     if data is None:
         return {"status": "not_owner"}
-    return owner_analytics_result(video, data)
+    return owner_analytics_result(video, data["videos"][video.video_id])
 
 
 def owner_analytics_result(video: Video, data: dict) -> dict:

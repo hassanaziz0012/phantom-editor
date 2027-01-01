@@ -8,22 +8,21 @@ import { Read } from "read.slint";
 export struct VideoLine { kind: int, y: length, h: length, first: bool, last: bool, id: string, title: string, note: string, count: string, thumb: string, dur: string, when: string, steps: [Step], act: string, skip: bool, working: bool, progress: float } // kind: 0 heading, 1 video, 2 show more
 export struct Recording { file: string, when: string, note: string, busy: string, pick: string } // busy: why it can't be sorted now
 export struct BoardCard { id: string, title: string, note: string, thumb: string, dur: string, working: bool, doing: string, progress: float } // doing: what it says under the bar
-export struct BoardColumn { stage: int, name: string, count: int, cards: [BoardCard] }
+export struct BoardColumn { stage: int, name: string, count: int, more: string, cards: [BoardCard] } // more: what the button for the rest says
 
 export global Videos {
     in property <bool> ready; in property <string> trouble; in property <string> view: "list"; in-out property <string> query; callback searched(string); callback set-view(string); callback retry;
     in property <[VideoLine]> lines; in property <length> total; callback act(string); callback skip-broll(string); callback more(string);
-    in property <[BoardColumn]> board; in property <bool> none; in property <bool> no-match;
+    in property <[BoardColumn]> board; callback more-cards(int); in property <bool> none; in property <bool> no-match;
     in property <[Recording]> recordings; in property <bool> recordings-on; in property <string> recordings-title; in property <string> recordings-note; in property <string> recordings-error; callback recordings-retry; in property <[Opt]> candidates; callback choose(int, string); callback file(int);
-    callback focus-search;
 }
 
 component VideoRow inherits Rectangle {
-    in property <VideoLine> v; background: C.container; border-top-left-radius: v.first ? 28px : 6px; border-top-right-radius: v.first ? 28px : 6px; border-bottom-left-radius: v.last ? 28px : 6px; border-bottom-right-radius: v.last ? 28px : 6px;
+    in property <VideoLine> v; callback reached; background: C.container; border-top-left-radius: v.first ? 28px : 6px; border-top-right-radius: v.first ? 28px : 6px; border-bottom-left-radius: v.last ? 28px : 6px; border-bottom-right-radius: v.last ? 28px : 6px;
     HorizontalLayout { padding-left: 12px; padding-right: 12px; spacing: 16px;
         VerticalLayout { alignment: center; Rectangle { width: 72px; height: 40px; Thumb { width: 100%; height: 100%; url: root.v.thumb; r: 8px; } TouchArea { mouse-cursor: pointer; clicked => { Do.go("/video/" + root.v.id); } } } }
         VerticalLayout { alignment: center; horizontal-stretch: 1; min-width: 0px;
-            HorizontalLayout { alignment: start; ta := TouchArea { mouse-cursor: pointer; clicked => { Do.go("/video/" + root.v.id); } VerticalLayout { tt := Title { text: root.v.title; line: 1.0666; overflow: elide; min-width: 0px; } } if ta.has-hover: Rectangle { y: 18px; height: 1px; background: C.text; } } }
+            HorizontalLayout { alignment: start; Rectangle { VerticalLayout { Title { text: root.v.title; line: 1.0666; overflow: elide; min-width: 0px; } } if p.hover: Rectangle { y: 18px; height: 1px; background: C.text; } Ring { on: p.focused; r: 6px; } p := Press { width: 100%; height: 100%; name: root.v.title; clicked => { Do.go("/video/" + root.v.id); } changed focused => { if (self.focused) { root.reached(); } } } } }
             if !root.v.working: Body { text: root.v.note; color: C.dim; overflow: elide; min-width: 0px; }
             if root.v.working: HorizontalLayout { spacing: 12px; height: 20px; VerticalLayout { alignment: center; width: 140px; Bar { v: root.v.progress; } } Label { text: root.v.note; overflow: elide; min-width: 0px; } } }
         Body { width: 40px; text: root.v.dur; color: C.dim; horizontal-alignment: right; }
@@ -70,7 +69,7 @@ export component VideosPage inherits Rectangle {
             if Videos.no-match: Empty { icon: "search"; title: "No match"; text: "No video has \"" + Videos.query + "\" in its name."; }
             if Videos.ready && !Videos.none && !Videos.no-match: list := Rectangle { height: Videos.total; property <length> top: s.absolute-position.y - self.absolute-position.y;
                 for v in Videos.lines: Rectangle { x: 0px; y: v.y; width: 100%; height: v.h; property <bool> near: v.y + v.h > list.top - 300px && v.y < list.top + s.height + 300px;
-                    if near && v.kind == 1: VideoRow { width: 100%; height: 100%; v: v; }
+                    if near && v.kind == 1: VideoRow { width: 100%; height: 100%; v: v; reached => { s.show(self.absolute-position.y, self.height); } }
                     if near && v.kind == 0: HorizontalLayout { x: 0px; y: 0px; width: 100%; height: 24px; padding-left: 4px; padding-right: 16px; spacing: 10px; Title { text: v.title; } Body { text: v.note; color: C.dim; horizontal-stretch: 1; } Medium { text: v.count; color: C.dim; font-size: 16px; } }
                     if near && v.kind == 2: Btn { x: 0px; y: 4px; width: self.preferred-width; kind: "plain"; icon: "down"; label: v.title; clicked => { Videos.more(v.id); } } } } } }
     if Videos.view == "board" && Videos.ready && !Videos.none && !Videos.no-match: Rectangle { width: 100%; height: 100%;
@@ -88,5 +87,6 @@ export component VideosPage inherits Rectangle {
                                     if k.working: HorizontalLayout { padding-left: 6px; padding-right: 6px; Bar { v: k.progress; } }
                                     if k.working && k.doing != "": HorizontalLayout { padding-left: 6px; padding-right: 6px; Label { text: k.doing; wrap: word-wrap; min-width: 0px; } }
                                     if !k.working && k.note != "": HorizontalLayout { padding-left: 6px; padding-right: 6px; Label { text: k.note; wrap: word-wrap; min-width: 0px; } } }
-                                Layer { width: 100%; height: 100%; border-radius: 20px; ink: C.text; hover: p.hover; press: p.down || p.focused; } Ring { on: p.focused; r: 20px; } p := Press { width: 100%; height: 100%; name: k.title; clicked => { Do.go("/video/" + k.id); } } } } } } } } }
+                                Layer { width: 100%; height: 100%; border-radius: 20px; ink: C.text; hover: p.hover; press: p.down || p.focused; } Ring { on: p.focused; r: 20px; } p := Press { width: 100%; height: 100%; name: k.title; clicked => { Do.go("/video/" + k.id); } } }
+                            if c.more != "": HorizontalLayout { alignment: start; Btn { kind: "plain"; icon: "down"; label: c.more; clicked => { Videos.more-cards(c.stage); } } } } } } } } }
 }

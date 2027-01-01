@@ -8,8 +8,11 @@ WORK="${PHANTOM_BUILD_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/phantom-build}"
 VERSION=6.1.1
 SHA256=8684f4b00f94b85461884c3719382f1261f0d9eb3d59640a1f4ac0873616f968
 
-export FFMPEG_DIR="${FFMPEG_DIR:-$WORK/ffmpeg-$VERSION-$(sha256sum "$HERE/player/build-ffmpeg.sh" | cut -c1-8)}"
+OWN="$WORK/ffmpeg-$VERSION-$(sha256sum "$HERE/player/build-ffmpeg.sh" | cut -c1-8)"
+export FFMPEG_DIR="${FFMPEG_DIR:-$OWN}"
 if [ ! -f "$FFMPEG_DIR/lib/libavcodec.a" ]; then
+    # Another folder isn't ours to fill or replace
+    [ "$FFMPEG_DIR" = "$OWN" ] || { echo "There is no lib/libavcodec.a in $FFMPEG_DIR. Unset FFMPEG_DIR to build the FFmpeg the player needs." >&2; exit 1; }
     echo "Building the player's FFmpeg $VERSION (once, a few minutes)..."
     mkdir -p "$WORK"
     archive="$WORK/ffmpeg-$VERSION.tar.xz"

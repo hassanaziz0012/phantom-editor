@@ -15,6 +15,7 @@ from browser.cdp import scraper_page
 from shared.posting import validate_media
 from substack.post_note import post_substack_note
 from twitter.feed import my_handle
+from twitter.length import X_LIMIT, x_length
 
 CLIPBOARD = "clipboard"
 
@@ -84,8 +85,16 @@ class UnclearOutcome(RuntimeError):
     """The Post button was clicked but X never confirmed or rejected the tweet."""
 
 
-def _normalize(text: str) -> str:
-    return " ".join(text.split())
+_LINK = re.compile(r"(?:https?://\s*)?(?:[\w-]+\.)+[a-z]{2,}(?:[/?#]\S*)?", re.IGNORECASE)
+_KEYCAP = re.compile("[0-9#*]\ufe0f?\u20e3|\u2139")
+
+
+def _words(text: str) -> str:
+    """
+    The start of a tweet, as its letters and digits only. X draws emoji as images and shortens
+    links, so neither is in the page's text the way it was written.
+    """
+    return re.sub(r"[\W_]+", "", _KEYCAP.sub("", _LINK.sub(" ", text)))[:60]
 
 
 async def _find_posted_tweet(page, content: str) -> Optional[str]:
@@ -95,10 +104,12 @@ async def _find_posted_tweet(page, content: str) -> Optional[str]:
     """
     await page.goto(f"https://x.com/{my_handle()}", wait_until="domcontentloaded")
     await page.locator('article [data-testid="tweetText"]').first.wait_for(state="attached", timeout=20000)
-    wanted = _normalize(content)[:60]
+    wanted = _words(content)
+    if not wanted:
+        return None  # only emoji and links: nothing to recognize it by
     for article in await page.locator("article").all():
         text_node = article.locator('[data-testid="tweetText"]').first
-        if await text_node.count() == 0 or not _normalize(await text_node.inner_text()).startswith(wanted):
+        if await text_node.count() == 0 or _words(await text_node.inner_text()) != wanted:
             continue
         stamp = article.locator("time").first
         if await stamp.count() == 0:
@@ -112,7 +123,7 @@ async def _find_posted_tweet(page, content: str) -> Optional[str]:
 
 
 async def _resolve_unclear(page, content: str) -> None:
-    """After an unclear outcome, checks the profile: found means posted, not found means failed."""
+    """After an unclear outcome, checks the profile: found means posted, not found stays unclear."""
     try:
         link = await _find_posted_tweet(page, content)
     except Exception as e:
@@ -120,7 +131,9 @@ async def _resolve_unclear(page, content: str) -> None:
             f"The tweet may have posted, but I couldn't check ({e}). Check https://x.com/{my_handle()} before retrying."
         ) from e
     if link is None:
-        raise NotPosted("X didn't confirm the tweet and it isn't on your profile.")
+        raise UnclearOutcome(
+            f"Unclear: X didn't confirm the tweet and I couldn't find it on your profile. Check https://x.com/{my_handle()} first."
+        )
     print(f"Tweet posted (found on your profile{': ' + link if link else ''}): {content}")
 
 
@@ -256,8 +269,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     tweet_content = " ".join(args.text)
     
-    if len(tweet_content) > 280:
-        print("Error: Tweet is longer than 280 characters.", file=sys.stderr)
+    if x_length(tweet_content) > X_LIMIT:
+        print(f"Error: Tweet is longer than {X_LIMIT} characters.", file=sys.stderr)
         sys.exit(1)
         
     if args.threads:

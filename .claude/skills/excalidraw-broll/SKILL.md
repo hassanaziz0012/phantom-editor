@@ -17,9 +17,9 @@ full screen. During B-roll the face stays in a rounded square at the bottom righ
 voice plus quiet BGM and SFX. No captions.
 
 `final.mp4` is always the video that gets uploaded. render.sh delivers the cut as `final.mp4` and keeps
-the face-only original as `final-face.mp4`, which the kit then uses as its source. If `final-face.mp4` is
-gone (the pipeline deletes it when it re-encodes `final.mp4`), `broll/` is out of date: delete it and
-start again.
+the face-only original as `final-face.mp4`, which the kit then uses as its source. After a re-edit (the
+pipeline re-encodes `final.mp4` and deletes `final-face.mp4`) run setup.sh again: it remakes the face, voice
+and music files, and render.sh refuses until it has. Times have moved, so re-check the scenes.
 
 The plumbing is built and proven in `$KIT`. Your job is the creative part: a storyboard and scenes unique
 to this video. The reference build is in `reference/`.
@@ -37,10 +37,10 @@ to this video. The reference build is in `reference/`.
 - Ask once, up front, about real assets (step 2b). Otherwise ask only when a required input is missing or
   the user's message conflicts with these defaults, and work end-to-end. Don't upload, post or publish.
 
-- Heavy commands (setup, layout.py, snap.sh, render.sh, any long ffmpeg/Chrome run) always go through
+- Heavy commands (layout.py, `tools.py check`, any long ffmpeg/Chrome run) always go through
   `bash $KIT/heavy.sh <cmd>`: one heavy job at a time across sessions, core 0 left free, nice 19, CPU and
-  memory capped. Running them bare at full tilt once got GNOME Shell SIGKILLed (real-time KMS thread
-  starved), logging the user out. A queued job just waits for the lock; don't poll it.
+  memory capped. setup.sh, snap.sh and render.sh start themselves under it. A queued job just waits for the
+  lock; don't poll it.
 
 ## Token budget
 
@@ -65,7 +65,7 @@ to this video. The reference build is in `reference/`.
 
 Keep `broll/HANDOFF.md` updated after each step so a run can resume after rate limits.
 
-1. **Setup**: `bash $KIT/heavy.sh bash $KIT/setup.sh "<project>"` with `run_in_background` (about 2 min; safe to re-run).
+1. **Setup**: `bash $KIT/setup.sh "<project>"` with `run_in_background` (about 2 min; safe to re-run).
    It creates `<project>/broll/` and writes the transcript in its first seconds, so go straight on to
    step 2: `BROLL="<project>/broll" python3 $KIT/scripts/tools.py plan` waits for it.
    Theme: dark by default (no `theme.txt` = dark). Only if the user asks for light:
@@ -98,15 +98,15 @@ Keep `broll/HANDOFF.md` updated after each step so a run can resume after rate l
 5. **Review**:
    - Geometry: `bash $KIT/heavy.sh python3 scripts/plumbing/layout.py` in the background (pass scene ids to re-check only
      those). Fix everything it prints, except `text_on_image` for a callout you placed on purpose.
-   - Look: `bash $KIT/heavy.sh bash $KIT/snap.sh "<project>/broll"`, then update the storyboard if scenes changed and spawn
+   - Look: `bash $KIT/snap.sh "<project>/broll"`, then update the storyboard if scenes changed and spawn
      Agent `subagent_type: "broll-reviewer"`, `model: "sonnet"`, with the broll path, the snap folder and
      the storyboard. Don't Read the contact sheets yourself. Pass the findings you
      agree with (plus layout.py's) to Agent `subagent_type: "broll-fixer"` with the broll path. It edits scenes.py, so don't touch
      that file meanwhile. You keep the storyboard, new scenes and render.sh; for a second round SendMessage the same fixer.
    - `bash $KIT/heavy.sh python3 scripts/tools.py check` (it opens Chrome): fix errors and `line_unread` warnings.
-   - After fixes: layout.py on the changed scenes (and every scene whose asset arrived or was re-shot since), `bash $KIT/heavy.sh bash $KIT/snap.sh <broll> snap2 "t1,t2,..."`, and
+   - After fixes: layout.py on the changed scenes (and every scene whose asset arrived or was re-shot since), `bash $KIT/snap.sh <broll> snap2 "t1,t2,..."`, and
      SendMessage the same reviewer the snap2 folder plus the scene ids in frame order.
-6. **Render**: `bash $KIT/heavy.sh bash $KIT/render.sh "<project>/broll"` with `run_in_background` (15-30 min). It renders,
+6. **Render**: `bash $KIT/render.sh "<project>/broll"` with `run_in_background` (15-30 min). It renders,
    QCs every frame, delivers `final.mp4`, and writes `research/final-sheet.jpg`: Read it once. If QC fails
    (exit 1), the render breaks, or you change the kit's render path, Read `render.md` first. When the user
    asks how far along it is: `python3 $KIT/progress.py "<project>/broll"` (the Phantom app also shows it as a bar on the video's card).

@@ -59,7 +59,7 @@ fn route(method: &str, p: &[&str], mut ask: Ask) -> Res<Option<Value>> {
         ("PATCH", ["projects", id, "metadata"]) => { e.library.edit_metadata(id, &ask.json()?)?; project(id)? }
         ("PUT", ["projects", id, "outline"]) => json!({"mtime": e.library.save_outline(id, &ask.json()?)?}),
         ("PUT", ["projects", id, "cuts"]) => {
-            let b = ask.json()?; let start = match b.get("process") { None => false, Some(Value::Bool(x)) => *x, _ => return no("process must be true or false.") }; let v = e.library.project(id)?; if start { if v.raws.is_empty() { return clash("There is no recording yet.") } e.check_can_process(id)? }
+            let b = ask.json()?; let start = match b.get("process") { None => false, Some(Value::Bool(x)) => *x, _ => return no("process must be true or false.") }; let v = e.library.project(id)?; if start { if v.raws.is_empty() { return clash("There is no recording yet.") } e.check_can_process(id, false)? }
             e.library.save_cuts(id, &b["cuts"], start)?; let job = if start { e.submit(&library::process_spec(id, "raw.mp4"), Default::default())? } else { Value::Null }; json!({"cuts": library::cuts(&v.path), "draft": !start, "job": job}) }
         ("POST", ["projects", id, "thumbnail"]) => { library::folder(id)?; json!({"name": e.library.add_thumbnail(id, &(ask.read)(MAX_IMAGE)?)?}) }
         ("POST", ["projects", id, "skip-repackage"]) => { e.library.skip_repackage(id)?; project(id)? }

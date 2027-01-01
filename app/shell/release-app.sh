@@ -86,7 +86,8 @@ else
     [ ! -e "$TREE" ] || stop "$TREE is in the way. Look at it, delete it, then run this again."
     git -C "$REPO" worktree add -q --detach "$TREE" "$COMMIT"
 fi
-PHANTOM_VERSION="$VERSION" PHANTOM_BUILD_DIR="$WORK" nice -n 10 "$TREE/app/native/build.sh" 9>&-
+# In a build folder of its own: in the one other builds use, cargo can take screens from a branch that was built later
+PHANTOM_VERSION="$VERSION" PHANTOM_BUILD_DIR="$WORK" CARGO_TARGET_DIR="$WORK/target-release" nice -n 10 "$TREE/app/native/build.sh" 9>&-
 APP="$TREE/app/native/bin/phantom-app"
 
 # --- try it: it says its version, and its engine answers (on made-up data) -------------------------

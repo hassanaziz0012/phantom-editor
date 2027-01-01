@@ -25,9 +25,6 @@ from playwright.async_api import BrowserContext, Page, async_playwright
 PROFILE_DIR = Path(os.environ.get("PHANTOM_CDP_PROFILE") or Path.home() / "Desktop" / "browser-profiles" / "p9222").expanduser()
 CDP_PORT = 9222
 
-# Tabs a scraper may take over instead of opening a new one (see get_clean_page)
-BLANK_PAGE_URLS = ("about:blank", "chrome://newtab/", "chrome://new-tab-page/")
-
 # Tabs get the shared window's size, which can be tiny. Below this, sites cover their own buttons and
 # don't load their lists, so the tab is laid out at PAGE_SIZE instead.
 MIN_PAGE_SIZE = (1000, 700)
@@ -315,15 +312,8 @@ async def new_background_page(context: BrowserContext) -> Page:
             pass
 
 
-async def get_clean_page(context: BrowserContext, reuse_blank: bool = False) -> Page:
-    """
-    A tab for this scraper: a new one, so concurrent scrapers never share a tab, or
-    with ``reuse_blank`` an existing blank tab if there is one.
-    """
-    if reuse_blank:
-        for page in context.pages:
-            if page.url in BLANK_PAGE_URLS:
-                return page
+async def get_clean_page(context: BrowserContext) -> Page:
+    """A new tab for this scraper, so concurrent scrapers never share one."""
     return await new_background_page(context)
 
 
@@ -347,7 +337,6 @@ async def scraper_page(
     headless: bool = False,
     port: int = CDP_PORT,
     profile_dir: Optional[Path] = None,
-    reuse_blank: bool = False,
 ):
     """
     Playwright attached to the shared Chrome, yielding one tab for the caller's work. The tab is
@@ -357,7 +346,7 @@ async def scraper_page(
         context = await get_cdp_browser_context(
             playwright, profile_path=profile_dir or PROFILE_DIR, port=port, headless=headless
         )
-        page = await get_clean_page(context, reuse_blank=reuse_blank)
+        page = await get_clean_page(context)
         try:
             await ensure_page_size(page)
             yield page

@@ -29,6 +29,7 @@ Usage:
 """
 
 import argparse
+import re
 import asyncio
 import json
 import urllib.parse
@@ -184,12 +185,24 @@ def to_search_post_item(raw: dict) -> SearchPostItem:
     )
 
 
+NO_RESULTS_RE = re.compile(r"(?:couldn(?:'|\u2019|&#x27;|&#39;)t find any|\bno) results", re.I)
+
+
+def says_no_results(html: str) -> bool:
+    """True if the page's own text (scripts and styles aside) says the search found nothing."""
+    return bool(NO_RESULTS_RE.search(re.sub(r"(?is)<(script|style)\b.*?</\1>|<[^>]*>", " ", html)))
+
+
 async def fetch_results(fetcher: RedditFetcher, url: str) -> Tuple[List[dict], Optional[str]]:
     """Gets a search page or results fragment and returns its raw results and the next fragment's URL."""
     status, html = await fetcher.get(url)
     if status != 200:
         raise RuntimeError(f"Reddit returned HTTP {status} for {url}")
     raw_results, next_src = await fetcher.page.evaluate(EXTRACT_RESULTS_JS, html)
+    # An empty first page must say it's empty; otherwise Reddit changed its markup or sent something else
+    if not raw_results and url.startswith(SEARCH_URL) and not says_no_results(html):
+        raise RuntimeError(f"No results could be read from {url}, and the page doesn't say there are none: "
+                           "Reddit may have changed its search page, or served a block or check page")
     return raw_results, urllib.parse.urljoin(url, next_src) if next_src else None
 
 

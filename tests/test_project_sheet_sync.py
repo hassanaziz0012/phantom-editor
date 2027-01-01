@@ -107,6 +107,14 @@ def test_archived_rows_are_cleared():
     assert sorted(tab.writes) == ["C2", "G2", "G3"]
 
 
+def test_a_manual_row_above_the_projects_own_is_left_alone():
+    url = "https://youtu.be/abcdefghij1"
+    for manual in (["", "T", "Idea", "", "", "X"], ["", "Mine", "Idea", url, "", "X"]):
+        tab = FakeSheets([OLD_HEADERS + ["Next step"], manual, ["p1", "T", "Old", "", "", "YouTube", ""]])
+        sync(tab, project(yt_url=url))
+        assert tab.grid[1] == manual and tab.grid[2][:4] == ["p1", "T", "Scripted", url]
+
+
 def test_next_step_is_one_line_of_plain_text():
     tab = FakeSheets([OLD_HEADERS])
     sync(tab, project(next_step="\x1b[1m\x1b[38;5;208mFix\x1b[0m  metadata\n(bad)"))

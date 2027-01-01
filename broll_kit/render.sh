@@ -20,11 +20,13 @@
 #   the scenes whose code/assets changed are drawn again, all in one Chrome run (research/render-windows.log).
 #   REUSE_PACKED=1 skips Chrome when renders/packed.mp4 already has the plan's packed length (resume after a
 #   crash in assemble). REUSE_CUT=1 also skips assemble when renders/broll.mp4 is newer than packed.mp4, has the
-#   film's length and decodes to the end (resume after a crash in verify/qc/sheet/deliver; set both). For a gentle render on this 4-core laptop wrap it in a CPU quota:
-#   bash heavy.sh bash render.sh ...   (shared lock, core 0 free, nice 19, CPU/memory capped; see heavy.sh)
+#   film's length and decodes to the end (resume after a crash in verify/qc/sheet/deliver; set both).
+#   It runs itself under heavy.sh (shared lock, core 0 free, nice 19, CPU/memory capped).
 set -euo pipefail
 B="$(cd "$1" && pwd)"; cd "$B"
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# not under heavy.sh yet: start again under it (heavy.sh sets HEAVY_ACTIVE, so this happens once)
+[ -n "${HEAVY_ACTIVE:-}" ] || exec bash "$KIT/heavy.sh" bash "$KIT/render.sh" "$B" "${@:2}"
 TEST=""; [ "${2:-}" = "--test" ] && TEST="$3:$4"
 PLAN=research/render-plan.json; [ -n "$TEST" ] && PLAN=research/render-plan.test.json
 export RENDER_PLAN="$PLAN"
@@ -56,6 +58,7 @@ stage wait-face
 python3 "$KIT/progress.py" "$B" --watch $$ > /dev/null 2> research/progress.log &
 PROG=$!
 trap 'RC=$?; kill "$PROG" 2>/dev/null || true; wait "$PROG" 2>/dev/null || true; python3 "$KIT/progress.py" "$B" --end "$RC" || true' EXIT
+trap 'exit 143' TERM INT HUP   # without this the EXIT trap of a killed render sees status 0: "done"
 echo "progress: python3 $KIT/progress.py \"$B\"   (or cat \"$B/research/progress.txt\")"
 w=0
 while [ ! -f assets/video/face.mp4 ]; do
@@ -64,6 +67,7 @@ while [ ! -f assets/video/face.mp4 ]; do
   sleep 10; w=$((w + 10))
 done
 [ -f assets/video/pip.mp4 ] || { echo "no assets/video/pip.mp4 (the face square): re-run setup.sh"; exit 1; }
+! source_changed "$SRC" || { echo "$(basename "$SRC") changed after setup.sh made the face, voice and music files from it: re-run setup.sh"; exit 1; }
 
 stage build
 RENDER_SPAN="$TEST" python3 scripts/build.py | tail -1
@@ -90,8 +94,11 @@ fi
 stage chrome
 PK=renders/packed.mp4; [ -n "$TEST" ] && PK=renders/packed-test.mp4   # a test never clobbers the full packed render
 HAVE=$( [ -f "$PK" ] && ffprobe -v error -show_entries format=duration -of csv=p=0 "$PK" || echo 0)
+# The plan of this packed.mp4, kept beside it for the Shorts: checks rewrite research/render-plan.json at any time
+PKPLAN=renders/packed-plan.part.json; rm -f "$PKPLAN"
+[ -n "$TEST" ] || { mkdir -p renders; cp "$PLAN" "$PKPLAN"; }
 if [ "${REUSE_PACKED:-}" = 1 ] && python3 -c "import sys;sys.exit(abs($HAVE-$PACKED)>0.2)"; then
-  echo "reusing $PK ($HAVE s)"
+  echo "reusing $PK ($HAVE s)"; rm -f "$PKPLAN"
 elif [ "${WIN_CACHE:-1}" = 0 ] || ! python3 -c "import json,sys;sys.exit('window_html' not in json.load(open('$PLAN')))"; then
   hf_render render.html "$PK" 12   # one render of the whole packed composition (WIN_CACHE=0, or a plan without per-window files)
 else
@@ -133,6 +140,7 @@ else
   python3 scripts/plumbing/wincache.py concat "$PK"
   [ -n "$TEST" ] || python3 scripts/plumbing/wincache.py prune
 fi
+[ ! -f "$PKPLAN" ] || mv "$PKPLAN" renders/packed-plan.json
 
 stage assemble
 OUT=renders/broll.mp4; [ -n "$TEST" ] && OUT=renders/test.mp4
@@ -183,8 +191,10 @@ fi
 stage deliver
 # The first delivery moves the face-only video aside; later ones only replace the B-roll cut.
 # (Named final-face so `phantom status` does not take it for a raw recording.)
+# The copy comes first and on its own line: in `cp && mv`, set -e ignores a failed cp (a full disk).
+cp "$OUT" ../final.tmp.mp4 || { rm -f ../final.tmp.mp4; echo "could not copy the cut beside final.mp4: not delivered"; exit 1; }
 [ -f ../final-face.mp4 ] || mv ../final.mp4 ../final-face.mp4
-cp "$OUT" ../final.tmp.mp4 && mv ../final.tmp.mp4 ../final.mp4
+mv ../final.tmp.mp4 ../final.mp4
 report
 echo "delivered: $(cd .. && pwd)/final.mp4  (face-only original: final-face.mp4)"
 echo "spot-check: $B/$SHEET"

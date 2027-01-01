@@ -4,7 +4,6 @@ between them that can be watched and cut. The laptop's projects folder is a link
 (over a network mount). No files are copied between them.
 """
 
-import hashlib
 import json
 import os
 import shutil

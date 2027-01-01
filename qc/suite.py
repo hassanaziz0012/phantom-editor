@@ -59,9 +59,11 @@ def _parallel(jobs: list) -> list[Result]:
 
 
 class Cache:
-    def __init__(self, project: Path, enabled: bool = True):
+    def __init__(self, project: Path, enabled: bool = True, fresh: bool = False):
+        """``fresh`` measures everything again, replacing what was saved."""
         self.path = project / CACHE_FILE
         self.enabled = enabled
+        self.fresh = fresh
         self.data: dict = {}
         if enabled:
             try:
@@ -75,14 +77,16 @@ class Cache:
     def run(self, key: str, files: list[Path], fn) -> list[Result]:
         """Results of fn() (a Result or list of them), cached under key + the files' fingerprints."""
         fps = [_fp(f) for f in files]
-        hit = self.data.get(key) if self.enabled else None
+        hit = self.data.get(key) if self.enabled and not self.fresh else None
         if hit and hit["files"] == fps:
             return [Result(r["check"], r["status"], r["detail"], tuple(r["issues"]), r.get("data", {}))
                     for r in hit["results"]]
         out = fn()
         results = out if isinstance(out, list) else [out]
-        # A failure from an unreadable file is not cached: the next run should look again.
-        if None not in fps:
+        # A result caused by an error is not cached: the next run should look again.
+        if any(r.error for r in results):
+            self.dirty |= self.data.pop(key, None) is not None
+        elif None not in fps:
             self.data[key] = {"files": fps, "results": [asdict(r) for r in results]}
             self.dirty = True
         return results
@@ -133,11 +137,13 @@ def final_checks(project: Path, video: Path | None = None, full: bool = False, c
     if processed.is_file():
         jobs += [
             run(cache.run, "final.voice", [video, processed], lambda: C.voice_level("final.voice", video, processed)),
-            run(cache.run, "final.length", [video, processed], lambda: _length_vs(video, processed)),
+            run(cache.run, "final.length", [video, processed],
+                lambda: C._guard("final.length", ("A3", "A10"), _length_vs, video, processed)),
         ]
     if face.is_file() and face.resolve() != video.resolve():
         # final.mp4 is the B-roll film: it must run exactly as long as the face cut it was built on (C3).
-        jobs.append(run(cache.run, "final.film_length", [video, face], lambda: _film_length(video, face)))
+        jobs.append(run(cache.run, "final.film_length", [video, face],
+                        lambda: C._guard("final.film_length", ("C3",), _film_length, video, face)))
     # The uncompressed audio final.mp4 was encoded from: the B-roll film's mix, or the voice of a face cut without music
     # (with music there is no such file, and the check says so).
     mix = project / "broll" / "renders" / "broll.mix.flac"
@@ -274,7 +280,8 @@ def short_checks(clip_dir: Path, project: Path, cache: Cache | None = None) -> l
     source = project / "final-face.mp4"
     source = source if source.is_file() else project / "final.mp4"
     if segments and source.is_file():
-        out += cache.run(f"{p}.cuts", [meta_path, source], lambda: C.cut_edges(f"{p}", segments, _levels(source)))
+        out += cache.run(f"{p}.cuts", [meta_path, source],
+                         lambda: C._guard(f"{p}.cuts", ("B2", "B3"), lambda: C.cut_edges(p, segments, _levels(source))))
     if segments and ass.is_file():
         cuts = []
         t = 0.0
@@ -317,8 +324,8 @@ def _flashes(p: str, video: Path, pieces, frames) -> Result:
     from shorts import qc as shorts_qc
     try:
         flashes = shorts_qc.find_flashes(video, pieces, frames().flash)
-    except C.MediaError as e:
-        return Result(f"{p}.flashes", FAIL, str(e), ("B5", "B6"))
+    except Exception as e:  # noqa: BLE001
+        return Result(f"{p}.flashes", FAIL, str(e), ("B5", "B6"), error=True)
     if flashes:
         return Result(f"{p}.flashes", FAIL, f"face flash at {shorts_qc.describe(flashes)}", ("B5", "B6"))
     return Result(f"{p}.flashes", PASS, "no face shot under 5 frames", ("B5", "B6"))
@@ -342,7 +349,7 @@ def _broll_words(p: str, words_txt: Path, transcript: str) -> Result:
 def run_project(project: Path, parts: set[str], full: bool = False, only: set[str] | None = None,
                 use_cache: bool = True, video: Path | None = None) -> dict[str, list[Result]]:
     """{"final": [...], "audio": [...], "transcript": [...], "short <id>": [...]} for the requested parts."""
-    cache = Cache(project, enabled=use_cache)
+    cache = Cache(project, fresh=not use_cache)
     out: dict[str, list[Result]] = {}
     try:
         if "final" in parts:

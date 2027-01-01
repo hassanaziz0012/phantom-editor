@@ -16,7 +16,6 @@ from pathlib import Path
 import numpy as np
 
 from qc import media
-from qc.media import MediaError
 
 PASS, WARN, FAIL, SKIP = "PASS", "WARN", "FAIL", "SKIP"
 
@@ -28,6 +27,7 @@ class Result:
     detail: str
     issues: tuple[str, ...] = ()   # docs/render-issues.md ids this guards
     data: dict = field(default_factory=dict)
+    error: bool = False            # the check couldn't measure, so the result isn't worth keeping
 
     @property
     def failed(self) -> bool:
@@ -35,13 +35,14 @@ class Result:
 
 
 def _guard(check: str, issues: tuple[str, ...], fn, *args, **kw) -> Result:
-    """Run a measurement; an unreadable file is a FAIL of that check, not a crash of the whole run."""
+    """Run a measurement; an unreadable file or any other error is a FAIL of that check, not a crash of the
+    whole run."""
     try:
         return fn(*args, **kw)
-    except MediaError as e:
-        return Result(check, FAIL, str(e), issues)
     except FileNotFoundError as e:
-        return Result(check, SKIP, f"missing: {e.filename or e}", issues)
+        return Result(check, SKIP, f"missing: {e.filename or e}", issues, error=True)
+    except Exception as e:  # noqa: BLE001
+        return Result(check, FAIL, str(e) or type(e).__name__, issues, error=True)
 
 
 # ---------------------------------------------------------------- container / encode
@@ -378,8 +379,8 @@ def audio_dropouts(check: str, raw: Path, processed: Path, win: float = 0.002, f
         return out
     try:
         return run()
-    except MediaError as e:
-        return [Result(f"{check}.processing", FAIL, str(e), ("A2",))]
+    except Exception as e:  # noqa: BLE001
+        return [Result(f"{check}.processing", FAIL, str(e), ("A2",), error=True)]
 
 
 # ---------------------------------------------------------------- transcript
@@ -566,17 +567,18 @@ def face_and_captions(check: str, video: Path, ass: Path | None, pieces: list[tu
     def run():
         dur = media.probe(video).duration
         frames = load().face if load and step == media.FACE_STEP else media.gray_frames(video, W, H, vf_before=f"fps=1/{step}")
-        cap = None
+        cap = cap_error = None
         if ass is not None and Path(ass).is_file():
-            esc = str(ass).replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
             fd = f":fontsdir='{fonts_dir}'" if fonts_dir else ""
             r = media._run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
                             f"color=c=0x808080:s=1080x1920:r={1 / step:g}:d={dur:.3f}",
-                            "-vf", f"subtitles='{esc}'{fd},scale={W}:{H}:flags=area,format=gray",
-                            "-f", "rawvideo", "-"])
+                            "-vf", f"subtitles={Path(ass).name}{fd},scale={W}:{H}:flags=area,format=gray",
+                            "-f", "rawvideo", "-"], cwd=Path(ass).parent)   # by name: no path to escape
             if r.returncode == 0:
                 n = len(r.stdout) // (W * H)
                 cap = np.abs(np.frombuffer(r.stdout[: n * W * H], np.uint8).reshape(n, H, W).astype(np.int16) - 128) > 12
+            else:
+                cap_error = r.stderr.decode(errors="replace").strip()[-300:] or f"exit code {r.returncode}"
         covered, offc, sampled, seen, fracs = [], [], 0, 0, []
         for k, f in enumerate(frames):
             t = k * step
@@ -603,7 +605,10 @@ def face_and_captions(check: str, video: Path, ass: Path | None, pieces: list[tu
                 if frac > mouth_limit:
                     covered.append(f"{t:.1f}s ({frac:.0%})")
         out = []
-        if cap is None:
+        if cap_error:
+            out.append(Result(f"{check}.captions_mouth", FAIL, f"ffmpeg couldn't draw the captions: {cap_error}",
+                              issues_c, error=True))
+        elif cap is None:
             out.append(Result(f"{check}.captions_mouth", SKIP, "no captions.ass beside short.mp4", issues_c))
         elif covered:
             out.append(Result(f"{check}.captions_mouth", FAIL, f"captions over the mouth at {', '.join(covered[:6])}",
@@ -622,5 +627,5 @@ def face_and_captions(check: str, video: Path, ass: Path | None, pieces: list[tu
 
     try:
         return run()
-    except MediaError as e:
-        return [Result(f"{check}.captions_mouth", FAIL, str(e), issues_c)]
+    except Exception as e:  # noqa: BLE001
+        return [Result(f"{check}.captions_mouth", FAIL, str(e), issues_c, error=True)]

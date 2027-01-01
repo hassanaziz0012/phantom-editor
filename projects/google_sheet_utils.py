@@ -329,7 +329,8 @@ def _sync(projects: List[Any], sheet_id: str, sheet_name: str, service) -> Dict[
 
     # Map of local projects by folder name
     local_projects = {p.name: p for p in projects}
-    matched_local_names = set()
+    # Projects that have a row, wherever it is: a manual row above it with the same title or URL isn't theirs
+    matched_local_names = {_cell_text(row, col_map["project"]) for row in raw_rows}
 
     stats = {"added": 0, "updated": 0, "archived": 0, "total": len(projects)}
     # sheet row number -> {column index: value}; only owned cells are ever written
@@ -357,7 +358,6 @@ def _sync(projects: List[Any], sheet_id: str, sheet_name: str, service) -> Dict[
                     updates.setdefault(row_num, {})[col_map["next_step"]] = ""
                 continue
             p = local_projects[row_proj]
-            matched_local_names.add(p.name)
             changes = _changed_cells(row, _owned_values(p, row_plat), col_map)
             if changes:
                 stats["updated"] += 1
