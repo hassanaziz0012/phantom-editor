@@ -6,7 +6,9 @@ const PATH: &str = "/api/jobs";
 const LIVE: [&str; 3] = ["running", "queued", "waiting_pc"];
 /// How much of a job's output is kept in the window; the file on disk has all of it.
 const KEEP: usize = 40_000;
-#[derive(Default)] struct Tail { id: String, from: i64, text: String, busy: bool, again: bool, seen: String, turn: u64, copied: u64 }
+#[derive(Default)] struct Tail { id: String, from: i64, text: String, busy: bool, again: bool, seen: String, turn: u64, copied: u64, watched: bool }
+impl Tail { /// Whether to start watching it now: once each time it runs, also when it was still waiting when it was opened.
+    fn starts(&mut self, running: bool) -> bool { running && !std::mem::replace(&mut self.watched, true) } }
 #[derive(Default)] struct State { asking: bool, shown: String, tail: Tail, copying: bool }
 thread_local! { static S: RefCell<State> = RefCell::default(); }
 pub fn word(s: &str) -> &'static str { match s { "queued" => "In line", "waiting_pc" => "Waiting for the PC", "running" => "Running", "done" => "Done", "failed" => "Failed", "needs_answer" => "Has a question", "cancelled" => "Stopped", _ => "" } }
@@ -35,9 +37,9 @@ pub fn log(job: Option<&Value>) {
     let Some(j) = job else { S.with_borrow_mut(|s| s.tail = Tail::default()); if let Some(a) = app() { let v = a.global::<Jobs>(); v.set_log("".into()); v.set_printed(false) } return };
     let seen = format!("{}{}{}{}", j.s("id"), j.s("status"), j["progress"], j.s("progress_text")); let (pull_now, fresh) = S.with_borrow_mut(|s| { let fresh = s.tail.id != j.s("id"); if fresh { s.tail = Tail { id: j.s("id").into(), turn: next_id(), ..Default::default() } } let moved = s.tail.seen != seen; s.tail.seen = seen; (moved, fresh) });
     if fresh { if let Some(a) = app() { a.global::<Jobs>().set_copied(false) } show(j) } if pull_now { pull(j.s("id").into()) }
-    if fresh && j.s("status") == "running" { let turn = S.with_borrow(|s| s.tail.turn); watch(turn) }
+    let (start, turn) = S.with_borrow_mut(|s| (s.tail.starts(j.s("status") == "running"), s.tail.turn)); if start { watch(turn) }
 }
-fn watch(turn: u64) { later(2000, move || { let id = S.with_borrow(|s| (s.tail.turn == turn).then(|| s.tail.id.clone())); if let Some(id) = id { let on = store::peek(PATH).is_some_and(|d| d.a("jobs").iter().any(|j| j.s("id") == id && j.s("status") == "running")); if on { pull(id); watch(turn) } } }) }
+fn watch(turn: u64) { later(2000, move || { let id = S.with_borrow(|s| (s.tail.turn == turn).then(|| s.tail.id.clone())); if let Some(id) = id { let on = store::peek(PATH).is_some_and(|d| d.a("jobs").iter().any(|j| j.s("id") == id && j.s("status") == "running")); if on { pull(id); watch(turn) } else { S.with_borrow_mut(|s| s.tail.watched = false) } } }) }
 fn show(j: &Value) { let live = LIVE.contains(&j.s("status")); let t = S.with_borrow(|s| s.tail.text.clone()); if let Some(a) = app() { let v = a.global::<Jobs>(); v.set_printed(!t.is_empty()); v.set_log(if t.is_empty() { if live { "No output yet." } else { "No output." }.into() } else { t.into() }) } }
 fn plain(t: &str) -> String { // without colours and cursor moves
     let mut o = String::with_capacity(t.len()); let mut c = t.chars().peekable();
@@ -84,8 +86,9 @@ pub fn hook(a: &App) {
     v.on_remove(|| if let Some(j) = current() { tell("DELETE", format!("{PATH}/{}", j.s("id")), Value::Null, |_| { store::load(PATH); shell::go("/jobs") }) });
 }
 #[cfg(test)] mod tests {
-    use super::{plain, whole}; use serde_json::json;
+    use super::{Tail, plain, whole}; use serde_json::json;
     #[test] fn output() { assert_eq!(plain("\u{1b}[32mok\u{1b}[0m\r\n10%\r20%\r30%\ndone"), "ok\n30%\ndone") }
+    #[test] fn watches_a_job_from_when_it_runs() { let mut t = Tail::default(); assert!(!t.starts(false)); assert!(t.starts(true)); assert!(!t.starts(true)); t.watched = false; assert!(!t.starts(false) && t.starts(true)) }
     /// Hands the log out as the engine does: up to 256 KB, cut at a line end unless the job is over and this is the last part.
     fn part(log: &str, path: &str, ended: bool) -> serde_json::Value {
         let from: usize = path.rsplit('=').next().unwrap().parse().unwrap(); let mut to = log.len().min(from + (256 << 10)); let last = to == log.len();
