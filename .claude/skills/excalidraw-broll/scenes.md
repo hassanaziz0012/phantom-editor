@@ -69,9 +69,8 @@ return k.done()
 - `D` (doodles): every one is `D.name(k, sid, ...)`; `t` is absolute (None = already there). The list with
   exact signatures and anchor points: `python3 scripts/tools.py api doodles` (part of `tools.py api`).
 - `blocks`: `LIST.update(title=, recap_title=, items=[...])`, `s_listcard` (`n=, sub=, item_at=, sub_at=`,
-  `head_at=` on the first card, or `recap=True`; `check_x=860` with the face square so the ticks clear the
-  big number), `tag(n)`. A board
-  entry: `(t, blocks.s_listcard, {'n': 3, 'check_x': 860, 'item_at': T('phrase')})`. `item_at` must land at least
+  `head_at=` on the first card, or `recap=True`), `tag(n)`. A board
+  entry: `(t, blocks.s_listcard, {'n': 3, 'item_at': T('phrase')})`. `item_at` must land at least
   1 s before the card ends, or the label is still being written when the card exits.
 - Colours: `INK GREY LGREY FAINT`, then `RED/RED_BG GREEN/GREEN_BG BLUE/BLUE_BG ORANGE/YEL_BG VIOLET/VIO_BG
   CLAUDE/CLAUDE_BG`. Excalidraw's palette; one accent per idea. Always the light palette, even though dark

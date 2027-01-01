@@ -308,6 +308,8 @@ def main(argv):
                 print('%-14s %-30r AMBIGUOUS: said at %s; T() takes the first. Add after=, or a longer phrase'
                       % ('board', ph, ' '.join('%.2f' % x for x in ts)))
         pat = re.compile(r"""\b(A|at)\(c, (["'])(.+?)\2(?:, (-?[\d.]+)\))?""")
+        # how far before its scene A() looks: 0.6 s long-form, 0.3 s in Shorts
+        back = inspect.signature(scenes.A).parameters['back'].default if hasattr(scenes, 'A') else 0.6
         for i, (t0, fn, kw) in enumerate(b):
             if fn is None or getattr(fn, '__module__', '') != 'scenes':
                 continue
@@ -315,7 +317,7 @@ def main(argv):
             for m in pat.finditer(inspect.getsource(fn)):
                 kind, ph, off = m.group(1), m.group(3), float(m.group(4) or 0)
                 try:
-                    tt, miss = T(ph, after=t0 - 0.6), ''
+                    tt, miss = T(ph, after=t0 - back), ''
                 except Exception as e:
                     tt, miss = None, str(e.args[0] if e.args else e).split('. ', 1)[-1]
                 tag = '%-14s [%7.2f-%7.2f] %-30r' % (fn.__name__, t0, t1, ph)
@@ -327,7 +329,7 @@ def main(argv):
                     print(tag, 'AFTER: matched at %.2f, past the scene end' % tt)
                 elif el > t1 - 0.8:
                     print(tag, 'LATE: lands at %.2f, %.2f s before the end (needs >= 0.8)' % (el, t1 - el))
-                elif tt < t0 - 0.6:
+                elif tt < t0 - back:
                     print(tag, 'BEFORE: matched at %.2f' % tt)
     elif cmd == 'montage':
         args, out, cols = argv[1:], os.path.join(ROOT, 'research/montage.jpg'), 3

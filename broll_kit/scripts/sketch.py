@@ -35,7 +35,6 @@ BLUE, BLUE_BG = '#1971c2', '#a5d8ff'
 ORANGE, YEL_BG = '#f08c00', '#ffec99'
 VIOLET, VIO_BG = '#6741d9', '#d0bfff'
 CLAUDE, CLAUDE_BG = '#d97757', '#f9dccf'
-PAPER = '#ffffff'
 
 W, H = 1920, 1080
 

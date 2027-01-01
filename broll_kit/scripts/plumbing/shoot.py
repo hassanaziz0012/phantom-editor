@@ -194,8 +194,15 @@ async def shoot_clip(p, path, measure, vw, vh):
         await p.wait_for_timeout(400)
         clip = await measure()
         sy = await p.evaluate('scrollY')
-    await p.screenshot(path=path, clip={'x': clip[0], 'y': clip[1] - sy, 'width': clip[2], 'height': clip[3]})
+    await screenshot(p, path, clip={'x': clip[0], 'y': clip[1] - sy, 'width': clip[2], 'height': clip[3]})
     return clip
+
+
+async def screenshot(p, path, **kw):
+    """Written under another name, then moved over: a Short's assets are hard links to the long-form's."""
+    tmp = path + '.tmp.png'
+    await p.screenshot(path=tmp, **kw)
+    os.replace(tmp, path)
 
 
 def same_picture(a, b):
@@ -227,9 +234,9 @@ async def shoot_one(b, out, n, t):
         special = any(k in t for k in ('view', 'click', 'scroll', 'element', 'clip'))
         if not special:
             if not BOXES_ONLY:
-                await p.screenshot(path=f'{out}/{n}.png')
+                await screenshot(p, f'{out}/{n}.png')
                 h = await p.evaluate('document.documentElement.scrollHeight')
-                await p.screenshot(path=f'{out}/{n}-tall.png', full_page=True,
+                await screenshot(p, f'{out}/{n}-tall.png', full_page=True,
                                    clip={'x': 0, 'y': 0, 'width': vw, 'height': min(h, TALL)})
             clip = [0, 0, vw, vh]
         else:
@@ -262,7 +269,7 @@ async def shoot_one(b, out, n, t):
                 clip = await shoot_clip(p, png, measure, vw, vh)
             else:
                 clip = [0, sy, vw, vh]
-                await p.screenshot(path=png, clip=dict(zip(('x', 'y', 'width', 'height'), [0, 0, vw, vh])))
+                await screenshot(p, png, clip=dict(zip(('x', 'y', 'width', 'height'), [0, 0, vw, vh])))
         sc, old, jf = SCALE, None, f'{out}/{n}.json'
         if BOXES_ONLY:   # keep the existing PNG: measure at its scale and merge into its json
             tmp = f'{out}/.{n}-boxes-only.png'
