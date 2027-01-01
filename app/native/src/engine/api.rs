@@ -1,6 +1,6 @@
 //! The app's routes: JSON in, JSON out, as listed in docs/app-plan.md. It also holds what the app knows about the `phantom`
 //! commands (which queue each belongs in, which ones publish), read from the script's own table.
-use super::{claude, e, library, previews, util::*};
+use super::{claude, e, library, phone, previews, util::*};
 use crate::{json::J, re};
 use serde_json::{Value, json};
 use std::sync::OnceLock;
@@ -78,6 +78,11 @@ fn route(method: &str, p: &[&str], mut ask: Ask) -> Res<Option<Value>> {
         ("PATCH", ["storage"]) => super::finished::switch(&ask.json()?)?,
         ("GET", ["update"]) => e.updates.status(),
         ("POST", ["update"]) => { match ask.json()?.s("do") { "check" => e.updates.check()?, "install" => e.updates.install()?, "wait no more" => e.updates.cancel(), _ => return no("Check, install or stop waiting.") } e.updates.status() }
+        ("GET", ["phone"]) => e.phones.status(),
+        ("POST", ["phone"]) => e.phones.act(&ask.json()?)?,
+        ("POST", ["phone", "pair"]) => e.phones.pair(&ask.json()?)?,
+        ("GET", ["phone", "hello"]) => e.phones.hello(get(ask.query, "challenge").unwrap_or("")),
+        ("GET", ["phone", "notices"]) => e.notify.since(get(ask.query, "after").and_then(|t| t.parse().ok()).unwrap_or(0.)),
         ("GET", ["jobs"]) => json!({"jobs": e.jobs.list()}),
         ("POST", ["jobs"]) => e.submit(&ask.json()?, Default::default())?,
         ("GET", ["jobs", id, "log"]) => { let Ok(from) = get(ask.query, "from").unwrap_or("0").parse::<i64>() else { return no("from must be a number.") }; e.jobs.log(id, from.max(0) as u64)? }
@@ -87,12 +92,12 @@ fn route(method: &str, p: &[&str], mut ask: Ask) -> Res<Option<Value>> {
         ("DELETE", ["jobs", id]) => done(e.jobs.delete(id))?,
         ("GET", ["commands"]) => json!({"commands": commands().iter().map(|c| json!({"group": c.group, "name": c.name, "usage": c.usage, "needs_args": c.needs_args, "lane": c.lane, "interactive": c.asks, "publishes": c.publishes})).collect::<Vec<_>>()}),
         ("GET", ["settings"]) => e.config.settings(),
-        ("PATCH", ["settings"]) => { let s = e.config.update(&ask.json()?)?; e.publish("change", json!({"what": ["settings", "today"]})); s }
+        ("PATCH", ["settings"]) => { let b = ask.json()?; if phone::asks() && !phone::may_set(&b) { return Err(Fail::Say(403, "That can only be changed on the PC itself.".into())) } let s = e.config.update(&b)?; e.publish("change", json!({"what": ["settings", "today"]})); s }
         ("GET", ["recordings"]) => json!({"recordings": library::recordings(), "candidates": e.library.projects().iter().filter(|p| p.raws.is_empty() && p.last.is_none() && p.yt.is_none() && !library::moving_into(&p.path)).map(|p| p.name.clone()).collect::<Vec<_>>()}),
         ("POST", ["recordings", "assign"]) => { let b = ask.json()?; let Some(to) = b["project"].as_str() else { return no("Pick a video for this recording.") }; e.assign_recording(&b["file"], to)?; let mut d = project(to)?; d["moving"] = library::moving_into(&e.projects.join(to)).into(); d }
         ("POST", ["refresh"]) => done(e.refresh(&ask.json()?["what"]))?,
         ("POST", ["light"]) => previews::want(ask.json()?.s("url"))?,
-        (_, ["state" | "projects" | "shorts" | "ideas" | "channel" | "jobs" | "commands" | "settings" | "recordings" | "refresh" | "light" | "update" | "storage"] | ["projects" | "ideas" | "jobs", _] | ["projects", _, "metadata" | "outline" | "cuts" | "thumbnail" | "skip-repackage" | "skip-broll" | "keep" | "upload" | "open"] | ["announcements" | "shorts", _, _] | ["jobs", _, "log" | "cancel" | "retry" | "answer"] | ["recordings", "assign"]) => return wrong(),
+        (_, ["state" | "projects" | "shorts" | "ideas" | "channel" | "jobs" | "commands" | "settings" | "recordings" | "refresh" | "light" | "update" | "storage" | "phone"] | ["phone", "pair" | "hello" | "notices"] | ["projects" | "ideas" | "jobs", _] | ["projects", _, "metadata" | "outline" | "cuts" | "thumbnail" | "skip-repackage" | "skip-broll" | "keep" | "upload" | "open"] | ["announcements" | "shorts", _, _] | ["jobs", _, "log" | "cancel" | "retry" | "answer"] | ["recordings", "assign"]) => return wrong(),
         _ => return Ok(None),
     };
     Ok(Some(answer))

@@ -51,7 +51,7 @@ pub fn forget() { SEEN.with_borrow_mut(|s| s.clear()); ALL.with_borrow_mut(|a| a
 fn touches(what: &str, id: &str, p: &str) -> bool {
     match what {
         "projects" => p == "/api/projects" || p == "/api/recordings" || p == "/api/storage" || (p.starts_with("/api/projects/") && (id.is_empty() || p == super::project_path(id))),
-        "shorts" | "ideas" | "channel" | "jobs" | "settings" | "storage" => p.strip_prefix("/api/") == Some(what),
+        "shorts" | "ideas" | "channel" | "jobs" | "settings" | "storage" | "phone" => p.strip_prefix("/api/") == Some(what),
         _ => false,
     }
 }
