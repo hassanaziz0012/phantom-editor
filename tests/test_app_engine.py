@@ -12,6 +12,7 @@ import subprocess
 import time
 import urllib.request
 from datetime import datetime, timedelta
+from pathlib import Path
 from urllib.parse import quote
 
 import pytest
@@ -563,6 +564,104 @@ def test_edits_new_recordings_once(app):
     assert len(edits(app)) == 4
     write(app.projects / "plain/raw.mp4", b"a new recording")
     wait(lambda: edits(app).count("plain") == 2)
+
+
+# ── New recordings ───────────────────────────────────────────────────────────
+
+def recordings(app, n):
+    """`n` made-up recordings next to the projects, each with its own bytes."""
+    names = [f"2026-01-02 10-0{i}-00.mp4" for i in range(n)]
+    for i, name in enumerate(names):
+        write(app.projects.parent / name, f"recording {i}".encode() * 1000)
+    return names
+
+
+def to_sort(app):
+    return next((i for i in app.get("/api/state")["today"] if i["kind"] == "recording_unsorted"), None)
+
+
+@pytest.fixture
+def far(app):
+    """The projects on a disk of their own, as on his PC: a recording is copied there, then removed here."""
+    there = Path("/dev/shm") / f"phantom-sort-{os.getpid()}"
+    if not there.parent.is_dir() or there.parent.stat().st_dev == app.projects.parent.stat().st_dev:
+        pytest.skip("needs a second file system")
+    there.mkdir()
+    app.stop()
+    app.projects.rmdir()
+    app.projects.symlink_to(there)
+    app.start()
+    yield there
+    app.stop()
+    shutil.rmtree(there, ignore_errors=True)
+
+
+def test_sort_goes_where_recordings_are_sorted(app):
+    """The button opened Today, the screen it's on, so nothing happened."""
+    names = recordings(app, 6)
+    write(app.projects.parent / "2026-01-02 10-03-00.txt", "Mistake #1: 00:10")
+    for i in range(6):
+        project(app, f"video {i}")
+    item = to_sort(app)
+    assert item["title"] == "6 new recordings to sort" and item["action"] == {"label": "Sort", "type": "open", "route": "/videos/sort"}
+    assert item["secondary"]["spec"] == {"type": "claude", "task": "organize"}
+    for i, name in enumerate(names):
+        found = app.get("/api/recordings")
+        assert len(found["recordings"]) == len(found["candidates"]) == 6 - i
+        assert not ok(app.ask("POST", "/api/recordings/assign", {"file": name, "project": f"video {i}"}))["moving"]
+    assert to_sort(app) is None
+    for i in range(6):
+        assert (app.projects / f"video {i}/raw.mp4").read_bytes() == f"recording {i}".encode() * 1000
+    assert (app.projects / "video 3/mistakes.txt").read_text() == "Mistake #1: 00:10"
+    assert not [p.name for p in app.projects.parent.iterdir() if p.is_file()]
+
+
+def test_a_recording_never_replaces_one(app):
+    first, second, third = recordings(app, 3)
+    write((app.projects.parent / third).with_suffix(".txt"), "0:10")
+    folder = project(app, "taken", raw=b"already here")
+    project(app, "noted", mistakes="his own")
+    assert app.ask("POST", "/api/recordings/assign", {"file": first, "project": "taken"}) == (409, {"error": "This video already has a recording."})
+    assert app.ask("POST", "/api/recordings/assign", {"file": third, "project": "noted"})[0] == 409
+    assert app.ask("POST", "/api/recordings/assign", {"file": first, "project": "gone"})[0] == 404
+    assert (folder / "raw.mp4").read_bytes() == b"already here" and (app.projects / "noted/mistakes.txt").read_text() == "his own"
+    assert sorted(p.name for p in app.projects.parent.iterdir() if p.is_file()) == sorted([first, second, third, third.replace("mp4", "txt")])
+
+
+def test_two_recordings_on_their_way_to_another_disk(app, far):
+    """While one is being copied the video takes no second one, and it says where it's going instead of waiting to be sorted."""
+    first, second = recordings(app, 2)
+    data = os.urandom(1 << 20) * 400
+    write(app.projects.parent / first, data)
+    write((app.projects.parent / first).with_suffix(".txt"), "0:10")
+    for name in ("a", "b"):
+        project(app, name)
+    assert ok(app.ask("POST", "/api/recordings/assign", {"file": first, "project": "a"}))["moving"]
+    assert app.ask("POST", "/api/recordings/assign", {"file": second, "project": "a"})[0] == 409
+    found = app.get("/api/recordings")
+    assert {r["file"]: r["moving"] for r in found["recordings"]} == {first: "a", second: None} and found["candidates"] == ["b"]
+    assert to_sort(app)["title"] == "1 new recording to sort"
+    wait(lambda: not (app.projects.parent / first).exists(), 60)
+    assert (far / "a/raw.mp4").read_bytes() == data and (far / "a/mistakes.txt").read_text() == "0:10"
+    assert (app.projects.parent / second).is_file() and not list(far.rglob("*.part"))
+    wait(lambda: not (app.home / "data/moving.json").exists())
+
+
+def test_a_move_that_was_cut_off_goes_on(app, far):
+    """A power cut in the middle of the copy: the recording is whole in one of the two places all along, and it gets there."""
+    first, second = recordings(app, 2)
+    data = os.urandom(1 << 20) * 400
+    write(app.projects.parent / first, data)
+    write((app.projects.parent / first).with_suffix(".txt"), "0:10")
+    project(app, "a")
+    ok(app.ask("POST", "/api/recordings/assign", {"file": first, "project": "a"}))
+    app.stop("kill")
+    assert (app.projects.parent / first).read_bytes() == data and not (far / "a/raw.mp4").exists(), "cut off in the middle"
+    app.start()
+    wait(lambda: not (app.projects.parent / first).exists(), 60)
+    assert (far / "a/raw.mp4").read_bytes() == data and (far / "a/mistakes.txt").read_text() == "0:10"
+    assert (app.projects.parent / second).is_file()
+    wait(lambda: sorted(p.name for p in (far / "a").iterdir()) == ["mistakes.txt", "outline.md", "raw.mp4"] and not (app.home / "data/moving.json").exists())
 
 
 # ── Files ────────────────────────────────────────────────────────────────────

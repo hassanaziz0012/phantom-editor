@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 // Most actionable first; the words say what the group is waiting for
 const STAGES: [(i64, &str, &str); 11] = [(10, "Needs Repackaging", "a new title or thumbnail"), (7, "Ready to Schedule", "pick a date and upload"), (8, "Scheduled", "has a date, not on YouTube yet"), (6, "Reviewed", "needs title and details"), (5, "B-roll", "needs B-roll, or skip it"), (4, "Recorded", "needs processing"), (3, "Added Thumbnail", "needs recording"), (2, "Scripted", "needs a thumbnail"), (1, "New", "needs an outline"), (11, "Repurpose", "make Shorts from it"), (9, "Uploaded", "done")];
-#[derive(Default)] struct State { board: bool, open: HashSet<i64>, pick: HashMap<String, String> }
+#[derive(Default)] struct State { board: bool, sort: bool, open: HashSet<i64>, pick: HashMap<String, String> } // sort: he came to put new recordings in their videos
 thread_local! { static S: RefCell<State> = RefCell::default(); }
 pub fn enter() { let board = super::settings("videosView") == "board"; S.set(State { board, ..Default::default() }); if let Some(a) = app() { a.global::<Videos>().set_query("".into()) } }
 
@@ -25,7 +25,15 @@ pub fn skip_broll(id: &str, skip: bool) {
     })
 }
 
+/// What the list of new recordings says about itself: its title, and why they can't be sorted now.
+fn about_recordings(list: &[Value], candidates: usize, videos: usize, pc_off: Option<&str>) -> (String, String) {
+    let n = list.iter().filter(|r| !r.b("writing") && r["moving"].is_null()).count(); let title = if n > 0 { format!("{} to sort", format::plural(n, "recording")) } else if list.is_empty() { pc_off.map_or("No recordings to sort".into(), |pc| format!("New recordings are on {pc}")) } else { "New recordings".to_string() };
+    let note = match pc_off { Some(pc) if list.is_empty() => format!("{pc} is off. You can sort them when it's back."), Some(pc) if n > 0 => format!("{pc} is off, and your videos are on it. You can sort these when it's back."),
+        _ if n == 0 || candidates > 0 => String::new(), _ if videos == 0 => "There are no videos yet. Make a new one for each of these first. If you do have videos, check that the drive they're on is connected.".into(), _ => "Every video already has a recording. Make a new video for each of these first.".into() }; (title, note)
+}
 pub fn fill(a: &App, st: &Value) {
+    // Sort on Today comes here. The board has no place for recordings, so it's the list then, without changing what he picked
+    let sort = shell::part(1) == "sort"; S.with_borrow_mut(|s| if s.sort != sort { s.sort = sort; if sort { s.board = false } });
     let v = a.global::<Videos>(); let (data, recs) = (store::data("/api/projects"), store::data("/api/recordings")); let board = S.with_borrow(|s| s.board); v.set_view(if board { "board" } else { "list" }.into());
     v.set_trouble(if data.is_none() { store::error("/api/projects").map_or(String::new(), |e| e.text) } else { String::new() }.into());
     // both at once, so the list doesn't jump
@@ -34,11 +42,13 @@ pub fn fill(a: &App, st: &Value) {
     v.set_none(all.is_empty()); v.set_no_match(!all.is_empty() && hits.is_empty());
     let job = |p: &Value| st.a("jobs").iter().find(|j| j["id"] == p["job"] && matches!(j.s("status"), "running" | "queued"));
     if let Some(r) = &recs {
-        let list = r.a("recordings"); v.set_recordings_title(format!("{} to file", format::plural(list.len(), "recording")).into());
+        let list = r.a("recordings"); let peer = &st["machine"]["peer"]; let off = st["machine"].s("role") == "laptop" && peer.is_object() && !peer.b("online");
+        let (title, note) = about_recordings(list, r.a("candidates").len(), all.len(), off.then(|| or(peer.s("name"), "The PC"))); v.set_recordings_title(title.into()); v.set_recordings_note(note.into());
         let name = |c: &Value| if c.is_string() { (c.text().to_string(), c.text().to_string()) } else { (or(c.s("id"), c.text()).to_string(), or(c.s("name"), c.s("id")).to_string()) };
         v.set_candidates(options("videos/candidates", r.a("candidates").iter().map(name)));
-        v.set_recordings(rows("videos/recordings", S.with_borrow(|s| list.iter().map(|r| Recording { file: r.s("file").into(), when: format::when(r.s("recorded_at")).into(), note: format!("{}{}", format::size(r.f("size")), if r.b("has_mistakes") { ", mistakes marked" } else { "" }).into(), writing: r.b("writing"), pick: s.pick.get(r.s("file")).map_or("", |x| x).into() }).collect())));
+        v.set_recordings(rows("videos/recordings", S.with_borrow(|s| list.iter().map(|r| Recording { file: r.s("file").into(), when: format::when(r.s("recorded_at")).into(), note: format!("{}{}{}", r.f("duration").map_or(String::new(), |d| format!("{} long, ", format::clock(Some(d), false))), format::size(r.f("size")), if r.b("has_mistakes") { ", mistakes marked" } else { "" }).into(), busy: if r.b("writing") { "Still recording".into() } else if !r["moving"].is_null() { format!("Moving to {}", r.s("moving")).into() } else { "".into() }, pick: s.pick.get(r.s("file")).map_or("", |x| x).into() }).collect())));
     }
+    v.set_recordings_error(store::error("/api/recordings").filter(|_| sort && recs.is_none()).map_or(String::new(), |e| e.text).into()); v.set_recordings_on(sort || recs.as_ref().is_some_and(|r| !r.a("recordings").is_empty()));
     if board {
         let cols = (1..=11).map(|n| { let list: Vec<&&Value> = hits.iter().filter(|p| p.i("stage_num") == n).collect(); BoardColumn { name: STAGES.iter().find(|s| s.0 == n).unwrap().1.into(), count: list.len() as i32, cards: rows(&format!("videos/board{n}"), list.iter().take(40).map(|p| { let j = job(p); let r = rendering(p); BoardCard { id: p.s("id").into(), title: or(p.s("title"), p.s("name")).into(), note: stopped(p).unwrap_or_else(|| if n == 9 { "" } else { p.s("next") }.into()).into(), thumb: p.s("thumb").into(), dur: p.f("duration").map_or(String::new(), |d| format::clock(Some(d), false)).into(), working: j.is_some() || r.is_some(), doing: r.as_ref().map_or(String::new(), |r| format!("{}: {}", render_name(p), r.1)).into(), progress: r.map_or_else(|| j.and_then(|j| j.f("progress")).unwrap_or(-1.) as f32, |r| r.0) } }).collect()) } }).collect();
         v.set_board(rows("videos/board", cols));
@@ -66,5 +76,20 @@ pub fn hook(a: &App) {
     v.on_skip_broll(|id| skip_broll(&id, true)); v.on_act(|id| { let d = store::peek("/api/projects"); if let Some(p) = d.as_ref().and_then(|d| d.a("projects").iter().find(|p| id == p.s("id"))) { run(&p["action"], p) } });
     let file = |i: i32| store::peek("/api/recordings").and_then(|d| d.a("recordings").get(i as usize).map(|r| r.s("file").to_string()));
     v.on_choose(move |i, k| if let Some(f) = file(i) { S.with_borrow_mut(|s| s.pick.insert(f, k.into())); refresh() });
-    v.on_file(move |i| { let Some(f) = file(i) else { return }; let Some(p) = S.with_borrow(|s| s.pick.get(&f).cloned()) else { return }; tell("POST", "/api/recordings/assign", json!({ "file": f, "project": p }), move |_| { shell::note("Recording filed", &p); store::load("/api/recordings"); store::load("/api/projects") }) });
+    v.on_recordings_retry(|| store::load("/api/recordings"));
+    v.on_file(move |i| {
+        let Some(f) = file(i) else { return }; let Some(p) = S.with_borrow_mut(|s| s.pick.remove(&f)) else { return }; refresh(); // not pressed twice
+        api("POST", "/api/recordings/assign", Some(json!({ "file": f, "project": p })), move |r| {
+            match r { Ok(r) => { shell::note(if r.b("moving") { "Moving the recording" } else { "Recording filed" }, &p); S.with_borrow_mut(|s| s.pick.retain(|_, v| *v != p)) } Err(e) => { shell::toast(shell::Say { title: "The recording was not moved".into(), body: e.text.clone(), error: true, ..Default::default() }); S.with_borrow_mut(|s| s.pick.insert(f, p)); } }
+            for p in ["/api/recordings", "/api/projects", "/api/state"] { store::load(p) }
+        })
+    });
+}
+#[cfg(test)] mod tests {
+    use super::*;
+    #[test] fn recordings() {
+        let of = |writing: bool, moving: Value| json!({"file": "x", "writing": writing, "moving": moving}); let list = [of(false, Value::Null), of(false, Value::Null), of(true, Value::Null), of(false, json!("A"))]; let say = |l: &[Value], c, v, off| { let (a, b) = about_recordings(l, c, v, off); format!("{a}|{b}") };
+        assert_eq!(say(&list, 3, 9, None), "2 recordings to sort|"); assert_eq!(say(&list[2..], 3, 9, None), "New recordings|"); assert_eq!(say(&[], 3, 9, None), "No recordings to sort|");
+        assert!(say(&list, 0, 9, None).contains("Every video already has a recording")); assert!(say(&list, 0, 0, None).contains("There are no videos yet")); assert_eq!(say(&[], 0, 9, Some("arch")), "New recordings are on arch|arch is off. You can sort them when it's back."); assert!(say(&list, 0, 9, Some("arch")).contains("your videos are on it"));
+    }
 }
