@@ -135,6 +135,28 @@ def test_online_it_shows_the_pc_and_acts_there(pair):
     assert (pair.pc.projects / "filed 1/raw.mp4").read_bytes() == b"pc"
 
 
+def test_sorting_from_the_laptop(pair):
+    """Today on the laptop counts the PC's recordings, and Sort lists and files those. With the PC off it says so."""
+    names = [f"2026-01-01 10-0{i}-00.mp4" for i in range(6)]
+    for i, name in enumerate(names):
+        write(pair.pc.projects / f"video {i}/outline.md", "o")
+        write(pair.pc.projects.parent / name, f"recording {i}")
+    item = next(i for i in pair.laptop.get("/api/state")["today"] if i["kind"] == "recording_unsorted")
+    assert item["title"] == "6 new recordings to sort" and item["action"]["route"] == "/videos/sort"
+    found = pair.laptop.get("/api/recordings")
+    assert len(found["recordings"]) == len(found["candidates"]) == 6
+    for i, name in enumerate(names[:5]):
+        assert pair.laptop.ask("POST", "/api/recordings/assign", {"file": name, "project": f"video {i}"})[0] == 200
+        assert (pair.pc.projects / f"video {i}/raw.mp4").read_text() == f"recording {i}"
+    pair.settle()
+    pair.down()
+    wait(lambda: not pair.link()["online"])
+    item = next(i for i in pair.laptop.get("/api/state")["today"] if i["kind"] == "recording_unsorted")
+    assert item["title"] == "1 new recording to sort" and pair.laptop.get("/api/recordings") == {"recordings": [], "candidates": []}
+    assert pair.laptop.ask("POST", "/api/recordings/assign", {"file": names[5], "project": "video 5"}) == (503, {"error": "The PC is off. The video files are on its disk, so this waits until it's back."})
+    assert (pair.pc.projects.parent / names[5]).read_text() == "recording 5"
+
+
 def test_broll_renders_show_on_both_machines(pair):
     """A render writes its progress into the video's folder, wherever it runs, and the PC reads it."""
     for video in ("on the pc", "on the laptop"):

@@ -157,14 +157,14 @@ impl Peer {
         let mut given: Option<Vec<u8>> = None; let own = |b: &[u8]| { let (s, v) = local(method, full, b); say(s, v) };
         if method == "POST" && ["/api/refresh", "/api/jobs", "/api/recordings/assign", "/api/light"].contains(&path) {
             let raw = match body.all(4 << 20) { Ok(b) => b, Err(_) => return Some(say(413, json!({"error": "That is too big."}))) }; let want: Value = serde_json::from_slice(&raw).unwrap_or_default();
-            if path == "/api/recordings/assign" && want["file"].as_str().is_some_and(|f| !f.contains('/') && e().videos.join(f).is_file()) { if online.is_none() { return Some(pc_off()) } return Some(own(&raw)) }
+            if path == "/api/recordings/assign" { if online.is_none() { return Some(pc_off()) } if want["file"].as_str().is_some_and(|f| !f.contains('/') && e().videos.join(f).is_file()) { return Some(own(&raw)) } }
             if path == "/api/refresh" { self.refresh(); if want["what"] == "peer" || want["what"] == "status" && online.is_none() { return Some(say(200, json!({"ok": true}))) } } if online.is_none() || path == "/api/jobs" && want["where"] == "local" { return Some(own(&raw)) } given = Some(raw)
         }
         if let Some(r) = online {
             let b = match given { Some(b) => b, None => match body.all(64 << 20) { Ok(b) => b, Err(_) => return Some(say(413, json!({"error": "That is too big."}))) } }; match self.proxy(&r, method, full, h, &b) { Ok(a) => return Some(a), Err(x) => { self.link.ring(); self.set_online(false); if method != "GET" { return Some(if sent(&x) == Some(true) { say(502, json!({"error": "The PC went away. Check whether it happened before trying again."})) } else { say(503, json!({"error": "The PC just went offline. Try again."})) }) } } } }
         if method == "GET" { return self.offline(full, path, &p) }
         if method == "POST" && path == "/api/ideas" { let a = local(method, full, &body.all(4 << 20).unwrap_or_default()); if a.0 < 300 { let _g = lock(&self.patches); let f = self.dir().join("ideas-patches.json"); let mut all = read_cache(&f); if !all.is_object() { all = json!({}) } all[a.1.s("id")] = a.1.clone(); let _ = write_json(&f, &all, 2); } return Some(say(a.0, a.1)) }
-        if p[1] == "projects" || path == "/api/recordings/assign" { return Some(pc_off()) } // the videos are on the PC's disk
+        if p[1] == "projects" { return Some(pc_off()) } // the videos are on the PC's disk
         if method == "PATCH" && p.len() > 2 && matches!(p[1], "shorts" | "ideas") { let raw = body.all(4 << 20).unwrap_or_default(); let a = own(&raw); if a.status < 300 { let f = self.dir().join(format!("{}-patches.json", p[1])); let mut all = read_cache(&f); let k = p[2..].join("/"); if !all[&k].is_object() { all[&k] = json!({}) } if let Ok(Value::Object(o)) = serde_json::from_slice(&raw) { for (n, v) in o { all[&k][n] = v } let _ = write_json(&f, &all, 2); } } return Some(a) }
         None
     }
