@@ -4,6 +4,7 @@ stdin, reads both tabs back, and prints one line of JSON.
 
 Rows move (the phone app and `phantom ideas archive` change them too), so every edit finds its row
 by key in a fresh read, and is only reported as written once a second read shows it there.
+The same idea can be in the tab more than once. An edit goes to every copy: one left blank would come back as a new idea.
 An edit of the field "new row" adds its idea to the end of the Ideas tab, unless it's there already.
 """
 
@@ -49,8 +50,9 @@ def read_shorts(service, sheet_id: str) -> tuple[dict[str, int], list[tuple[int,
     return {h.strip().lower(): i for i, h in enumerate(headers)}, sheet.read_rows(service, sheet_id, headers) if headers else []
 
 
-def find_row(rows: list[tuple[int, dict]], key: dict) -> tuple[int, dict] | None:
-    return next(((n, r) for n, r in rows if all(r.get(k, "").strip() == v for k, v in key.items())), None)
+def find_rows(rows: list[tuple[int, dict]], key: dict) -> list[tuple[int, dict]]:
+    """Every row with this key, not only the first."""
+    return [(n, r) for n, r in rows if all(r.get(k, "").strip() == v for k, v in key.items())]
 
 
 def add_ideas(service, sheet_id: str, rows: list[tuple[int, dict]], edits: list[dict]) -> bool:
@@ -58,7 +60,7 @@ def add_ideas(service, sheet_id: str, rows: list[tuple[int, dict]], edits: list[
     from ideas.export_ideas_to_sheet import IDEAS_SHEET_NAME, ensure_ideas_sheet_headers
     from projects.google_sheet_utils import column_letter
 
-    new = [e for e in edits if find_row(rows, e["key"]) is None]
+    new = [e for e in edits if not find_rows(rows, e["key"])]
     if not new:
         return False
     headers = ensure_ideas_sheet_headers(service, sheet_id)
@@ -86,7 +88,7 @@ def sync(service, sheet_id: str, edits: list[dict]) -> dict:
     names = {"ideas": IDEAS_SHEET_NAME, "shorts": SHEET_NAME}
     readers = {"ideas": read_ideas, "shorts": read_shorts}
     tabs = {tab: read(service, sheet_id) for tab, read in readers.items()}
-    written, missing, cells = [], [], []
+    written, missing, waiting, cells = [], [], [], []
     adds = [e for e in edits if e["field"] == NEW]
     if adds:
         if add_ideas(service, sheet_id, tabs["ideas"][1], adds):
@@ -96,22 +98,26 @@ def sync(service, sheet_id: str, edits: list[dict]) -> dict:
         if edit["field"] == NEW:
             continue
         columns, rows = tabs[edit["tab"]]
-        found = find_row(rows, edit["key"])
-        if found is None or edit["field"] not in columns:
+        found = find_rows(rows, edit["key"])
+        if not found or edit["field"] not in columns:
             missing.append(edit["id"])
-        elif found[1].get(edit["field"], "") == edit["value"]:
-            written.append(edit["id"])
+            continue
+        other = [n for n, row in found if row.get(edit["field"], "") != edit["value"]]
+        if other:
+            waiting.append(edit)
+            column = column_letter(columns[edit["field"]])
+            cells += [{"range": f"'{names[edit['tab']]}'!{column}{n}", "values": [[edit["value"]]]} for n in other]
         else:
-            cells.append((edit, f"'{names[edit['tab']]}'!{column_letter(columns[edit['field']])}{found[0]}"))
+            written.append(edit["id"])
     if cells:
-        service.spreadsheets().values().batchUpdate(spreadsheetId=sheet_id, body={
-            "valueInputOption": "RAW", "data": [{"range": place, "values": [[edit["value"]]]} for edit, place in cells],
-        }).execute()
+        service.spreadsheets().values().batchUpdate(
+            spreadsheetId=sheet_id, body={"valueInputOption": "RAW", "data": cells},
+        ).execute()
         tabs = {tab: read(service, sheet_id) for tab, read in readers.items()}
-        for edit, _ in cells:
-            found = find_row(tabs[edit["tab"]][1], edit["key"])
+        for edit in waiting:
+            found = find_rows(tabs[edit["tab"]][1], edit["key"])
             # One that isn't there (the row moved at that very moment) stays queued and is tried again
-            if found and found[1].get(edit["field"], "") == edit["value"].strip():
+            if found and all(row.get(edit["field"], "") == edit["value"].strip() for _, row in found):
                 written.append(edit["id"])
     return {"written": written, "missing": missing, **{tab: [r for _, r in rows] for tab, (_, rows) in tabs.items()}}
 

@@ -148,6 +148,8 @@ It becomes a row at the end of the sheet's Ideas tab with the source type "My id
 `phantom ideas archive` treats it like the rest. Without internet it waits on this computer and is written later. An idea that's already in the
 tab isn't added twice.
 
+An idea that's in the tab more than once (same words, same source) shows once. Your answer goes to every copy, so it doesn't come back.
+
 ## Titles
 
 One click on a title uses it. **Undo** in the message puts the one before back. Every title a video had stays in its

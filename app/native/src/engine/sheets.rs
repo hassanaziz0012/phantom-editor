@@ -46,9 +46,11 @@ impl Sheets {
     pub fn trouble(&self) -> (Option<String>, Option<String>, usize) { let s = lock(&self.s); (s.error.clone(), s.failing.clone(), s.queue.len()) }
     pub fn clips(&self) -> Vec<Value> { let problems = lock(&self.s).problems.clone(); let mut v: Vec<Value> = self.rows("shorts").iter().filter(|r| !r.s("project").is_empty() && !r.s("clip id").is_empty()).map(|r| clip(r, &problems)).collect(); v.sort_by(|a, b| { let k = |c: &Value| (c.s("project").to_lowercase(), c["rank"].is_null(), c["rank"].as_f64().unwrap_or(0.)); k(a).partial_cmp(&k(b)).unwrap() }); v }
     pub fn shorts(&self) -> Value { let c = self.clips(); self.envelope("clips", c) }
+    /// The same idea can be in the sheet more than once: it's here once, and undecided for as long as one of its rows is. An answer goes to all of them.
     pub fn idea_list(&self) -> Vec<Value> {
         self.rows("ideas").iter().filter(|r| !r.s("idea").trim().is_empty()).map(|r| { let (t, src) = (r.s("idea").trim(), r.s("source").trim()); json!({"id": idea_id(t, src), "idea": t, "source": src, "source_url": re!(r"https?://[^\s)>\]]+").find(src).map(|m| m.as_str()), "source_type": r.s("source type"), "score": number(&r["score"]),
-            "formats": r.s("formats").split(',').map(str::trim).filter(|f| !f.is_empty()).collect::<Vec<_>>(), "decision": r.s("decision"), "reason": r.s("reason")}) }).collect()
+            "formats": r.s("formats").split(',').map(str::trim).filter(|f| !f.is_empty()).collect::<Vec<_>>(), "decision": r.s("decision"), "reason": r.s("reason")}) }).fold((vec![], HashMap::<String, usize>::new()), |(mut list, mut at), i: Value| {
+                match at.get(i.s("id")) { Some(&n) => if i.s("decision").is_empty() { list[n] = i }, None => { at.insert(i.s("id").into(), list.len()); list.push(i) } } (list, at) }).0
     }
     pub fn ideas(&self) -> Value { let i = self.idea_list(); self.envelope("ideas", i) }
 
