@@ -57,8 +57,7 @@ is unclear, read only its docstring: `sed -n 1,30p scripts/plumbing/<tool>.py`.
   state the request describes (read the frontend's calls with `rg -n "Call\.|invoke\(|ByName"` first), serve
   it with `python3 -m http.server <free port>` in the background, shoot it with shoot.py (`"view"` = the app
   window size, e.g. "960x652", `SCALE=2`, `"wait": 2`, plus the texts to measure), then kill the server.
-  Example: the Rambler status page was a `frontend/` folder plus a 10-line `wails/runtime.js` stub returning
-  `{status: {state: "idle", label: "Ready", ...}}`. A frontend that needs a build step (React/Vite) is built
+  A frontend that needs a build step (React/Vite) is built
   with its own `npm run build` only if `node_modules` exists; otherwise report it as failed.
 - **A desktop app that can't be rendered that way** (a real click, menu or typing in a native app): `phantom edit drive-desktop`
   (`--help` has the steps file). It takes over the user's mouse and keyboard, so use it only when the request says the user

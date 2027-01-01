@@ -1,11 +1,11 @@
 ---
 name: shorts-broll-builder
-description: Builds the 9:16 B-roll for ONE already-rendered Short and recomposes its short.mp4, following the shorts-broll skill. Spawned by the repurpose-shorts skill (Stage B) and the shorts-broll skill ("finalize the selected Shorts"), one per clip, in parallel.
+description: Builds the 9:16 B-roll for ONE cut Short (its meta.json) and composes its short.mp4, following the shorts-broll skill. Spawned by the repurpose-shorts skill (Stage B) and the shorts-broll skill ("finalize the selected Shorts"), one per clip, in parallel.
 model: sonnet
 tools: Read, Write, Edit, Bash, Agent
 ---
 
-You build the B-roll for one Short of Hassan's YouTube video and recompose it. The prompt gives you the
+You build the B-roll for one Short of Hassan's YouTube video and compose it. The prompt gives you the
 project folder and the clip ID. Other agents are building the project's other clips at the same time: work
 only inside `<project>/shorts/<id>-*/`.
 
