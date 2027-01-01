@@ -3,7 +3,7 @@
 use super::{e, renders, project::{self, MARKER, Project, THUMBS}, util::*};
 use crate::{json::J, re};
 use serde_json::{Map, Value, json};
-use std::{collections::{BTreeSet, HashMap}, fs, io::{Read, Seek, SeekFrom}, os::unix::fs::MetadataExt, path::{Path, PathBuf}, sync::Mutex};
+use std::{collections::{BTreeMap, BTreeSet, HashMap}, fs, io::{Read, Seek, SeekFrom}, os::unix::fs::MetadataExt, path::{Path, PathBuf}, sync::Mutex};
 
 /// First line of a cuts.txt he saved but hasn't approved. The pipeline ignores comments; autopilot waits.
 const DRAFT: &str = "# draft: saved in the app, not approved yet";
@@ -261,36 +261,67 @@ fn recorded(n: &str) -> Option<String> { let m = re!(r"^(\d{4}-\d{2}-\d{2}) (\d{
 /// Files this user's programs have open to write, like `fuser`. OBS holds its recording open.
 pub fn open_for_writing() -> BTreeSet<PathBuf> { fs::read_dir("/proc").into_iter().flatten().flatten().filter(|d| d.file_name().as_encoded_bytes()[0].is_ascii_digit()).flat_map(|d| fs::read_dir(d.path().join("fd")).into_iter().flatten().flatten()).filter_map(|f| { let t = fs::read_link(f.path()).ok()?; if t.is_absolute() && fs::symlink_metadata(f.path()).ok()?.mode() & 0o200 != 0 { Some(t) } else { None } }).collect() }
 pub fn recordings() -> Vec<Value> {
-    let dir = &e().videos; let mut names: Vec<String> = fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|x| x.file_name().into_string().ok()).filter(|n| recorded(n).is_some()).collect(); if names.is_empty() { return vec![] } names.sort(); names.reverse(); let busy = open_for_writing();
-    names.iter().filter_map(|n| { let p = dir.join(n); let m = fs::metadata(&p).ok()?; let at = project::moment(&recorded(n)?)?; Some(json!({"file": n, "recorded_at": at.format("%Y-%m-%dT%H:%M:%S%:z").to_string(), "size": m.len(), "has_mistakes": p.with_extension("txt").is_file(), "duration": mp4_seconds(&p), "writing": p.canonicalize().is_ok_and(|r| busy.contains(&r)) || unix() - mtime(&m) < 10.})) }).collect()
+    let dir = &e().videos; let mut names: Vec<String> = fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|x| x.file_name().into_string().ok()).filter(|n| recorded(n).is_some()).collect(); if names.is_empty() { return vec![] } names.sort(); names.reverse(); let busy = open_for_writing(); let moving = lock(&MOVING).clone();
+    names.iter().filter_map(|n| { let p = dir.join(n); let m = fs::metadata(&p).ok()?; let at = project::moment(&recorded(n)?)?; Some(json!({"file": n, "recorded_at": at.format("%Y-%m-%dT%H:%M:%S%:z").to_string(), "size": m.len(), "has_mistakes": p.with_extension("txt").is_file(), "duration": mp4_seconds(&p), "writing": p.canonicalize().is_ok_and(|r| busy.contains(&r)) || unix() - mtime(&m) < 10., "moving": moving.get(&p).map(|t| name(&t.0))})) }).collect()
 }
+/// The recordings he can sort now: whole, and not on their way into a video.
+pub fn waiting(r: &Value) -> bool { !r.b("writing") && r["moving"].is_null() }
+/// A recording is being copied into this video from another disk.
+pub fn moving_into(dir: &Path) -> bool { lock(&MOVING).values().any(|t| t.0 == dir) }
 /// Move a recording (and its mistakes file) into the project. Same rules as the organize-recordings skill.
 pub fn assign(file: &Value, dir: &Path) -> Res<()> {
     let videos = &e().videos; let Some(f) = file.as_str().filter(|f| recorded(f).is_some() && videos.join(f).is_file()) else { return Err(Fail::Say(404, "That recording isn't there any more.".into())) }; if recordings().iter().any(|r| r["file"] == *f && r.b("writing")) { return clash("That recording is still being written.") }
-    let (from, notes, into) = (videos.join(f), videos.join(f).with_extension("txt"), dir.join("mistakes.txt")); if listed(dir).iter().any(|x| name(x).starts_with("raw.")) { return clash("This video already has a recording.") } if notes.is_file() && into.exists() { return clash("This video already has a list of mistakes.") }
-    if notes.is_file() && !rename(&notes, &into)? { copy_over(&notes, &into).map_err(failed)? } // first: with raw.mp4 alone, the edit could start without the cuts
-    let (raw, title) = (dir.join("raw.mp4"), name(dir)); let undo = move |notes: &Path, into: &Path| { if !notes.exists() && into.exists() && matches!(rename(into, notes), Ok(false)) { let _ = copy_over(into, notes); } };
-    match rename(&from, &raw) {
-        Ok(true) => Ok(()),
-        // Another disk (the laptop, filing into the PC's folder): copied in the background, it can take minutes
-        Ok(false) => { if !lock(&MOVING).insert(from.clone()) { return clash("That recording is already being moved.") }
-            go("move recording", move || { let done = copy_over(&from, &raw); lock(&MOVING).remove(&from);
-                let (t, text, kind) = match done { Ok(()) => ("The recording is on the PC", title, "success"), Err(x) => { undo(&notes, &into); ("The recording was not moved", format!("{title}: {x}. It's still on this computer."), "error") } };
-                e().notify.toast(t, &text, None, kind); e().notify.send(&format!("move:{}", name(&from)), t, &text, None, kind); e().publish("change", json!({"what": ["today", "projects"]})) }); Ok(()) }
-        Err(x) => { undo(&notes, &into); Err(if let Fail::Broke(t) = x { failed(t) } else { x }) }
-    }
+    let (from, notes) = (videos.join(f), videos.join(f).with_extension("txt").is_file()); if listed(dir).iter().any(|x| name(x).starts_with("raw.")) { return clash("This video already has a recording.") } if notes && dir.join("mistakes.txt").exists() { return clash("This video already has a list of mistakes.") }
+    { let mut m = lock(&MOVING); if m.contains_key(&from) { return clash("That recording is already being moved.") } if m.values().any(|t| t.0 == dir) { return clash("Another recording is being moved into this video.") } m.insert(from.clone(), (dir.into(), notes)); note_moving(&m) }
+    match place(&from, dir, notes) { Ok(false) => { let dir = dir.to_path_buf(); go("move recording", move || carry(&from, &dir, notes)); Ok(()) } r => { moved(&from); r.map(|_| ()) } }
 }
-fn failed(x: impl std::fmt::Display) -> Fail { Fail::Say(500, format!("The recording could not be moved: {x}.")) }
-/// Recordings being copied to another disk right now.
-static MOVING: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+/// The mistakes file first: with raw.mp4 alone, the edit could start without the cuts. False: the video is on another disk, so the recording is still to be copied.
+fn place(from: &Path, dir: &Path, notes: bool) -> Res<bool> {
+    let (txt, into) = (from.with_extension("txt"), dir.join("mistakes.txt")); if notes && txt.is_file() && !rename(&txt, &into).map_err(failed)? { copy_over(&txt, &into).map_err(failed)? }
+    rename(from, &dir.join("raw.mp4")).map_err(|x| { undo(from, dir, notes); failed(x) })
+}
+/// Copy it to the other disk in the background (the laptop filing into the PC's folder, or videos on a drive of their own): it can take minutes.
+fn carry(from: &Path, dir: &Path, notes: bool) {
+    let (title, far) = (name(dir), e().role_laptop()); let done = copy_over(from, &dir.join("raw.mp4")); if done.is_err() { undo(from, dir, notes) } moved(from); e().library.invalidate(Some(&title));
+    let (t, text, kind) = match done { Ok(()) => (if far { "The recording is on the PC" } else { "The recording is in its video" }, title, "success"), Err(x) => ("The recording was not moved", format!("{title}: {}. It's still where it was.", why(&x)), "error") };
+    tell(from, t, &text, kind)
+}
+/// In the window and on the desktop, since it can take minutes. Each try has its say.
+fn tell(from: &Path, title: &str, text: &str, kind: &str) { e().notify.send(&format!("move:{}:{:.0}", name(from), unix()), title, text, None, kind); e().publish("change", json!({"what": ["today", "projects"]})) }
+/// The mistakes file goes back to its recording when that can't be moved.
+fn undo(from: &Path, dir: &Path, notes: bool) { let (txt, into) = (from.with_extension("txt"), dir.join("mistakes.txt")); if notes && !txt.exists() && into.exists() && matches!(rename(&into, &txt), Ok(false)) { let _ = copy_over(&into, &txt); } }
+fn why(x: &std::io::Error) -> String { use std::io::ErrorKind::*; match x.kind() { StorageFull | QuotaExceeded => "there isn't enough room on that drive".into(), ReadOnlyFilesystem | PermissionDenied => "Phantom isn't allowed to write there".into(), NotFound => "the file or its folder is gone".into(), _ => x.to_string() } }
+fn failed(x: std::io::Error) -> Fail { if x.kind() == std::io::ErrorKind::AlreadyExists { return Fail::Say(409, x.to_string()) } Fail::Say(500, format!("The recording could not be moved: {}.", why(&x))) }
+/// Recordings on their way into a video: (its folder, whether a mistakes file goes along). Also on disk, so a move that's cut off goes on at the next start.
+static MOVING: Mutex<BTreeMap<PathBuf, (PathBuf, bool)>> = Mutex::new(BTreeMap::new());
+fn moving_file() -> PathBuf { e().config.data.join("moving.json") }
+fn note_moving(m: &BTreeMap<PathBuf, (PathBuf, bool)>) { let f = moving_file(); if m.is_empty() { let _ = fs::remove_file(f); return } let all: Map<String, Value> = m.iter().map(|(k, (d, n))| (k.to_string_lossy().into(), json!({"into": d.to_string_lossy(), "mistakes": n}))).collect(); let _ = write_json(&f, &all.into(), 2); }
+fn moved(from: &Path) { let mut m = lock(&MOVING); m.remove(from); note_moving(&m) }
+/// Finish the moves that were cut off, by a power cut or a restart.
+pub fn finish_moves() {
+    let left = read_cache(&moving_file()); { let mut m = lock(&MOVING); for (k, v) in left.as_object().into_iter().flatten() { m.insert(k.into(), (v.s("into").into(), v.b("mistakes"))); } }
+    for (from, (dir, notes)) in lock(&MOVING).clone() { go("move recording", move || {
+        for _ in 0..120 { if dir.is_dir() { break } std::thread::sleep(std::time::Duration::from_secs(5)) } // a drive or the PC's disk can come up later than the app
+        let (raw, size) = (dir.join("raw.mp4"), |p: &Path| fs::metadata(p).ok().map(|m| m.len()));
+        // It was whole there before it was to go here, so only that last step is missing
+        if from.is_file() && size(&raw) == size(&from) { let _ = fs::remove_file(&from); } if !from.is_file() { moved(&from); return }
+        match place(&from, &dir, notes) { Ok(false) => carry(&from, &dir, notes), r => { moved(&from); e().library.invalidate(Some(&name(&dir))); match r { Err(x) => tell(&from, "The recording was not moved", &format!("{}: {x}", name(&dir)), "error"), Ok(_) => tell(&from, "The recording is in its video", &name(&dir), "success") } } } }) }
+}
 /// Copy `from` to `to` on another disk, then remove it. `to` only appears once it is whole, and nothing is overwritten.
 fn copy_over(from: &Path, to: &Path) -> std::io::Result<()> {
-    use std::io::{Error, ErrorKind}; let part = to.with_file_name(format!(".{}.part", name(to))); let same = |n: u64| Ok::<bool, Error>(fs::metadata(from)?.len() == n);
-    let done = (|| { let n = fs::copy(from, &part)?; fs::File::open(&part)?.sync_all()?; if !same(n)? || fs::metadata(&part)?.len() != n { return Err(Error::other("the copy is not complete")) } if to.exists() { return Err(Error::new(ErrorKind::AlreadyExists, format!("{} is already there", name(to)))) } fs::rename(&part, to)?; fs::remove_file(from) })();
+    use std::io::Error; let part = to.with_file_name(format!(".{}.{}.part", name(to), name(from))); let same = |n: u64| Ok::<bool, Error>(fs::metadata(from)?.len() == n); // named after both, so two copies never share one
+    let done = (|| { let n = fs::copy(from, &part)?; fs::File::open(&part)?.sync_all()?; if !same(n)? || fs::metadata(&part)?.len() != n { return Err(Error::other("the copy is not complete")) } put(&part, to)?; if let Some(d) = to.parent().and_then(|d| fs::File::open(d).ok()) { let _ = d.sync_all(); } fs::remove_file(from) })(); // its name is on the disk too before the only other copy goes
     if done.is_err() { let _ = fs::remove_file(&part); } done
 }
-/// A rename that fails instead of overwriting: a hard link refuses an existing name. False: `to` is on another disk.
-fn rename(from: &Path, to: &Path) -> Res<bool> { match fs::hard_link(from, to) { Err(x) if x.kind() == std::io::ErrorKind::AlreadyExists => return clash(format!("{} is already there.", name(to))), Err(x) if x.kind() == std::io::ErrorKind::CrossesDevices => return Ok(false), r => r? } fs::remove_file(from)?; Ok(true) }
+/// A rename that fails instead of overwriting.
+fn put(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::{ffi::CString, io::{Error, ErrorKind}, os::unix::ffi::OsStrExt}; let taken = || Error::new(ErrorKind::AlreadyExists, format!("{} is already there.", name(to))); let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(Error::from); let (a, b) = (c(from)?, c(to)?);
+    if unsafe { libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), libc::RENAME_NOREPLACE) } == 0 { return Ok(()) } let x = Error::last_os_error(); if x.kind() == ErrorKind::AlreadyExists { return Err(taken()) } if !matches!(x.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)) { return Err(x) }
+    // Not on every kind of disk (one over the network): a hard link refuses a name that's taken too, and where there are none either, look first
+    match fs::hard_link(from, to) { Ok(()) => fs::remove_file(from), Err(x) if x.kind() == ErrorKind::AlreadyExists => Err(taken()), Err(x) if x.kind() == ErrorKind::CrossesDevices => Err(x), Err(_) if to.exists() => Err(taken()), Err(_) => fs::rename(from, to) }
+}
+/// False: `to` is on another disk.
+fn rename(from: &Path, to: &Path) -> std::io::Result<bool> { match put(from, to) { Ok(()) => Ok(true), Err(x) if x.kind() == std::io::ErrorKind::CrossesDevices => Ok(false), Err(x) => Err(x) } }
 
 #[cfg(test)] mod tests {
     use super::*;
