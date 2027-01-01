@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 use std::{fs, path::{Path, PathBuf}};
 
 pub const MARKER: &str = "[LIKE / SUBSCRIBE]";
+/// Where broll_kit/render.sh keeps the face-only video once final.mp4 has its B-roll.
+pub const FACE: &str = "final-face.mp4";
 pub const DEFAULT_TWEET: &str = "🎬 New video just dropped! {url}";
 pub const REQUIRED: [&str; 7] = ["title", "titles", "description", "tweetTemplate", "recommendations", "timestamps", "resources"];
 pub const THUMBS: [&str; 3] = ["thumbnail.png", "thumbnail.jpg", "thumbnail.jpeg"];

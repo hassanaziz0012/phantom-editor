@@ -1,9 +1,9 @@
 //! Smaller copies of videos.
-//! - Previews of finished videos and Shorts, so the laptop can play them while the PC is off. The PC makes them in its cache
-//!   folder, one at a time at idle priority, not while a heavy job runs, and only while a laptop has asked for anything in
-//!   the last few days. The laptop downloads them into its own cache.
+//! - Previews of finished videos, Shorts and the face-only videos he picks Shorts from, so the laptop can play them while
+//!   the PC is off. The PC makes them in its cache folder, one at a time at idle priority, not while a heavy job runs, and
+//!   only while a laptop has asked for anything in the last few days. The laptop downloads them into its own cache.
 //! - Light copies of files that are too heavy to play here (4K, or many reference pictures), made when he opens one.
-use super::{e, library, peer::Remote, server::{self, Reply, say}, util::*};
+use super::{e, library, peer::Remote, project::FACE, server::{self, Reply, say}, util::*};
 use crate::json::J;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -36,9 +36,9 @@ impl Previews {
     pub fn stop(&self) { self.stopping.store(true, Relaxed) }
     pub fn wanted(&self) -> bool { unix() - read_cache(&self.data.join("peer-laptop.json")).f("at").unwrap_or(0.) < 3. * 86400. }
     pub fn copy(&self, rel: &str) -> Option<PathBuf> { local(&self.dir, rel) }
-    /// (name, path) of every finished video, newest first.
+    /// (name, path) of every finished video, and of the face-only one while its Shorts are being picked. Newest first.
     fn sources(&self) -> Vec<(String, PathBuf)> {
-        let root = &e().projects; let mut v = vec![]; for p in listed(root) { if p.is_symlink() || !p.is_dir() { continue } let mut f = vec![p.join("final.mp4")]; f.extend(listed(&p.join("shorts")).into_iter().map(|d| d.join("short.mp4"))); for f in f { if !f.is_symlink() && let Ok(m) = fs::metadata(&f) && m.is_file() && let Ok(rel) = f.strip_prefix(root) { v.push((mtime(&m), rel.to_string_lossy().into_owned(), f.clone())) } } }
+        let root = &e().projects; let picking = e().sheets.picking(); let mut v = vec![]; for p in listed(root) { if p.is_symlink() || !p.is_dir() { continue } let mut f = vec![p.join("final.mp4")]; if picking.contains(&name(&p)) { f.push(p.join(FACE)) } f.extend(listed(&p.join("shorts")).into_iter().map(|d| d.join("short.mp4"))); for f in f { if !f.is_symlink() && let Ok(m) = fs::metadata(&f) && m.is_file() && let Ok(rel) = f.strip_prefix(root) { v.push((mtime(&m), rel.to_string_lossy().into_owned(), f.clone())) } } }
         v.sort_by(|a, b| b.0.total_cmp(&a.0)); v.into_iter().map(|x| (x.1, x.2)).collect()
     }
     fn prune(&self, keep: &[String]) { for f in listed(&self.dir) { if !keep.iter().any(|k| name(&f).split('.').next() == Some(k)) { let _ = fs::remove_file(f); } } }

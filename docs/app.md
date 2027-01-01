@@ -182,7 +182,7 @@ While the PC is on, the laptop shows the PC's state and your clicks run there. W
 * Video files can't be opened or changed (outlines, titles, new videos).
 * Jobs wait and are sent once when the PC is back. Uploads and posts are not queued: press the
   button again when the PC is on.
-* Finished videos and Shorts play as small previews, if the PC made them while it was on.
+* Finished videos, Shorts and the clips to pick from play as small previews, if the PC made them while it was on.
 
 A recording made on the laptop and filed into a video is moved to the PC in the background. A
 message says when it has arrived. If it fails, it stays on the laptop.
