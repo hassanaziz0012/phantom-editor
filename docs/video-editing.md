@@ -32,6 +32,7 @@ Screenshots and recordings of any desktop app (GNOME on Wayland), from a JSON st
 Transcribes audio from a video with Groq Cloud's Whisper API (via `transcribe_cloud.py`), generates a subtitles `.srt` file, and burns the captions directly into the video using `ffmpeg` with custom styling or presets (e.g. for shorts and longs).
 
 * **CLI Command**: `phantom edit caption <video_path> [arguments]`
+* An existing `<video>.srt` is reused. One this command made (it has a `<video>.srt.json` beside it) is redone when the model, `--max-words`, uppercase or the video changed.
 * **Usage/Arguments**:
   - `-h`, `--help`: Show the help message and exit.
   - `-m MODEL`, `--model MODEL`: Whisper model to use on Groq Cloud: `whisper-large-v3` or `whisper-large-v3-turbo` (default: `whisper-large-v3`). The old local sizes (`small`, `medium`, `large`) are still accepted and use the default.
@@ -84,7 +85,7 @@ Trims silences from a video using Silero VAD (Voice Activity Detection) via `fas
 * **CLI Command**: `phantom edit trim-silences <video_path> [arguments]`
 * **Usage/Arguments**:
   - `-o`, `--output`: Path to save the trimmed output video (default: `trimmed_output.mp4` in input video's directory). Cannot be used with `--recursive`.
-  - `-R`, `--recursive`: Process a folder recursively, searching for and trimming all videos (outputs saved to a parallel `trimmed/` directory in the parent folder).
+  - `-R`, `--recursive`: Process a folder recursively, searching for and trimming all videos (outputs saved to a parallel `trimmed/` directory in the parent folder, always as `.mp4`; two files with the same name, like `clip.mkv` and `clip.mp4`, don't overwrite each other: the second gets its old type added, e.g. `clip_mp4.mp4`).
   - `--padding`: Padding in seconds to add to the start and end of each speech interval to keep transitions natural (default: `0.15`s).
   - `--min-silence`: Minimum silence duration in seconds to split segments. Gaps smaller than this are merged to maintain flow (default: `0.4`s).
   - `--threshold`: Speech threshold. Probabilities above this value are considered speech (default: `0.5`).

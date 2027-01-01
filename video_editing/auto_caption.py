@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -193,6 +194,14 @@ def generate_captions(video_path, model_name="whisper-large-v3", max_words=None,
     # Determine output video path
     output_video_path = str(resolve_output_path(video_path, output_video_path, "_preview_captioned" if preview else "_captioned"))
 
+    # What the captions were made from, saved beside them. A .srt without it (hand-made) is used as it is.
+    stamp_path = f"{output_srt_path}.json"
+    stamp = None
+    if not preview and not captions_path:
+        st = os.stat(video_path)
+        stamp = {"model": model_name, "max_words": max_words, "uppercase": bool(uppercase),
+                 "video_size": st.st_size, "video_mtime_ns": st.st_mtime_ns}
+
     preview_video_path = None
     preview_srt_created = preview and not captions_path and not os.path.exists(output_srt_path)
     if preview:
@@ -200,7 +209,16 @@ def generate_captions(video_path, model_name="whisper-large-v3", max_words=None,
         video_path = preview_video_path
 
     try:
-        if os.path.exists(output_srt_path):
+        reuse = os.path.exists(output_srt_path)
+        if reuse and stamp and os.path.exists(stamp_path):
+            try:
+                with open(stamp_path, encoding="utf-8") as f:
+                    reuse = json.load(f) == stamp
+            except (OSError, ValueError):
+                reuse = False
+            if not reuse:
+                print(f"Captions file '{output_srt_path}' was made with other settings or from another video. Redoing it.")
+        if reuse:
             print(f"Captions file '{output_srt_path}' already exists. Skipping transcription model run.")
         else:
             transcribe_video_cloud(
@@ -211,6 +229,9 @@ def generate_captions(video_path, model_name="whisper-large-v3", max_words=None,
                 uppercase=uppercase,
                 preview=False,  # Cropping is already handled above if in preview mode
             )
+            if stamp:
+                with open(stamp_path, "w", encoding="utf-8") as f:
+                    json.dump(stamp, f)
 
         print(f"Burning captions into video and saving to: {output_video_path}")
         

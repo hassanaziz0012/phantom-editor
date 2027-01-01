@@ -225,25 +225,43 @@ def cut_video_with_ffmpeg(input_video, output_video, intervals, fps=30):
     # Written beside the output and renamed when complete: a crash never leaves a truncated file under the
     # real name (docs/render-issues.md A10).
     part = f"{output_video}.part"
-    for i, (label, input_args, chain, video_args) in enumerate(attempts):
-        print(f"Cutting {len(frames)} intervals ({duration:.1f}s) in one pass ({label})...")
-        result = subprocess.run([
-            'ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin', '-stats', '-y',
-            *input_args,
-            '-i', abs_input,
-            '-filter_complex', f"[0:v:0]{chain}[v];[0:a:0]{audio_chain}[a]",
-            '-map', '[v]', '-map', '[a]',
-            '-fps_mode', 'cfr', *video_args,
-            '-c:a', 'aac', '-aac_tns', '0', '-b:a', '384k',
-            '-frames:v', str(total_frames), '-t', f"{duration:.6f}",
-            '-f', 'mp4', part,
-        ])
-        if result.returncode == 0:
-            break
-        if i + 1 == len(attempts):
-            result.check_returncode()
-        print(f"{label} failed (exit {result.returncode}); trying the next encoder.")
-    os.replace(part, output_video)
+    try:
+        for i, (label, input_args, chain, video_args) in enumerate(attempts):
+            print(f"Cutting {len(frames)} intervals ({duration:.1f}s) in one pass ({label})...")
+            result = subprocess.run([
+                'ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin', '-stats', '-y',
+                *input_args,
+                '-i', abs_input,
+                '-filter_complex', f"[0:v:0]{chain}[v];[0:a:0]{audio_chain}[a]",
+                '-map', '[v]', '-map', '[a]',
+                '-fps_mode', 'cfr', *video_args,
+                '-c:a', 'aac', '-aac_tns', '0', '-b:a', '384k',
+                '-frames:v', str(total_frames), '-t', f"{duration:.6f}",
+                '-f', 'mp4', part,
+            ])
+            if result.returncode == 0:
+                break
+            if i + 1 == len(attempts):
+                result.check_returncode()
+            print(f"{label} failed (exit {result.returncode}); trying the next encoder.")
+        os.replace(part, output_video)
+    finally:
+        if os.path.exists(part):   # a failed cut
+            os.remove(part)
+
+
+def recursive_outputs(videos, input_dir, output_dir):
+    """Each video with its output path in ``output_dir``: always .mp4, which is what gets written."""
+    taken, pairs = set(), []
+    for video in sorted(videos):
+        stem, ext = os.path.splitext(os.path.relpath(os.path.abspath(video), start=input_dir))
+        name = stem
+        if name in taken:   # clip.mkv beside clip.mp4
+            name = f"{stem}_{ext[1:].lower()}"
+        taken.add(name)
+        pairs.append((video, os.path.join(output_dir, f"{name}.mp4")))
+    return pairs
+
 
 def process_video(video_path, output_path, padding, min_silence, threshold):
     print(f"\nDecoding audio from {video_path}...")
@@ -311,10 +329,8 @@ if __name__ == "__main__":
             sys.exit(0)
 
         print(f"Found {len(videos_to_process)} video(s) to process recursively.")
-        for idx, video_file in enumerate(videos_to_process, start=1):
-            abs_video_file = os.path.abspath(video_file)
-            rel_path = os.path.relpath(abs_video_file, start=input_dir)
-            output_video = os.path.join(output_dir, rel_path)
+        pairs = recursive_outputs(videos_to_process, input_dir, output_dir)
+        for idx, (video_file, output_video) in enumerate(pairs, start=1):
             os.makedirs(os.path.dirname(output_video), exist_ok=True)
             print(f"\n[{idx}/{len(videos_to_process)}] Processing: {video_file}")
             print(f"Target output: {output_video}")
