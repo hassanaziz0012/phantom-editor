@@ -94,8 +94,11 @@ fi
 stage chrome
 PK=renders/packed.mp4; [ -n "$TEST" ] && PK=renders/packed-test.mp4   # a test never clobbers the full packed render
 HAVE=$( [ -f "$PK" ] && ffprobe -v error -show_entries format=duration -of csv=p=0 "$PK" || echo 0)
+# The plan of this packed.mp4, kept beside it for the Shorts: checks rewrite research/render-plan.json at any time
+PKPLAN=renders/packed-plan.part.json; rm -f "$PKPLAN"
+[ -n "$TEST" ] || { mkdir -p renders; cp "$PLAN" "$PKPLAN"; }
 if [ "${REUSE_PACKED:-}" = 1 ] && python3 -c "import sys;sys.exit(abs($HAVE-$PACKED)>0.2)"; then
-  echo "reusing $PK ($HAVE s)"
+  echo "reusing $PK ($HAVE s)"; rm -f "$PKPLAN"
 elif [ "${WIN_CACHE:-1}" = 0 ] || ! python3 -c "import json,sys;sys.exit('window_html' not in json.load(open('$PLAN')))"; then
   hf_render render.html "$PK" 12   # one render of the whole packed composition (WIN_CACHE=0, or a plan without per-window files)
 else
@@ -137,6 +140,7 @@ else
   python3 scripts/plumbing/wincache.py concat "$PK"
   [ -n "$TEST" ] || python3 scripts/plumbing/wincache.py prune
 fi
+[ ! -f "$PKPLAN" ] || mv "$PKPLAN" renders/packed-plan.json
 
 stage assemble
 OUT=renders/broll.mp4; [ -n "$TEST" ] && OUT=renders/test.mp4

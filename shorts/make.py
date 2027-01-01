@@ -648,14 +648,17 @@ class BrollSource:
     """Where the stacked layout's top half comes from.
 
     Prefers broll/renders/packed.mp4 (the B-roll alone, no face bubble), mapped from final.mp4
-    time through broll/research/render-plan.json. Falls back to final.mp4 with the face bubble
-    painted over.
+    time through the plan it was rendered from (broll/renders/packed-plan.json; an older render
+    only has broll/research/render-plan.json, which later checks rewrite). Falls back to final.mp4
+    with the face bubble painted over.
     """
 
     def __init__(self, project: Path):
         self.final = project / "final.mp4"
         self.packed = project / "broll" / "renders" / "packed.mp4"
-        plan = project / "broll" / "research" / "render-plan.json"
+        plan = self.packed.with_name("packed-plan.json")
+        if not plan.is_file():
+            plan = project / "broll" / "research" / "render-plan.json"
         self.windows: list[tuple[float, float, float]] = []
         if self.packed.is_file() and plan.is_file():
             try:
