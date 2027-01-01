@@ -357,9 +357,6 @@ fn rename(from: &Path, to: &Path) -> std::io::Result<bool> { match put(from, to)
         assert_eq!(recorded("2026-12-28 12-32-11.mp4").unwrap(), "2026-12-28T12:32:11");
     }
     #[test] fn dates() { for (t, ok) in [("2026-11-12", true), ("2026-11-12T17:00", true), ("2026-11-12 17:00+05:00", true), ("2026-13-12", false), ("soon", false)] { assert_eq!(project::publish_date(t).is_some(), ok, "{t}") } assert_eq!(project::minute(project::publish_date("2026-11-12T17:00Z").unwrap()), "2026-11-12T17:00+00:00") }
-}
-
-#[cfg(test)] mod tests {
     /// The samples of tests/test_x_length.py, so the app and the commands agree.
     #[test] fn counts_like_x() {
         let link = "https://youtu.be/abcdefghijk"; let see = format!("see {link}.");
