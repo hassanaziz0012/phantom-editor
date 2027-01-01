@@ -332,7 +332,7 @@ class Demo:
                 (folder / "trimmed.srt").write_text("1\n00:00:00,000 --> 00:00:04,000\nEveryone gets this wrong.\n")
             if name in FINISHED:
                 days, undecided = FINISHED[name]
-                write_json_atomic(folder / ".phantom-finished.json", {"since": ago(days=days), "undecided": undecided})
+                write_json_atomic(folder / ".phantom-finished.json", {"since": ago(days=days), "undecided": undecided, "seen": ago(hours=1)})
             if name == KEPT:
                 (folder / ".phantom-keep").touch()
             if name in FINISHED or name == KEPT:

@@ -4,7 +4,7 @@
 use super::{api, e, library, previews, util::*};
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
-use std::{fs::{self, File}, io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write}, net::{TcpListener, TcpStream}, path::{Path, PathBuf}, process::Command, sync::{Mutex, atomic::Ordering::Relaxed}, time::Duration};
+use std::{fs::{self, File}, io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write}, net::{TcpListener, TcpStream}, os::unix::fs::MetadataExt, path::{Path, PathBuf}, process::Command, sync::{Mutex, atomic::Ordering::Relaxed}, time::Duration};
 
 const DRAIN: usize = 200 << 20; // a too big body is read (and dropped) up to this size, then the line is cut
 // Project files are shown, never run: a stray .html or .svg must not act with the page's rights
@@ -67,6 +67,11 @@ pub fn file(p: &Path, h: &[(String, String)], cache: &str) -> io::Result<Reply> 
 pub fn range(h: &str, size: u64) -> Option<Result<(u64, u64), ()>> {
     let (unit, spec) = h.split_once('=')?; if unit.trim() != "bytes" || spec.contains(',') { return None } let (a, b) = spec.trim().split_once('-')?; let n = |s: &str| if s.is_empty() { Some(None) } else if s.bytes().all(|c| c.is_ascii_digit()) { Some(Some(s.parse::<u64>().unwrap_or(u64::MAX))) } else { None };
     match (n(a)?, n(b)?) { (None, None) => None, (None, Some(l)) => Some(if l > 0 && size > 0 { Ok((size.saturating_sub(l), size - 1)) } else { Err(()) }), (Some(s), l) => { if s >= size { return Some(Err(())) } let end = l.map_or(size - 1, |l| l.min(size - 1)); if s <= end { Some(Ok((s, end))) } else { None } } }
+}
+/// Small pictures nobody looked at for 60 days go; they're made or fetched again when needed.
+pub fn tidy() {
+    let c = &e().config.cache; let old = |f: &PathBuf| fs::metadata(f).is_ok_and(|m| m.is_file() && unix() - m.atime().max(m.mtime()) as f64 > 60. * 86400.);
+    for f in listed(&c.join("thumbs")).into_iter().chain(listed(&c.join("peer-cache")).into_iter().filter(|f| name(f).starts_with("thumb-"))).filter(old) { let _ = fs::remove_file(f); }
 }
 static ONE: Mutex<()> = Mutex::new(()); // one image at a time: a window full of new thumbnails shouldn't fill the memory
 /// A small JPEG of an image (or of a video's first seconds), made once and kept. Falls back to the image itself.

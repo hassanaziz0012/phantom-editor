@@ -39,7 +39,7 @@ impl Autopilot {
     // ── Keeping things fresh ──────────────────────────────────────────────
     fn files(&self) { let edit = self.on("process"); if edit || e().hub.listening() { e().library.scan() } if edit { self.process() } }
     /// Videos whose Shorts are out: start their week, and delete the folders whose week is over.
-    pub fn look_at_finished(&self) { self.ran("finished"); super::finished::start() }
+    pub fn look_at_finished(&self) { self.ran("finished"); let _ = super::finished::start(); }
     fn sheets(&self) { if self.on("refresh") { e().sheets.refresh() } }
     fn channel(&self) { if self.on("refresh") && self.due("channel", 3 * HOUR) { self.ran("channel"); e().channel.refresh() } }
     /// The 48 hour check of new videos, and the project rows of the sheet. Never on the laptop.
@@ -61,7 +61,7 @@ impl Autopilot {
     }
     /// Why this project's edit isn't started by itself, or None to start it. Same rules as organize-recordings.
     pub fn refusal(&self, p: &Project) -> Option<&'static str> {
-        let raw = p.path.join("raw.mp4"); let Ok(m) = fs::metadata(&raw) else { lock(&self.s).seen.remove(&p.name); return Some("no recording") }; if p.yt.is_some() { return Some("already on YouTube") } if p.last.as_ref().and_then(|f| fs::metadata(f).ok()).is_some_and(|f| stamp(&f) >= stamp(&m)) { return Some("already edited") }
+        let raw = p.path.join("raw.mp4"); let Ok(m) = fs::metadata(&raw) else { lock(&self.s).seen.remove(&p.name); return Some("no recording") }; if p.yt.is_some() { return Some("already on YouTube") } if p.last.as_ref().and_then(|f| fs::metadata(f).ok()).is_some_and(|f| stamp(&f) >= stamp(&m)) { return Some("already edited") } if library::finished(&p.path).is_some() { return Some("already finished") }
         if p.path.join("mistakes.txt").exists() && !p.path.join("cuts.txt").exists() { return Some("waiting for cuts") } if library::is_draft(&p.path) { return Some("cuts not approved") }
         let look = json!([m.len(), stamp(&m)]); if lock(&self.s).disk["tried"][&p.name] == look { return Some("already tried") } if !e().jobs.active_for(&p.name).is_empty() { return Some("busy") }
         { let mut s = lock(&self.s); match s.seen.get(&p.name) { Some(x) if x.0 == look => if x.1.elapsed().as_secs_f64() < minute() as f64 * 0.9 { return Some("still changing") }, _ => { s.seen.insert(p.name.clone(), (look, Instant::now())); return Some("just appeared") } } }
@@ -81,6 +81,11 @@ const NOT_POSTED: &str = "Not posted, safe to retry";
 /// Whether a failed post is known not to be out, so it can be sent again without a look first.
 pub fn not_posted(c: &Value) -> bool { c["state"] == "failed" && c.s("error").starts_with(NOT_POSTED) }
 
+/// How youtube_api/upload_video.py starts the line that says the video is there already, from an upload outside the app.
+const REFUSED: &str = "❌ This video is already on YouTube:";
+/// The error of a post that the other upload may have sent.
+pub const ELSEWHERE: &str = "The video was uploaded outside the app, so this may be out already.";
+
 impl Publisher {
     pub fn new(file: PathBuf) -> Self { let r = read_json(&file); Publisher { broken: r.is_err(), file, all: Mutex::new(r.ok().flatten().and_then(|v| v.as_object().cloned()).unwrap_or_default()) } }
     fn save(&self, all: &Map<String, Value>) -> Res<()> { if self.broken { return Err(Fail::Broke(format!("{} is damaged, so nothing is published", self.file.display()))) } Ok(write_json(&self.file, &Value::Object(all.clone()), 2)?) }
@@ -99,12 +104,13 @@ impl Publisher {
         e().submit(&json!({"type": "command", "argv": argv, "project": id, "title": "Upload to YouTube"}), super::How { meta: json!({"type": "upload", "body": body}), id: Some(job), internal: true, ..Default::default() }).inspect_err(|_| { let mut all = lock(&self.all); all.shift_remove(id); let _ = self.save(&all); })
     }
     /// However the job ended, what counts is whether the video is on YouTube.
-    fn upload_ended(&self, id: &str, job: &str, output: &str) {
+    fn upload_ended(&self, id: &str, job: &str, output: &str, failed: bool) {
+        let refused = failed && lines(output).iter().any(|l| l.starts_with(REFUSED)); // then the other upload may have sent the posts: he looks first
         if !lock(&self.all).get(id).is_some_and(|r| r["state"] == "uploading" && r["job"] == job) { return } // already dealt with
         e().library.invalidate(Some(id)); let mut url = e().library.project(id).ok().and_then(|p| p.yt); if url.is_none() && let Some(v) = uploaded_id(output) { let u = format!("https://youtu.be/{v}"); let _ = e().library.save_uploaded(id, &u); url = Some(u) }
         { let mut all = lock(&self.all); let Some(url) = url else { all.shift_remove(id); let _ = self.save(&all); return }; let m = library::metadata(&e().projects.join(id)).unwrap_or_default(); let r = &mut all[id]; let title = [text(&m["title"]), text(&r["title"]), id.into()].into_iter().find(|t| !t.is_empty()).unwrap(); let private = r["publish_at"].is_null() && full(&m["privacyStatus"]) && text(&m["privacyStatus"]) != "public"; let t = text(&m["tweetTemplate"]);
-          let post = library::tweet(if t.is_empty() { project::DEFAULT_TWEET } else { &t }, &url, &title); jobs::set(r, json!({"state": "up", "url": url, "title": title, "description": text(&m["description"]), "private": private, "text": post})); if let Some(c) = r["channels"].as_object_mut() { for x in c.values_mut() { x["state"] = "pending".into() } }
-          r["send_now"] = (r["publish_at"].is_null() && !private).into(); let _ = self.save(&all); } // public already, so the switches he left on go out right away
+          let post = library::tweet(if t.is_empty() { project::DEFAULT_TWEET } else { &t }, &url, &title); jobs::set(r, json!({"state": "up", "url": url, "title": title, "description": text(&m["description"]), "private": private, "text": post})); if let Some(c) = r["channels"].as_object_mut() { for x in c.values_mut() { if refused { jobs::set(x, json!({"state": "failed", "at": now(), "error": ELSEWHERE})) } else { x["state"] = "pending".into() } } }
+          r["send_now"] = (r["publish_at"].is_null() && !private && !refused).into(); let _ = self.save(&all); } // public already, so the switches he left on go out right away
         self.send_now(); e().publish("change", json!({"what": ["today", "projects"], "id": id}))
     }
 
@@ -129,18 +135,19 @@ impl Publisher {
     /// Send what was switched on for videos that are public already.
     fn send_now(&self) { let wanted: Vec<(String, String)> = lock(&self.all).iter().filter(|r| r.1.b("send_now")).flat_map(|(p, r)| r["channels"].as_object().into_iter().flatten().filter(|c| c.1["state"] == "pending").map(|c| (p.clone(), c.0.clone())).collect::<Vec<_>>()).collect(); for (p, c) in wanted { let _ = self.send(&p, &c); } }
     fn send(&self, id: &str, channel: &str) -> Res<()> {
-        let job = jobs::new_id(); let argv = { let mut all = lock(&self.all); let r = all.get_mut(id).ok_or(Fail::Gone)?; if !matches!(r["channels"][channel].s("state"), "pending" | "failed") { return Ok(()) }
-            jobs::set(&mut r["channels"][channel], json!({"state": "sending", "job": job, "at": now(), "error": null})); let argv = argv(channel, r); self.save(&all)?; argv }; // on disk before the job exists: from here on it's never sent again by itself
-        e().submit(&json!({"type": "command", "argv": argv, "project": id, "title": format!("Send to {}", label(channel))}), super::How { meta: json!({"type": "announce", "channel": channel}), id: Some(job), internal: true, ..Default::default() }).map(|_| ())
+        let job = jobs::new_id(); let (argv, was) = { let mut all = lock(&self.all); let r = all.get_mut(id).ok_or(Fail::Gone)?; if !matches!(r["channels"][channel].s("state"), "pending" | "failed") { return Ok(()) }
+            let was = r["channels"][channel].clone(); jobs::set(&mut r["channels"][channel], json!({"state": "sending", "job": job, "at": now(), "error": null})); let argv = argv(channel, r); self.save(&all)?; (argv, was) }; // on disk before the job exists: from here on it's never sent again by itself
+        e().submit(&json!({"type": "command", "argv": argv, "project": id, "title": format!("Send to {}", label(channel))}), super::How { meta: json!({"type": "announce", "channel": channel}), id: Some(job.clone()), internal: true, ..Default::default() }).map(|_| ())
+            .inspect_err(|_| { let mut all = lock(&self.all); if let Some(r) = all.get_mut(id).filter(|r| r["channels"][channel]["job"] == job) { r["channels"][channel] = was; r["send_now"] = false.into(); let _ = self.save(&all); } }) // there is no job, so it's his to send again
     }
     fn announce_ended(&self, id: &str, channel: &str, j: &Value) {
         let mut all = lock(&self.all); let Some(r) = all.get_mut(id) else { return }; let c = &mut r["channels"][channel]; if c["state"] != "sending" || c["job"] != j["id"] { return }
         if j["status"] == "done" { jobs::set(c, json!({"state": "sent", "at": now()})) } else if j["status"] == "cancelled" && j["started"].is_null() { c["state"] = "pending".into(); r["send_now"] = false.into() } else { jobs::set(c, json!({"state": "failed", "at": now(), "error": crate::json::or(j.s("error"), "It was stopped.")})) } let _ = self.save(&all); // pending: stopped before it ran
     }
-    pub fn job_ended(&self, j: &Value, output: &str) { match j["_meta"].s("type") { "upload" => self.upload_ended(j.s("project"), j.s("id"), output), "announce" => self.announce_ended(j.s("project"), j["_meta"].s("channel"), j), _ => {} } }
+    pub fn job_ended(&self, j: &Value, output: &str) { match j["_meta"].s("type") { "upload" => self.upload_ended(j.s("project"), j.s("id"), output, j["status"] == "failed"), "announce" => self.announce_ended(j.s("project"), j["_meta"].s("channel"), j), _ => {} } }
     /// After a restart: settle records whose job never got to exist, and send what was still to go.
     pub fn recover(&self) {
-        let left: Vec<(String, String)> = lock(&self.all).iter().filter(|r| r.1["state"] == "uploading").map(|r| (r.0.clone(), r.1.s("job").into())).collect(); for (p, j) in left { if e().jobs.get(&j).is_none() { self.upload_ended(&p, &j, "") } }
+        let left: Vec<(String, String)> = lock(&self.all).iter().filter(|r| r.1["state"] == "uploading").map(|r| (r.0.clone(), r.1.s("job").into())).collect(); for (p, j) in left { if e().jobs.get(&j).is_none() { self.upload_ended(&p, &j, "", false) } }
         { let mut all = lock(&self.all); for r in all.values_mut() { if let Some(c) = r["channels"].as_object_mut() { for x in c.values_mut() { if x["state"] == "sending" && e().jobs.get(x.s("job")).is_none() { jobs::set(x, json!({"state": "failed", "at": now(), "error": "The app was closed at that moment."})) } } } } let _ = self.save(&all); } self.send_now()
     }
 }
