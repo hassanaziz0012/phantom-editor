@@ -21,6 +21,21 @@ refresh_kit_scripts() {
   echo "updated kit scripts in $B/scripts (scenes.py untouched)"
 }
 
+# source_changed <video>: are the face, voice and music files in $B made from another video than this one? Told by
+# the size + mtime setup.sh saved (the first delivery's rename keeps both); a build without that stamp: by a video
+# newer than one of the files.
+source_changed() {
+  if [ -f "$B/research/source.stamp" ]; then
+    [ "$(cat "$B/research/source.stamp")" != "$(stat -c '%s %Y' "$1")" ]
+    return
+  fi
+  local f
+  for f in video/face.mp4 video/pip.mp4 audio/voice.m4a audio/bgm.m4a; do
+    if [ -f "$B/assets/$f" ] && [ "$1" -nt "$B/assets/$f" ]; then return 0; fi
+  done
+  return 1
+}
+
 # vaapi_ok: true when h264_vaapi can encode on the Intel iGPU (cached per shell). BROLL_X264=1 / PHANTOM_X264=1
 # force software. Twin of shared/hwenc.py (the kit can't import the repo).
 # The Intel node is looked up by vendor: which GPU gets renderD128 and which renderD129 changes between boots.

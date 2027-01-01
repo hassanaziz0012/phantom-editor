@@ -6,7 +6,7 @@ import json, os, subprocess, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'scripts'))
 from plumbing.assemble import audio_inputs  # noqa: E402
 
-ev = json.load(open('research/render-plan.json'))['audio']
+ev = json.load(open(os.environ.get('RENDER_PLAN', 'research/render-plan.json')))['audio']
 args, lines, labels = audio_inputs(ev, 0, voice=False)
 if not labels:
     args, labels = ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo'], ['[0:a]']
