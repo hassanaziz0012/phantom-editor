@@ -5,7 +5,8 @@ Usage: phantom publish yt /path/to/video.mp4
 Expects metadata.json and a thumbnail (optional, e.g. thumbnail.png) in the same folder as the video.
 
 With a publishDate in metadata.json the video is uploaded privately and set to go public on that
-date; the tweet, Substack note and email are then left for you to send on the day.
+date. The tweet, Substack note and email only go out for a public video; otherwise they're left for
+you to send once it is. A video that is already on YouTube is refused without --reupload.
 """
 
 import argparse
@@ -13,6 +14,7 @@ import io
 import mimetypes
 import os
 import shlex
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -30,6 +32,7 @@ from metadata.check_resource_links import blank_resources
 from metadata.approve_title import format_candidates, keep_title, resolve_choice
 from projects.current_pipeline import is_thumbnail_file
 from shared.lazy import lazy
+from youtube_api.video_id import is_valid_yt_url, video_id_or_none
 
 httplib2 = lazy("httplib2")
 google_credentials = lazy("google.oauth2.credentials")
@@ -399,7 +402,7 @@ def is_transient_upload_error(error: Exception) -> bool:
     """
     if isinstance(error, google_errors.HttpError):
         return error.resp.status in RETRYABLE_HTTP_STATUSES
-    return isinstance(error, (ConnectionError, TimeoutError, httplib2.HttpLib2Error))
+    return isinstance(error, (ConnectionError, TimeoutError, ssl.SSLError, httplib2.HttpLib2Error))
 
 
 def next_chunk_with_retry(request):
@@ -656,6 +659,45 @@ def report_failed_step(name: str, command: list[str], error: Exception) -> None:
     print(f"   {shlex.join(command)}")
 
 
+def announcement_steps(metadata: VideoMetadata, title: str, share_url: str, skip_socials: bool, skip_email: bool) -> list[tuple]:
+    """The posts and email about the video, as run_steps_in_parallel takes them."""
+    post_content = render_tweet(metadata.get("tweetTemplate", DEFAULT_TWEET_TEMPLATE), share_url, title)
+    steps = []
+    if not skip_socials:
+        steps += [
+            ("🐦 Posting tweet", "Tweet posted", ["twitter.post_tweet", post_content],
+             ["phantom", "publish", "x", post_content]),
+            ("📝 Posting Substack note", "Substack note posted", ["substack.post_note", post_content],
+             ["phantom", "publish", "substack", post_content]),
+        ]
+    if not skip_email:
+        email_args = ["--title", title, "--description", metadata.get("description", ""), "--url", share_url]
+        steps.append(
+            (f"📧 Sending email broadcast for '{title}'", "Email broadcast sent", ["emails.resend_broadcast", *email_args],
+             ["phantom", "publish", "email", *email_args])
+        )
+    return steps
+
+
+def refuse_second_upload(metadata: VideoMetadata, video_path: Path, args: argparse.Namespace) -> None:
+    """Stop because the video is on YouTube already, with the commands for the steps after an upload."""
+    print(f"\n❌ This video is already on YouTube: {metadata.url}\n"
+          "   Uploading it again would make a second video and announce it twice.", file=sys.stderr)
+    print("\nIf a step after the upload is missing, run only that one. Check first that a post or email isn't out already:")
+    video_id = video_id_or_none(metadata.url)
+    print(f"   {shlex.join(['phantom', 'publish', 'yt', str(video_path), '--set-thumbnail-for', video_id])}")
+    if args.playlist:
+        print(f"   {shlex.join(['phantom', 'yt', 'add-to-playlist', video_id, args.playlist])}")
+    steps = announcement_steps(
+        metadata, metadata.get("title", video_path.stem), metadata.url, args.skip_socials, args.skip_email)
+    if steps:
+        print("Once the video is public:")
+        for _, _, _, command in steps:
+            print(f"   {shlex.join(command)}")
+    print("\nTo upload it again anyway, add --reupload.")
+    sys.exit(1)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Upload a video to YouTube.")
     parser.add_argument("video_path", help="Path to the .mp4 file to upload.")
@@ -663,6 +705,8 @@ def main():
     parser.add_argument("--skip-email", action="store_true", help="Skip sending the email broadcast.")
     parser.add_argument("--skip-qc", action="store_true",
                         help="Upload even if the render QC (phantom qc check) finds a failure.")
+    parser.add_argument("--reupload", action="store_true",
+                        help="Upload even if metadata.json says the video is already on YouTube.")
     parser.add_argument(
         "--playlist", help="Add the video to this playlist (ID, URL, or title; a new title creates a public playlist).",
     )
@@ -697,6 +741,9 @@ def main():
         thumbnail_file = find_thumbnail(video_path)
         youtube = get_authenticated_service()
         sys.exit(0 if set_thumbnail(youtube, args.set_thumbnail_for, thumbnail_file) else 1)
+
+    if is_valid_yt_url(metadata.url) and not args.reupload:
+        refuse_second_upload(metadata, video_path, args)
 
     # Pre-check metadata requirements (description, timestamps & recommendations) before authentication or uploading
     print("🔍 Validating metadata...")
@@ -762,6 +809,7 @@ def main():
     # Save URL and uploadedDate right away: the video is live, so this must not wait on later steps
     share_url = get_share_url(video_id)
     print(f"\n🔗 Share URL: {share_url}")
+    failed = []
     metadata.url = share_url
     metadata.uploaded_date = datetime.now().strftime("%Y-%m-%d")
     try:
@@ -769,9 +817,12 @@ def main():
         print("✅ Saved YouTube URL and uploadedDate to metadata.json")
     except Exception as e:
         print(f"⚠️  Failed to save metadata to metadata.json: {e}")
+        print(f'   Add "url": "{share_url}" to it yourself, or the next upload won\'t know this one exists.')
+        failed.append("saving the link")
 
     # Set thumbnail (a failure only warns)
-    set_thumbnail(youtube, video_id, thumbnail_file)
+    if not set_thumbnail(youtube, video_id, thumbnail_file):
+        failed.append("thumbnail")
 
     # Add to playlist. The video is already up, so a failure here only warns.
     if args.playlist:
@@ -785,34 +836,30 @@ def main():
         except Exception as e:
             print(f"⚠️  Failed to add the video to the playlist: {e}")
             print(f"   Retry with: phantom yt add-to-playlist {video_id} \"{args.playlist}\"")
+            failed.append("playlist")
 
     title = metadata.get("title", video_path.stem)
-    post_content = render_tweet(metadata.get("tweetTemplate", DEFAULT_TWEET_TEMPLATE), share_url, title)
-    steps = []
-    if not args.skip_socials:
-        steps += [
-            ("🐦 Posting tweet", "Tweet posted", ["twitter.post_tweet", post_content],
-             ["phantom", "publish", "x", post_content]),
-            ("📝 Posting Substack note", "Substack note posted", ["substack.post_note", post_content],
-             ["phantom", "publish", "substack", post_content]),
-        ]
-    if not args.skip_email:
-        email_args = ["--title", title, "--description", metadata.get("description", ""), "--url", share_url]
-        steps.append(
-            (f"📧 Sending email broadcast for '{title}'", "Email broadcast sent", ["emails.resend_broadcast", *email_args],
-             ["phantom", "publish", "email", *email_args])
-        )
+    steps = announcement_steps(metadata, title, share_url, args.skip_socials, args.skip_email)
+    privacy = metadata.get("privacyStatus", "public")
+    posts_failed = []
 
-    if publish_at and steps:
-        # The video isn't public yet, so posting now would share a link that doesn't work
-        print(f"\n⏸  The video goes public on {publish_at:%b %d at %H:%M}. Send these then:")
+    if steps and (publish_at or privacy != "public"):
+        # Only a public video is announced: nobody can open the link of a private one
+        print(f"\n⏸  The video goes public on {publish_at:%b %d at %H:%M}. Send these then:" if publish_at else
+              f"\n⏸  The video is {privacy}, so nothing was sent. Send these once it's public:")
         for _, _, _, command in steps:
             print(f"   {shlex.join(command)}")
     else:
         # The video is already up, so a failing step only warns and the rest still run
-        run_steps_in_parallel(steps)
+        posts_failed = [name for name, ok in run_steps_in_parallel(steps).items() if not ok]
 
-    print("\n🎉 All done!")
+    failed += posts_failed
+    if failed:
+        print(f"\n⚠️  The video is up, but this failed: {', '.join(failed)}. See above for what to run; don't upload it again.")
+    else:
+        print("\n🎉 All done!")
+    if posts_failed:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
