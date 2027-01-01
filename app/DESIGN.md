@@ -180,6 +180,8 @@ Keep the existing reduced-motion rule.
   button at the left and at most two at the right, the usual one in `--primary`. What he typed survives closing it. Over 400 letters an idea shows at 22 on the card.
 - **Change log** (Settings, for the new version and for the one he has): points in `--on-surface` with a `--on-surface-variant` bullet, 6 apart, wrapped lines
   under the words and not under the bullet. No badges or logos of what the app is made with.
+- **Empty stage** (Videos board): a 40 wide, 188 high strip on `--container`, corner 20, with its 0 and its name on its side in `--on-surface-variant`.
+  It keeps its place, and is a full 248 column again as soon as a video is in it. The names are pictures (`ui/icons/stages.py`): the renderer can't turn text.
 - **Empty states:** one icon tile, one sentence, one button.
 
 ## Screens

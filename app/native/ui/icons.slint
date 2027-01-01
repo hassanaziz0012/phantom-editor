@@ -40,4 +40,18 @@ export global Icons {
             : n == "x" ? @image-url("icons/x.svg")
             : @image-url("icons/image.svg");
     }
+    // The stage names on their side, made by icons/stages.py: 20 x 140
+    public pure function stage(n: int) -> image {
+        return n == 1 ? @image-url("icons/stage-1.svg")
+            : n == 2 ? @image-url("icons/stage-2.svg")
+            : n == 3 ? @image-url("icons/stage-3.svg")
+            : n == 4 ? @image-url("icons/stage-4.svg")
+            : n == 5 ? @image-url("icons/stage-5.svg")
+            : n == 6 ? @image-url("icons/stage-6.svg")
+            : n == 7 ? @image-url("icons/stage-7.svg")
+            : n == 8 ? @image-url("icons/stage-8.svg")
+            : n == 9 ? @image-url("icons/stage-9.svg")
+            : n == 10 ? @image-url("icons/stage-10.svg")
+            : @image-url("icons/stage-11.svg");
+    }
 }

@@ -1,13 +1,14 @@
 // Every video: a list grouped by stage, or a board.
 import { C, Win, T, Body, Para, Strong, Medium, Title, Label, Page } from "theme.slint";
 import { Ic, Layer, Ring, Press, Btn, Do, Thumb, KindTile, Bar, Track, Step, Tabs, TabItem, Field, Drop, Opt, Empty, Problem, Scroll, LinkText } from "pieces.slint";
+import { Icons } from "icons.slint";
 import { Shell } from "shell.slint";
 import { Read } from "read.slint";
 
 export struct VideoLine { kind: int, y: length, h: length, first: bool, last: bool, id: string, title: string, note: string, count: string, thumb: string, dur: string, when: string, steps: [Step], act: string, skip: bool, working: bool, progress: float } // kind: 0 heading, 1 video, 2 show more
 export struct Recording { file: string, when: string, note: string, writing: bool, pick: string }
 export struct BoardCard { id: string, title: string, note: string, thumb: string, dur: string, working: bool, doing: string, progress: float } // doing: what it says under the bar
-export struct BoardColumn { name: string, count: int, cards: [BoardCard] }
+export struct BoardColumn { stage: int, name: string, count: int, cards: [BoardCard] }
 
 export global Videos {
     in property <bool> ready; in property <string> trouble; in property <string> view: "list"; in-out property <string> query; callback searched(string); callback set-view(string); callback retry;
@@ -41,6 +42,12 @@ component RecordingsPart inherits VerticalLayout {
             if !r.writing: VerticalLayout { alignment: center; Btn { h: 32px; label: "File it"; enabled: r.pick != ""; clicked => { Videos.file(i); } } } } } }
     Rectangle { height: 28px; }
 }
+component EmptyColumn inherits Rectangle { // a stage with no videos: out of the way, and still readable
+    in property <BoardColumn> c;
+    width: 40px; height: 188px; border-radius: 20px; background: C.container; accessible-role: text; accessible-label: c.name + ", no videos";
+    Medium { y: 12px; width: 100%; height: 20px; text: "0"; color: C.dim; horizontal-alignment: center; }
+    Image { x: 10px; y: 36px; width: 20px; height: 140px; source: Icons.stage(root.c.stage); colorize: C.dim; }
+}
 component Top inherits HorizontalLayout {
     height: 72px; padding-bottom: 20px; spacing: 12px;
     Page { text: "Videos"; }
@@ -68,9 +75,10 @@ export component VideosPage inherits Rectangle {
         Top { x: 28px; y: 28px; width: parent.width - 52px; }
         Flickable { x: 0px; y: 100px; width: parent.width; height: parent.height - 100px; content-width: b.preferred-width + 52px; content-height: self.height; mouse-drag-pan-enabled: true;
             b := HorizontalLayout { x: 28px; height: parent.height; spacing: 12px; alignment: start;
-                for c in Videos.board: Rectangle { width: c.count == 0 ? 150px : 248px;
-                    HorizontalLayout { x: 8px; y: 4px; width: parent.width - 16px; height: 20px; Strong { text: c.name; color: c.count == 0 ? C.dim : C.text; horizontal-stretch: 1; } Medium { text: c.count; color: C.dim; } }
-                    Scroll { y: 32px; height: parent.height - 32px; bar: false; content: cl.preferred-height + 16px;
+                for c in Videos.board: Rectangle { width: c.count == 0 ? 40px : 248px;
+                    if c.count == 0: EmptyColumn { y: 0px; c: c; }
+                    if c.count > 0: HorizontalLayout { x: 8px; y: 4px; width: parent.width - 16px; height: 20px; Strong { text: c.name; horizontal-stretch: 1; } Medium { text: c.count; color: C.dim; } }
+                    if c.count > 0: Scroll { y: 32px; height: parent.height - 32px; bar: false; content: cl.preferred-height + 16px;
                         cl := VerticalLayout { x: 4px; y: 4px; width: parent.width - 8px; height: self.preferred-height; spacing: 8px; alignment: start;
                             for k in c.cards: Rectangle { background: C.container; border-radius: 20px;
                                 VerticalLayout { padding: 8px; padding-bottom: 12px; spacing: 6px; Thumb { width: parent.width - 16px; height: self.width * 9 / 16; url: k.thumb; dur: k.dur; r: 12px; }
