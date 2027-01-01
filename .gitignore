@@ -48,3 +48,8 @@ reddit/example_analysis_output.txt
 /app/native/bin/
 /app/native/target/
 /app/native/winit/patched*/
+
+# Private notes, plans and reports kept at the top of the repo. It's public, so they must not be committed.
+/*.html
+/*HANDOFF.md
+/*-plan.md

@@ -23,7 +23,6 @@ import re
 from pathlib import Path
 from typing import Awaitable, Callable, List, Optional, Tuple
 
-API_BASE = "https://substack.com"
 IMAGE_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
 
 _URL_RE = re.compile(r"https?://[^\s<>\"']+")

@@ -104,7 +104,7 @@ phantom edit review-audio input.wav --json-out flagged.json --threshold 0.15
 | `--threshold` | float | `0.15` | Confidence threshold. |
 | `--win-sec` | float | `2.0` | Analysis window size in seconds. |
 | `--hop-sec` | float | `1.0` | Hop between windows in seconds. |
-| `--batch-size` | int | `64` | Inference batch size. |
+| `--batch-size` | int | `4` | Inference batch size. |
 | `--gap-thresh` | float | `1.0` | Max gap in seconds to merge adjacent hits of the same class. |
 | `--min-duration` | float | `0.15` | Drop merged segments shorter than this, in seconds. |
 | `--classes` | list | built-in list | Override the target classes (case-insensitive search or exact label name). |

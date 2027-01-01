@@ -11,6 +11,7 @@ Reads research/render-plan.json (windows, face-square runs, span). Checks, on th
     (layout_codes.HARD: overlapping text, a ring through text, text under the face square, ...).
   * sound: every AAC frame against the uncompressed mix assemble.py kept (renders/<cut>.mix.flac): a frame the
     encoder damaged is a pop.
+Separate from the repo's qc/ package on purpose: the kit must stay copyable into projects, and the checks differ.
 Writes research/qc.txt; exit 1 when anything fails (render.sh then does not deliver).
 QC_ALLOW_DARK=1 skips the black-frame check for a film that shows dark frames on purpose.
 """

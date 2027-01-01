@@ -1,23 +1,6 @@
-# Phantom app: plan
+# Phantom app: how it works, and its API
 
-A desktop app on top of the `phantom` commands. It shows what needs Hassan now, runs the work, and says when something is done. The commands stay: the app runs them, and Claude keeps using them.
-
-## Decisions (Hassan, 2026-12-28)
-
-| Topic | Decision |
-|---|---|
-| Machines | Used on both. Heavy work (renders, processing) runs only on the PC (`arch`) unless he says otherwise for that job. |
-| Files | Nothing is copied. The videos stay on the PC's disk; the laptop mounts it and links its projects folder into it. The laptop gets small previews of finished videos and Shorts. |
-| App type | Small desktop window with tray icon and launcher entry. Closing the window frees its memory. The first version used the system's web engine; at about 1 GB with a video open that was too much, so it was rewritten as a native program the same day. |
-| Memory | 100 MB at most, with everything open. |
-| First draft | Video pipeline, Shorts review, Ideas inbox, Channel stats. |
-| Claude jobs | The app runs Claude Code headless, on the plan login (never an API key), shows progress, and lets him answer questions. |
-| Google Sheets | Stay the shared store for ideas and Shorts (the phone app reads them). The app keeps a fast local copy. |
-| Notifications | Job finished / failed / needs an answer; time to upload; video underperforming; one daily "waiting on you" summary. |
-| Autopilot | On: refresh numbers, process recordings. Off: planning Shorts, fetching ideas. Nothing is published without a click. |
-| Publishing | One review screen: title, thumbnail, date, and every post/email with its own switch, all on by default. |
-| Home screen | Today: what needs him now, each with its action button. |
-| Look | Calm dark studio: near-black, thumbnails give the colour, one accent, keyboard-friendly. |
+A desktop app on top of the `phantom` commands. It shows what needs him now, runs the work, and says when something is done. The commands stay: the app runs them, and Claude keeps using them. Using it: [app.md](app.md). How it looks: `app/DESIGN.md`.
 
 ## Shape
 
@@ -52,6 +35,7 @@ Rules that keep it light:
 | `engine/project.rs`, `library.rs` | Projects, their stages, details, edits |
 | `engine/jobs.rs`, `claude.rs` | Job queue, also Claude jobs |
 | `engine/sheets.rs`, `channel.rs` | Local copy of the Ideas / Short Videos tabs with a write queue; channel numbers |
+| `engine/finished.rs` | When finished videos' folders are deleted, Keep, and the Storage totals |
 | `engine/attention.rs`, `autopilot.rs`, `notify.rs` | Today list, scheduled work and publishing, desktop notifications |
 | `engine/renders.rs` | How far the B-roll renders are, from the file `broll_kit/progress.py` writes |
 | `engine/update.rs` | The daily look for a release, and starting `app/shell/update-app.sh` |
@@ -82,9 +66,9 @@ Project `id` = folder name (URL-encoded in paths). Times are ISO 8601 with offse
 ```
 `peer` is null on a machine with no peer. `counts.shorts` = Shorts waiting for a decision or approval; `counts.ideas` = undecided ideas.
 
-**Attention** `{"id", "kind", "priority": 1-3, "title", "detail", "project": id|null, "action": {"label", "type": "open|call|job", ...}, "secondary": action|null, "since"}`. Sorted. `open` has `"route"` (a page route), `call` has `"method","path","body"`, `job` has `"spec"` (a POST /api/jobs body). Kinds: `job_failed, claude_question, recording_unsorted, needs_cuts, approve_title, metadata_gaps, ready_to_upload, announce, repackage, shorts_pick, shorts_review, shorts_post, ideas_review, upload_window, schedule_gap, sheets_error, peer_offline`. Never more than one item per project per kind; the wording is plain and says what to do.
+**Attention** `{"id", "kind", "priority": 1-3, "title", "detail", "project": id|null, "action": {"label", "type": "open|call|job", ...}, "secondary": action|null, "since"}`. Sorted. `open` has `"route"` (a page route), `call` has `"method","path","body"`, `job` has `"spec"` (a POST /api/jobs body). Kinds: `job_failed, claude_question, recording_unsorted, needs_cuts, approve_title, metadata_gaps, ready_to_upload, announce, repackage, shorts_pick, shorts_review, shorts_post, ideas_review, upload_window, schedule_gap, sheets_error, peer_offline, make_broll, finished`. Never more than one item per project per kind; the wording is plain and says what to do.
 
-`GET /api/projects` -> `{"projects": [Project]}`. **Project** = `current_pipeline.VideoProject.to_dict()` plus `id`, `next` (short next step in plain words, no command names), `action` (as above, or null), `thumb` (media URL or null), `duration` (sec|null), `has_mistakes`, `has_cuts`, `titles_count`, `updated`, `job` (running job id or null), `render` (a B-roll render, from `broll/research/progress.json`: null, `{"state": "running", "share" (0-1), "left" (minutes or null), "text", "test"}` or `{"state": "failed", "text"}`), `steps`: `[{"key","label","done","current"}]` for the 9 stages, and `todo` (`{"action", "text"}`: what's missing from its details or thumbnail, whatever stage it's at, or null), `edit_due` and `broll_due` (by its files, whatever stage it's at) and `meanwhile` (an action, or null: the edit or the B-roll of a video that still needs its thumbnail).
+`GET /api/projects` -> `{"projects": [Project]}`. **Project** = `current_pipeline.VideoProject.to_dict()` plus `id`, `next` (short next step in plain words, no command names), `action` (as above, or null), `thumb` (media URL or null), `duration` (sec|null), `has_mistakes`, `has_cuts`, `titles_count`, `updated`, `job` (running job id or null), `kept` (bool: its folder is never deleted), `leaves_at` (when its folder is deleted, or null), `undecided` (clips still without a decision), `render` (a B-roll render, from `broll/research/progress.json`: null, `{"state": "running", "share" (0-1), "left" (minutes or null), "text", "test"}` or `{"state": "failed", "text"}`), `steps`: `[{"key","label","done","current"}]` for the 9 stages, and `todo` (`{"action", "text"}`: what's missing from its details or thumbnail, whatever stage it's at, or null), `edit_due` and `broll_due` (by its files, whatever stage it's at) and `meanwhile` (an action, or null: the edit or the B-roll of a video that still needs its thumbnail).
 
 `GET /api/projects/<id>` -> Project plus `outline` (text), `metadata` (raw object), `titles` (`[{rank,title,total}]`), `mistakes` (`[{"label","time"}]`), `cuts` (`[{"start","end"}]` seconds), `summary` (`{"review": [Flag], "repetition": [Flag], "review_note", "repetition_note", "runtime", "final_length"}`, Flag = `{"start","end","kind","text","original_start","original_end"}`), `files` (`[{name,size,mtime,kind}]`), `media` (`{"raw","final"}` URLs or null), `upload` (`{"ready": bool, "problems": [str], "publish_at", "thumbnail", "description_preview", "post_text"}`).
 
@@ -99,6 +83,7 @@ Project `id` = folder name (URL-encoded in paths). Times are ISO 8601 with offse
 
 `GET /api/commands` -> `{"commands": [{"group","name","usage","needs_args","lane","interactive","publishes"}]}` parsed from the COMMANDS table in `phantom`.
 `GET /api/settings` -> Settings.
+`GET /api/storage` -> `{"on" (finished videos' folders are deleted), "going": [{"id","title","at","undecided"}] soonest first, "kept": [same], "deleted" (how many so far), "freed" (bytes), "free" (bytes left on the disk)}`. PC only: 409 on the laptop while the PC is off.
 `GET /api/recordings` -> `{"recordings": [{"file","recorded_at","size","has_mistakes","duration","writing","moving"}], "candidates": [project ids without raw]}`, `moving` = the video it's being copied into, or null (OBS files in ~/Videos, as in the organize-recordings skill).
 `GET /media/<id>/<path inside project>` file with Range. `GET /thumb/<id>/<path>?w=480` cached resized image.
 `POST /api/light` `{url}` (a `/media/` address) -> `{"ready": true}` or `{"making": true}`; the copy is then at `/light/<id>/<path>`, and `event: light` says when it's done.
@@ -115,6 +100,8 @@ Project `id` = folder name (URL-encoded in paths). Times are ISO 8601 with offse
 | `POST /api/projects/<id>/thumbnail` | raw image body, `?name=` | Saves as `thumbnail.<ext>` (an existing one is renamed, never overwritten) |
 | `POST /api/projects/<id>/skip-repackage` | | |
 | `POST /api/projects/<id>/skip-broll` | `{undo?: bool}` | This video gets no B-roll (`brollSkipped` in metadata.json), or it does after all |
+| `POST /api/projects/<id>/keep` | `{keep: bool}` | Keeps this video's folder for good, or lets it go after all (the seven days start over) |
+| `PATCH /api/storage` | `{on: bool}` | Switches deleting finished videos' folders. Answers like `GET /api/storage` |
 | `POST /api/projects/<id>/upload` | `{keep_checks: bool, announce: {x: bool, substack: bool, email: bool}, publish_at: iso|null, playlist?}` | Starts the upload job; see Publishing |
 | `POST /api/announcements/<id>/<channel>` | `{action: "send|dismiss"}` | Sends or drops one pending post |
 | `POST /api/update` | `{do: "check|install|wait no more"}` | Looks for a release now, installs it (waits while something runs), or stops waiting. Answers like `GET /api/update`: `{"version", "checked", "problem", "whats_new": null or {"version", "notes": null while they couldn't be had, "problem"}, "next": null or {"version", "notes", "published", "state": "ready|waiting|running|failed", "text"}}`, also in `state.machine.app`. Each machine answers for itself |
@@ -126,9 +113,9 @@ Project `id` = folder name (URL-encoded in paths). Times are ISO 8601 with offse
 | `POST /api/jobs` | Spec | `{"type":"command","argv":["projects","process","--raw","raw.mp4","-y"],"project":id?,"title"?,"where"?:"pc|local"}` or `{"type":"claude","task":"organize|shorts_plan|shorts_broll|long_broll|thumbnail|studio_analysis|custom","project"?,"prompt"?}` |
 | `POST /api/jobs/<id>/cancel`, `/retry`, `/answer` `{text}` , `DELETE /api/jobs/<id>` | | |
 | `PATCH /api/settings` | partial Settings | |
-| `POST /api/refresh` | `{what: "sheets|channel|status|sync"}` | |
+| `POST /api/refresh` | `{what: "sheets|channel|status|peer"}` | |
 
-**Settings** `{"autopilot": {"refresh","process","plan_shorts","fetch_ideas"}, "notify": {"jobs","upload_window","underperforming","daily","daily_at": "10:30"}, "schedule_goal_per_week": 3, "claude": {"model": "", "permission_mode": "auto"}, "peer": {"role","ssh_host"}}`.
+**Settings** `{"autopilot": {"refresh","process","plan_shorts","fetch_ideas"}, "notify": {"jobs","upload_window","underperforming","daily","daily_at": "10:30"}, "storage": {"delete_finished"}, "schedule_goal_per_week": 3, "claude": {"model": "", "permission_mode": "auto"}, "peer": {"role","ssh_host"}}`.
 
 ## Behaviour
 
@@ -145,13 +132,3 @@ Project `id` = folder name (URL-encoded in paths). Times are ISO 8601 with offse
 **Two machines.** The laptop engine opens `ssh -N -L <port>:127.0.0.1:8765 <host>` and keeps it up. While the PC is reachable, the laptop window shows the PC's state and sends its actions there. While it isn't: last known state, Shorts and ideas picks go to the sheet, video files wait, heavy jobs wait as `waiting_pc`. The laptop never runs `projects status` with sheet sync: without the videos its folders look unfinished and would write wrong stages to the sheet.
 
 **Files.** No file sync. A recording filed on the laptop is moved into the PC's folder (copied in the background, then removed).
-
-## Changed while building
-
-- Cuts saved without starting the edit are marked as a draft, and autopilot leaves them alone.
-- While the PC is off, the laptop refuses uploads and posts instead of queueing them.
-- A post that failed is only sent again after he says he checked it did not go out.
-
-## Not in the first draft
-
-Playing with music/volume per project, editing outlines with AI help, A/B thumbnail tests, LinkedIn / dev.to / Reddit research screens (reachable through All commands), TikTok / Reels, phone notifications, more than two machines.

@@ -90,7 +90,7 @@ be re-rendered before it can be approved or posted.
 
 ## Regression tests
 
-`uv run pytest tests/` (about 2 minutes) runs the real code on generated media:
+`uv run pytest tests/` (about 10 minutes) runs the real code on generated media:
 
 - `qc/markers.py` makes a clip with a white flash and a 1 kHz beep at the same instant, many times over.
   trim-silences' cut and the pipeline's `encode_final` (x264 and the iGPU, with and without BGM) must keep
