@@ -1,6 +1,6 @@
 //! The engine: one light process that holds everything together and answers the window, the phantom commands and the other
 //! computer. Work that needs Google, YouTube or a browser runs as a separate process, so its memory is given back.
-pub mod util; pub mod project; pub mod library; pub mod claude; pub mod jobs; pub mod sheets; pub mod channel; pub mod notify; pub mod autopilot; pub mod attention; pub mod api; pub mod server; pub mod previews; pub mod peer; pub mod renders; pub mod update;
+pub mod util; pub mod project; pub mod library; pub mod claude; pub mod jobs; pub mod sheets; pub mod channel; pub mod notify; pub mod autopilot; pub mod attention; pub mod api; pub mod server; pub mod previews; pub mod peer; pub mod renders; pub mod update; pub mod finished;
 use crate::{json::J, re};
 use serde_json::{Value, json};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}, sync::{Mutex, OnceLock, atomic::{AtomicU16, Ordering::Relaxed}, mpsc}};
@@ -14,7 +14,7 @@ pub fn repo() -> &'static Path { static R: OnceLock<PathBuf> = OnceLock::new(); 
 pub fn python() -> PathBuf { if let Some(p) = std::env::var_os("PHANTOM_PYTHON") { return p.into() } let p = repo().join(".venv/bin/python"); if p.exists() { p } else { "python3".into() } }
 
 // ── Settings: app.json, and defaults for whatever it doesn't say ───────────
-fn defaults() -> Value { json!({"autopilot": {"refresh": true, "process": true, "plan_shorts": false, "fetch_ideas": false}, "notify": {"jobs": true, "upload_window": true, "underperforming": true, "daily": true, "daily_at": "10:30"}, "schedule_goal_per_week": 3, "claude": {"model": "", "permission_mode": "auto"}, "peer": {"role": "pc", "ssh_host": ""}}) }
+fn defaults() -> Value { json!({"autopilot": {"refresh": true, "process": true, "plan_shorts": false, "fetch_ideas": false}, "notify": {"jobs": true, "upload_window": true, "underperforming": true, "daily": true, "daily_at": "10:30"}, "schedule_goal_per_week": 3, "storage": {"delete_finished": true}, "claude": {"model": "", "permission_mode": "auto"}, "peer": {"role": "pc", "ssh_host": ""}}) }
 /// `base` with its own keys taken from `extra` where it has them.
 fn merge(base: &Value, extra: &Value) -> Value { let mut out = base.clone(); if let (Some(o), Some(x)) = (out.as_object_mut(), extra.as_object()) { for (k, v) in x { if let Some(b) = o.get_mut(k) { *b = if b.is_object() && v.is_object() { merge(b, v) } else { v.clone() } } } } out }
 fn check_settings(s: &Value) -> Res<()> {
@@ -112,6 +112,7 @@ impl Engine {
     pub fn job_finished(&self, j: &Value) {
         let output = self.jobs.tail(j.s("id"), 512 << 10); let project = j.s("project"); let status = j.s("status");
         if j["_meta"]["type"] == "short_status" { self.sheets.status_done(project, j["_meta"].a("clips"), matches!(status, "done" | "handed_over"), &output, j.s("error")); if status == "failed" { return } } // status_done said why, clip by clip
+        if j["_meta"]["type"] == "finished" { finished::ended() }
         self.publisher.job_ended(j, &output); if project.is_empty() { self.library.scan() } else { self.library.invalidate(Some(project)) }
         if status == "done" && (matches!(j["_spec"].a("argv").first().map(J::text), Some("shorts" | "ideas")) || matches!(j["_spec"].s("task"), "shorts_plan" | "shorts_broll")) { e().sheets.refresh() } self.notify.job_ended(j)
     }

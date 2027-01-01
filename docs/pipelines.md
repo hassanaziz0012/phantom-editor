@@ -49,6 +49,9 @@ phantom projects skip-broll "My New Video Title"
 # Archive a finished project to ~/Videos/YT Archive, then delete its folder.
 # Shows the plan and asks once first; "n" touches nothing. --yes skips the question.
 phantom projects cleanup "$HOME/Videos/YT Projects/My New Video Title"
+
+# What the app will delete by itself, and why every other video stays
+phantom projects delete-finished --dry-run
 ```
 
 ---
@@ -158,6 +161,31 @@ phantom projects newvideo "How to Build AI Agents"
 | :--- | :--- | :--- | :--- | :--- |
 | `name` | | Positional | | Name of the new video project (required). |
 | `--dir` | `-d` | Path | `~/Videos/YT Projects` | Base directory for YouTube projects. |
+
+---
+
+## 🗑️ Deleting finished videos: [`delete_finished.py`](../projects/delete_finished.py)
+
+The app runs this on the PC every six hours (**Settings → Storage** switches it off). It deletes the whole folder of a video, seven days after it
+first sees that the video is finished. Nothing is kept. A video that was finished before the app had this gets the same seven days.
+
+**Finished** means all of this:
+
+* The long video is public in YouTube Studio under the link in `metadata.json`, and as long as `final.mp4`.
+* At least one of its Shorts (a row of the **Short Videos** tab with Status Scheduled or Posted) is public there too. So is every other one with that Status.
+* No Short is picked, rendered or approved and still waiting. Every `shorts/*/short.mp4` has a row in the tab.
+* It isn't at **Needs Repackaging**.
+
+Clips nobody decided on don't hold a video. Anything that is missing or can't be read does, and so does a Short added later: the seven days then
+start over once it's out. A video without Shorts never goes.
+
+**When the day comes** it still waits while Phantom works on the video, a program has one of its files open, or something in it changed in the last two days.
+
+**What can be deleted** is one real folder directly in YT Projects, still the one that was checked. Never a link, a folder with another disk in it, or
+anything on a network drive. Links inside it are removed and what they point to stays. It's renamed to `.phantom-deleting-…` first, so a power cut
+leaves no half video behind and the next run removes the rest.
+
+`.phantom-finished.json` in the folder holds the start of the seven days. `.phantom-keep` is the **Keep** button.
 
 ---
 

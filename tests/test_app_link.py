@@ -379,3 +379,20 @@ def test_the_tunnel(tmp_path):
     finally:
         laptop.stop()
         pc.stop()
+
+
+def test_the_laptop_shows_and_sets_what_the_pc_deletes(pair):
+    write(pair.pc.home / "data/finished.json", json.dumps({"deleted": [{"name": "Old", "size": 9}]}))
+    write(pair.pc.projects / "Done/outline.md", "# Hook\n\nHello\n")
+    wait(lambda: pair.laptop.get("/api/projects")["projects"])
+    assert pair.laptop.get("/api/storage")["freed"] == 9
+    assert pair.laptop.ask("PATCH", "/api/storage", {"on": True})[0] == 200
+    assert pair.pc.get("/api/storage")["on"] and not json.loads((pair.laptop.home / "config/app.json").read_text()).get("storage", {}).get("delete_finished")
+    assert pair.laptop.ask("POST", "/api/projects/Done/keep", {"keep": True})[0] == 200
+    assert (pair.pc.projects / "Done/.phantom-keep").exists() and [k["id"] for k in pair.laptop.get("/api/storage")["kept"]] == ["Done"]
+    pair.down()
+    wait(lambda: not pair.link()["online"])
+    assert pair.laptop.get("/api/storage")["freed"] == 9
+    for call in (("PATCH", "/api/storage", {"on": False}), ("POST", "/api/projects/Done/keep", {"keep": False})):
+        status, answer = pair.laptop.ask(*call)
+        assert status in (409, 503) and "PC is off" in answer["error"]

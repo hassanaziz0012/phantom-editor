@@ -20,6 +20,7 @@ COMMANDS=(
     "projects;newvideo;r;py projects.newvideo;<project_name> [--dir <path>]"
     "projects;skip-broll;r;py projects.skip_broll;<project> [--undo]"
     "projects;cleanup;;py projects.cleanup;[<project_path>] [--full] [--yes]"
+    "projects;delete-finished;;py projects.delete_finished;[--dry-run]   (the app does this by itself)"
 
     "edit;add-bgm,add_bgm;;run video_editing/add_bgm_to_video.sh;<path_to_video> <bgm_track> [--volume <percentage>] [-R|--recursive]"
     "edit;drive-desktop;r;run video_editing/drive_desktop.py;<steps.json> --out <folder> --user-ok | --info   (screenshots and recordings of any desktop app)"

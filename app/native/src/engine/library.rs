@@ -141,7 +141,7 @@ impl Library {
     pub fn invalidate(&self, id: Option<&str>) { { let mut s = lock(&self.s); match id { Some(i) => { s.looks.remove(i); } None => s.looks.clear() } } self.scan() }
     pub fn projects(&self) -> Vec<Project> { self.scan(); let mut v: Vec<Project> = lock(&self.s).entries.values().map(|x| x.0.clone()).collect(); v.sort_by_cached_key(project::order); v }
     pub fn list(&self) -> Vec<Value> { self.projects().iter().filter_map(|p| self.entry(&p.name)).collect() }
-    fn entry(&self, id: &str) -> Option<Value> { let (p, mut d) = lock(&self.s).entries.get(id)?.clone(); d["job"] = e().running_job(id).into(); d["render"] = renders::of(&p); Some(d) }
+    fn entry(&self, id: &str) -> Option<Value> { let (p, mut d) = lock(&self.s).entries.get(id)?.clone(); d["job"] = e().running_job(id).into(); d["render"] = renders::of(&p); super::finished::lay_over(&p.path, id, &mut d); Some(d) }
     /// Every video with the B-roll render it has going, if any.
     pub fn renders(&self) -> Vec<(String, Value)> { let all: Vec<Project> = lock(&self.s).entries.values().map(|x| x.0.clone()).collect(); all.into_iter().map(|p| { let r = renders::of(&p); (p.name, r) }).collect() }
     pub fn project(&self, id: &str) -> Res<Project> { let dir = folder(id)?; if e().role_laptop() { read(&mut lock(&self.s), &dir, id); } else { self.scan() } lock(&self.s).entries.get(id).map(|x| x.0.clone()).ok_or(Fail::Gone) }

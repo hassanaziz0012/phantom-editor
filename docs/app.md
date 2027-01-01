@@ -171,6 +171,19 @@ sheet: a few seconds of work each, one at a time. Until it's there, the clip pla
 The files are in `~/.cache/phantom-app/picks/`, not in the video's folder. They are about 10 MB each and there are 40 at
 most. One goes a day after you select or discard its clip. Your videos, `plan.json` and the finished Shorts are never touched.
 
+## Storage
+
+A video keeps its whole folder until it's on YouTube and its Shorts are too. Seven days after Phantom sees that, **the folder is deleted for good**,
+recording included. Nothing is kept and there is no trash. This happens on the PC.
+
+Until then the day shows on the video, on **Today** and in **Settings → Storage**. **Keep** saves the folder for as long as you like. **Don't keep**
+starts the seven days over.
+
+A video stays, with no end date, while it has no Shorts on YouTube, while a Short you picked isn't out yet, or while it needs a new title and thumbnail.
+Clips you never decided on don't hold it, but the countdown says how many there are. When YouTube or the sheet can't be reached, nothing is deleted.
+
+The switch for all of it is in **Settings → Storage**. The exact rules are in [Pipelines](pipelines.md#deleting-finished-videos-delete_finishedpy).
+
 ## Memory
 
 It stays under 100 MB with everything open. A very heavy file (4K, or some screen recordings) first plays

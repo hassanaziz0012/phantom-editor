@@ -5,7 +5,10 @@ import { Ic, Layer, Press, Btn, Do, Switch, Time, Field, Drop, Opt, MenuBox, Men
 export struct Toggle { key: string, label: string, note: string, on: bool }
 // A line of a change log. kind: 0 words, 1 a heading, 2 a point
 export struct News { kind: int, deep: int, text: string }
+// A finished video: the folder that goes, or that he keeps
+export struct Going { id: string, title: string, note: string, kept: bool }
 export global Settings {
+    in property <bool> storage; in property <string> storage-trouble; in property <bool> delete-finished; callback set-delete(bool); in property <string> storage-sum; in property <[Going]> going; in property <int> going-more; callback show-going; callback keep(string, bool); callback see(string);
     callback set-theme(string); in property <string> trouble; callback retry; in property <bool> ready; in property <[Toggle]> auto; in property <[Toggle]> tell; callback flip(string, string, bool); in property <string> daily-at; in property <bool> daily; callback set-daily(string); in property <int> goal; callback set-goal(int);
     in property <string> model; callback set-model(string); in property <[Opt]> modes; in property <string> mode; in property <string> mode-name; callback set-mode(string);
     in property <string> me; in property <string> me-note; in property <bool> has-peer; in property <string> peer; in property <string> peer-note; in property <bool> peer-on; callback check-peer; in property <string> version;
@@ -35,6 +38,13 @@ export component SettingsPage inherits Rectangle {
         Part { title: "Notifications"; text: "Everything else just shows up in the app."; for t[i] in Settings.tell: Switch { padding-top: i == 0 ? 0px : 8px; label: t.label; note: t.note; on: t.on; flip(v) => { Settings.flip("notify", t.key, v); } }
             HorizontalLayout { padding-top: 4px; padding-left: 68px; spacing: 12px; alignment: start; Body { text: "Daily summary at"; color: C.dim; } Time { name: "Daily summary at"; value: Settings.daily-at; enabled: Settings.daily; changed-to(t) => { Settings.set-daily(t); } } } }
         Part { title: "Schedule goal"; text: "Today tells you when the week ahead has fewer."; HorizontalLayout { padding-top: 14px; spacing: 8px; alignment: start; Btn { icon: "minus"; tip: "One less"; enabled: Settings.goal > 0; clicked => { Settings.set-goal(Settings.goal - 1); } } Work { min-width: 48px; text: Settings.goal; horizontal-alignment: center; } Btn { icon: "plus"; tip: "One more"; enabled: Settings.goal < 14; clicked => { Settings.set-goal(Settings.goal + 1); } } Rectangle { width: 0px; } Body { text: (Settings.goal == 1 ? "video" : "videos") + " a week"; color: C.dim; } } }
+        Part { title: "Storage"; text: "A video keeps its folder until it's on YouTube and its Shorts are too.";
+            if Settings.storage-trouble != "": Body { text: Settings.storage-trouble; color: C.dim; }
+            if Settings.storage: VerticalLayout {
+                Switch { padding-top: 0px; label: "Delete finished videos"; note: "Seven days later the whole folder is deleted for good, recording included. Keep saves it."; on: Settings.delete-finished; flip(v) => { Settings.set-delete(v); } }
+                VerticalLayout { padding-top: 12px; padding-left: 68px; spacing: 12px; Strong { text: Settings.storage-sum; wrap: word-wrap; min-width: 0px; }
+                    for v in Settings.going: HorizontalLayout { spacing: 12px; VerticalLayout { horizontal-stretch: 1; alignment: center; HorizontalLayout { alignment: start; LinkText { text: v.title; ink: C.text; clicked => { Settings.see(v.id); } } } Label { text: v.note; } } VerticalLayout { alignment: center; Btn { h: 32px; kind: v.kept ? "plain" : ""; label: v.kept ? "Don't keep" : "Keep"; clicked => { Settings.keep(v.id, !v.kept); } } } }
+                    if Settings.going-more > 0: HorizontalLayout { alignment: start; Btn { h: 32px; kind: "plain"; label: "Show " + Settings.going-more + " more"; clicked => { Settings.show-going(); } } } } } }
         Part { title: "Claude"; text: "Runs on your plan login."; Strong { text: "Model"; color: C.dim; } Rectangle { height: 6px; }
             HorizontalLayout { alignment: start; Rectangle { width: 340px; height: 40px; mf := Field { width: 100%; name: "Model"; hint: "Your Claude Code default"; value: Settings.model; left => { if (self.text != Settings.model) { Settings.set-model(self.text); } } accepted => { Do.blur(); } }
                 Btn { x: parent.width - 38px; y: 2px; h: 36px; width: 36px; kind: "plain"; icon: "down"; tip: "Pick a model"; clicked => { mp.show(); } } mp := PopupWindow { x: 0px; y: 44px; width: 340px; height: 128px; close-policy: close-on-click; MenuBox { width: 100%; height: 100%; VerticalLayout { padding: 4px; for m in ["opus", "sonnet", "haiku"]: MenuRow { text: m; on: m == Settings.model; clicked => { Settings.set-model(m); } } } } } } }

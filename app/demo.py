@@ -61,7 +61,13 @@ PROJECTS = [
     ("I automated a landscaping company", 9, 744, ("#14B8A6", "#042F2E"), "$430K"),
     ("Stop writing prompts like this", 10, 388, ("#EF4444", "#450A0A"), "STOP"),
     ("5 agents, one laptop", 11, 566, ("#8B5CF6", "#2E1065"), "5 AGENTS"),
+    ("Nobody needs this dashboard", 9, 498, ("#0284C7", "#0C4A6E"), "NOBODY"),
+    ("Why your agent forgets", 9, 571, ("#A3E635", "#1A2E05"), "FORGETS"),
+    ("I gave an agent my calendar", 9, 436, ("#FB7185", "#4C0519"), "CALENDAR"),
 ]
+# Their Shorts are out, so their folders go: days since that started, clips without a decision
+FINISHED = {"Nobody needs this dashboard": (4.1, 0), "Why your agent forgets": (1.2, 2)}
+KEPT = "I gave an agent my calendar"
 TITLES = {
     "Model vs Harness": ["The Model Isn't the Problem. Your Harness Is.", "Why the Same Model Feels Smarter in Another App",
                          "Model vs Harness: What Actually Matters", "I Swapped the Harness, Not the Model",
@@ -273,6 +279,7 @@ class Demo:
     def build(self) -> None:
         self._files()
         self._jobs()
+        write_json_atomic(self.root / "data" / "finished.json", {"deleted": [{"name": f"Video {n}", "size": size * 10**8} for n, size in enumerate((79, 52, 94, 46, 83, 61))]})
         write_json_atomic(self.root / "sheet.json", {"shorts": self.shorts, "ideas": self.ideas})
 
     # ── Files ─────────────────────────────────────────────────────────────────
@@ -307,7 +314,7 @@ class Demo:
                 more: dict[str, Any] = {}
                 if stage >= 9:
                     days = {9: 13, 10: 3.2, 11: 6}[stage]
-                    more = {"url": f"https://youtu.be/demoAAAAA{stage - 1:02d}", "uploadedDate": (NOW - timedelta(days=days)).date().isoformat()}
+                    more = {"url": f"https://youtu.be/demoAAAAA{(stage if n < 14 else n + 20) - 1:02d}", "uploadedDate": (NOW - timedelta(days=days)).date().isoformat()}
                     if stage == 10:
                         more["performanceCheck"] = CHECK
                     if stage == 9:
@@ -323,6 +330,14 @@ class Demo:
                 write_json_atomic(folder / "metadata.json", data)
                 (folder / "summary.md").write_text(summary(name, seconds, "02:05-02:17.5" if name == "Model vs Harness" else ""))
                 (folder / "trimmed.srt").write_text("1\n00:00:00,000 --> 00:00:04,000\nEveryone gets this wrong.\n")
+            if name in FINISHED:
+                days, undecided = FINISHED[name]
+                write_json_atomic(folder / ".phantom-finished.json", {"since": ago(days=days), "undecided": undecided})
+            if name == KEPT:
+                (folder / ".phantom-keep").touch()
+            if name in FINISHED or name == KEPT:
+                (folder / "shorts" / "a1-demo").mkdir(parents=True)
+                shutil.copy(short[n % 3], folder / "shorts" / "a1-demo" / "short.mp4")
         first = self.projects_dir / "Use ALL your weekly quota"
         (first / "mistakes.txt").write_text("Mistake #1: 02:17\nMistake #2: 04:41\nMistake #3: 07:05\n")
         (self.projects_dir / "Model vs Harness" / "cuts.txt").write_text("02:05-02:17.5\n")

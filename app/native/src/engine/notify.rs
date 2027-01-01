@@ -28,6 +28,7 @@ impl Notifier {
         let w = e().config.get("notify"); let at = chrono::Local::now();
         for i in items { let route = if i["action"].is_object() { i["action"]["route"].as_str() } else { Some("/today") }; let r = Some(route.unwrap_or("/today")); let (t, d, since) = (i.s("title"), i.s("detail"), if i["since"].is_null() { "None" } else { i.s("since") });
             match i.s("kind") { "upload_window" if w.b("upload_window") => self.send(&format!("upload_window:{since}"), t, d, r, "info"), "announce" if w.b("jobs") => self.send(&format!("announce:{}:{since}", i.s("project")), t, d, r, "info"),
+                "finished" if w.b("jobs") => self.send(&format!("finished:{since}"), t, d, r, "info"),
                 "repackage" if w.b("underperforming") && when(since).is_some_and(|s| (at.fixed_offset() - s) < chrono::TimeDelta::days(3)) => self.send(&format!("repackage:{}:{since}", i.s("project")), t, d, route, "warning"), _ => {} } } // an older check isn't news
         if w.b("daily") && !items.is_empty() && at.format("%H:%M").to_string().as_str() >= w.s("daily_at") { let n = items.len(); self.send(&format!("daily:{}", at.format("%Y-%m-%d")), &format!("{n} {} waiting on you", if n == 1 { "thing is" } else { "things are" }), &items.iter().take(4).map(|i| i.s("title")).collect::<Vec<_>>().join("\n"), Some("/today"), "info") }
     }
